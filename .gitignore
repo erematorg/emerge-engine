@@ -41,6 +41,10 @@ debug_*.txt
 build_*.txt
 *_test*.txt
 explosion_summary*.md
+diag_out*.txt
+val_out.txt
+val_err.txt
+*.ndjson
 
 # Environment files
 .env
