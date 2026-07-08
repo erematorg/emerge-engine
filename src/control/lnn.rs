@@ -1,7 +1,10 @@
-// TODO(host): This controller belongs in the host application's mpm crate, not in a general physics engine.
-// emerge's job is to expose `activation`, `activation_dir`, and the F·A·Fᵀ active stress.
-// The host application builds the creature locomotion controller on top of those primitives.
-// Kept here temporarily until the host application integration is wired.
+// RESOLVED (was a TODO to move this into the host application's mpm crate): the decision went the
+// other way. The host application's crates/mpm was retired back into a single crate,
+// and ARCHITECTURE.md §7 documents `control::Lnn` as a deliberate exception that
+// lives in emerge: it does not participate in the substep loop at all — a
+// standalone ODE the caller integrates, writing its output into
+// `Particle::activation`/`activation_dir` between steps. emerge supplies the
+// controller math; it has no opinion on when or whether it runs.
 
 /// Liquid Time-constant Network (LNN) — Hasani, Lechner, Amini, Rus, Grosu,
 /// "Liquid Time-constant Networks" (arXiv preprint 2020; published AAAI 2021,
