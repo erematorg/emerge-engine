@@ -4,9 +4,9 @@
 [![docs.rs](https://docs.rs/emerge-engine/badge.svg)](https://docs.rs/emerge-engine)
 [![license](https://img.shields.io/crates/l/emerge-engine.svg)](LICENSE-MIT)
 
-An MLS-MPM continuum solver (Hu et al. 2018). Fluids, sand, snow, elastic and plastic solids, one particle-grid transfer for all of them no rigid bodies, no separate fluid/cloth/soft-body systems bolted together, just one method that handles all of it. Pure Rust on the CPU path; an optional wgpu backend runs the whole pipeline on GPU.
+An MLS-MPM continuum solver (Hu et al. 2018). Fluids, sand, snow, elastic and plastic solids — one particle-grid transfer for all of them. No rigid bodies, no separate fluid/cloth/soft-body systems bolted together. Pure Rust on the CPU path; an optional wgpu backend runs the whole pipeline on GPU.
 
-Not a game engine no ECS, no renderer, no game loop, no asset pipeline. It steps particles forward and answers queries about regions of space. Everything else is up to the caller.
+Not a game engine — no ECS, no game loop, no asset pipeline. It steps particles forward and answers queries about regions of space; everything else is up to the caller.
 
 ```toml
 [dependencies]
@@ -52,36 +52,37 @@ println!("avg speed: {:.3}", state.avg_speed);
 
 ## Materials
 
-Twelve constitutive models, grouped by what they're actually for:
+Twelve constitutive models, grouped by what they're for:
 
-**Elastic solids** `NeoHookeanMaterial` (hyperelastic, finite-strain), `CorotatedMaterial` (stiffer, corotated-linear), `ViscoelasticMaterial` (Kelvin-Voigt spring+dashpot).
+| Group | Models |
+|---|---|
+| **Elastic solids** | `NeoHookeanMaterial` (finite-strain), `CorotatedMaterial` (stiffer, corotated-linear), `ViscoelasticMaterial` (Kelvin-Voigt) |
+| **Fluids** | `NewtonianFluidMaterial` (Tait EOS + viscosity), `BinghamFluidMaterial` (adds a yield stress — mud, not water) — both take `surface_tension_coeff` for free |
+| **Granular** | `StomakhinMaterial` (snow), `DruckerPragerMaterial` / `MuIRheologyMaterial` (two ways to get sand right), `GranularFluidMaterial` (granular suspensions) |
+| **Plastic / failure** | `VonMisesMaterial` (ductile), `RankineMaterial` (brittle, damage softening), `NaccMaterial` (Cam-Clay soil) |
 
-**Fluids** `NewtonianFluidMaterial` (Tait EOS + viscosity), `BinghamFluidMaterial` (adds a yield stress mud, not water). Both take a `surface_tension_coeff` for free.
-
-**Granular** `StomakhinMaterial` (snow, SVD return-mapping with hardening), `DruckerPragerMaterial` and `MuIRheologyMaterial` (two different ways to get sand right cone yield surface vs. rate-dependent µ(I) friction), `GranularFluidMaterial` (granular suspensions Tait EOS plus corotated deviatoric plasticity).
-
-**Plastic / failure** `VonMisesMaterial` (ductile yield, J2 plasticity), `RankineMaterial` (brittle tensile cutoff with damage softening), `NaccMaterial` (Cam-Clay critical-state soil mechanics).
-
-Each one cites its source paper in the doc comment see [Physics references](#physics-references) below.
+Each cites its source paper in the doc comment — see [Physics references](#physics-references).
 
 ## Features
 
-`gpu` ports the entire pipeline (P2G, grid update, G2P, every plasticity model) to WGSL compute. `render` adds an instanced particle debug renderer on top of `gpu`. `experimental` gates acoustics, electromagnetics, and information-theoretic measures real code, just not part of the guaranteed API yet.
+- `gpu` — the whole pipeline (P2G, grid update, G2P, every plasticity model) as WGSL compute
+- `render` — instanced particle debug renderer, on top of `gpu`
+- `experimental` — acoustics, electromagnetics, information-theoretic measures (real, just not API-stable yet)
 
 ## Examples
 
 ```sh
-cargo run --example headless                       # no feature flags, start here
-cargo run --example basic_sand     --features render
-cargo run --example basic_fluids   --features render
-cargo run --example basic_jellies  --features render
-cargo run --example basic_showcase --features render  # three materials at once
-cargo run --example basic_sand_gpu     --features render
-cargo run --example basic_fluids_gpu   --features render
+cargo run --example headless                        # no feature flags, start here
+cargo run --example basic_sand      --features render
+cargo run --example basic_fluids    --features render
+cargo run --example basic_snow      --features render
+cargo run --example basic_jellies   --features render
+cargo run --example basic_creature  --features render  # LNN-driven muscle locomotion
+cargo run --example basic_showcase  --features render  # three materials at once
+cargo run --example basic_sand_gpu  --features render
 ```
 
-All windowed examples (everything except `headless` and `validate_materials`) require
-`--features render` they render via wgpu/winit directly, no Bevy.
+Windowed examples (everything except `headless` and `validate_materials`) need `--features render` — they draw via wgpu/winit directly, no Bevy.
 
 ## Physics references
 
