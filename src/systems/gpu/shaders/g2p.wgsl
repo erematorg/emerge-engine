@@ -20,7 +20,10 @@ struct Particle {
     activation:           f32,
     activation_dir:       vec2<f32>,
     muscle_group_id:      u32,
+    contact_group:        u32,
     sleeping:             u32,
+    pinned:               u32,
+    _pad:                 array<u32, 2>,
 }
 
 struct Cell {
@@ -40,7 +43,13 @@ struct StepParams {
     sleep_threshold:    f32,
     _pad0:              u32,
     _pad1:              u32,
-    _pad2:              u32,
+    // True (nonzero) iff any particle anywhere has contact_group != 0 this frame --
+    // repurposes the third pad slot, see GpuStepParams::contact_active's Rust doc. When
+    // false, resolve_contact/gather_contact_points never ran this frame (skipped as
+    // provable dead work), so resolved_grip_v/resolved_rest_v are NOT safe to read --
+    // read the plain grid velocity directly instead, mirroring CPU's
+    // Grid::has_contact_activity() gate in transfer.rs exactly.
+    contact_active:     u32,
 }
 
 const BSPLINE_INNER_LIMIT:  f32 = 0.5;
@@ -53,6 +62,13 @@ const NUM_FLOOR:            f32 = 1e-6;
 @group(0) @binding(0) var<storage, read_write> particles:   array<Particle>;
 @group(0) @binding(1) var<storage, read_write> grid:        array<Cell>;
 @group(0) @binding(3) var<uniform>             step_params: StepParams;
+// Multi-field contact (GPU port) — resolved velocities from resolve_contact_main, one
+// per grid node, ALREADY defaulted to the ordinary total velocity everywhere a real
+// contact-active field wasn't found (see resolve_contact.wgsl's resolve_cell doc) —
+// safe to read unconditionally at every stencil node, mirroring CPU's
+// grip_velocity_at/rest_velocity_at fallback exactly.
+@group(1) @binding(17) var<storage, read_write> resolved_grip_v: array<vec2<f32>>;
+@group(1) @binding(18) var<storage, read_write> resolved_rest_v: array<vec2<f32>>;
 
 fn bspline_w(d: f32) -> f32 {
     let a = abs(d);
@@ -101,10 +117,38 @@ fn g2p_main(@builtin(global_invocation_id) gid: vec3<u32>) {
         particles[p_idx].sleeping = 0u;
     }
 
+    // Dirichlet/kinematic anchor (`Particle::pinned`): force v=0 and
+    // velocity_gradient=0 instead of gathering from the grid -- mirrors
+    // `gather_grid_to_particles`'s CPU behavior exactly (see transfer.rs). The
+    // particle's own mass/stress still scattered into P2G normally (unconditional
+    // there, same as sleeping particles), so it remains an immovable anchor
+    // other bodies push against.
+    if p.pinned != 0u {
+        particles[p_idx].v                 = vec2<f32>(0.0);
+        particles[p_idx].velocity_gradient = mat2x2<f32>(vec2<f32>(0.0), vec2<f32>(0.0));
+        return;
+    }
+
     var new_v       = vec2<f32>(0.0);
     var B_col0      = vec2<f32>(0.0);
     var B_col1      = vec2<f32>(0.0);
     var new_density = 0.0; // Σ w_i·m_i — grid-gathered density, avoids F-tracked drift
+
+    // Multi-field contact (GPU port): a grip particle (contact_group != 0) gathers
+    // from the resolved GRIP field; any other particle (the "rest" field, the default)
+    // gathers from the resolved REST field -- exact port of CPU's
+    // gather_grid_to_particles routing (transfer.rs), which reads
+    // grid.grip_velocity_at/rest_velocity_at by the SAME contact_group check. Density
+    // still comes from the ordinary total mass field (unaffected by which velocity
+    // field a particle reads — mirrors CPU exactly, mass is never per-field).
+    let is_grip = p.contact_group != 0u;
+    // Global gate (fixed, mirrors CPU's Grid::has_contact_activity() check at
+    // transfer.rs's gather_grid_to_particles call site exactly): when NO particle anywhere
+    // uses contact_group this frame, resolve_contact/gather_contact_points were skipped
+    // entirely (see contact_active's doc, step.rs), so resolved_grip_v/resolved_rest_v were
+    // never populated -- reading them here would be reading stale/garbage data, not just an
+    // unnecessary read. Falls back to the plain grid velocity in that case, same as CPU.
+    let contact_active = step_params.contact_active != 0u;
 
     for (var di: i32 = -1; di <= 1; di++) {
         for (var dj: i32 = -1; dj <= 1; dj++) {
@@ -115,8 +159,13 @@ fn g2p_main(@builtin(global_invocation_id) gid: vec3<u32>) {
             let cell_dist = vec2<f32>(f32(cx), f32(cy)) + vec2<f32>(CELL_CENTER_OFFSET) - p.x;
             let w = bspline_w(cell_dist.x) * bspline_w(cell_dist.y);
 
-            let cell   = grid[u32(cy) * res + u32(cx)];
-            let cell_v = cell.momentum;
+            let node_idx = u32(cy) * res + u32(cx);
+            let cell   = grid[node_idx];
+            let cell_v = select(
+                cell.momentum,
+                select(resolved_rest_v[node_idx], resolved_grip_v[node_idx], is_grip),
+                contact_active,
+            );
 
             new_v       += w * cell_v;
             B_col0      += w * cell_v * cell_dist.x;
