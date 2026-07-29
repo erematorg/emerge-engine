@@ -127,6 +127,11 @@ impl State {
         surface.configure(&device, &surface_config);
 
         let config = SimConfig {
+            // Deliberately weak, NOT real IRL gravity (real g_grid ~= 981 via
+            // SimConfig::earth) -- tuned down for a calmer, more legible demo
+            // at this grid scale. Deferred: basic_sand_gui.rs's
+            // gravity_fraction slider is the real-IRL-with-live-control
+            // pattern, not yet ported to every plain example.
             gravity: Vec2::new(0.0, -0.3),
             apic_blend: 0.3,
             max_substeps_per_step: 8,

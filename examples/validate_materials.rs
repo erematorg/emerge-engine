@@ -150,7 +150,13 @@ fn run_basic() {
         (
             "water (Newtonian)",
             Box::new(|| {
-                let m = NewtonianFluidMaterial::low_viscosity(1.0, 100.0);
+                // rest_density=4.0, not 1.0 (real bug fixed): center_spawn's
+                // spacing=0.5 with the default particle_mass=1.0 produces a real kernel-
+                // estimated density of mass/spacing^2=4.0 in the bulk. Declaring
+                // rest_density=1.0 was a ~4x calibration mismatch that injected spurious
+                // energy from the first substep -- visible here as spd=35.393 (vs every
+                // other material's <2.1) and "still moving," never settling.
+                let m = NewtonianFluidMaterial::low_viscosity(4.0, 100.0);
                 Simulation::new(config(), center_spawn(0))
                     .with_default_material(Box::new(m))
                     .with_boundary(Box::new(SlipBoundary::new(2)))
@@ -310,9 +316,11 @@ fn run_sweep() {
     }
 
     // -- Water: EOS stiffness sweep -------------------------------------------
-    println!("\n-- Newtonian fluid, rho=1.0, sweep EOS stiffness --");
+    // rho=4.0, not 1.0 (real bug fixed): center_spawn's spacing=0.5 with the
+    // default particle_mass=1.0 produces a real density of mass/spacing^2=4.0 in the bulk.
+    println!("\n-- Newtonian fluid, rho=4.0, sweep EOS stiffness --");
     for &k in &[10.0f32, 50.0, 100.0, 500.0, 1000.0, 5000.0] {
-        let m = NewtonianFluidMaterial::low_viscosity(1.0, k);
+        let m = NewtonianFluidMaterial::low_viscosity(4.0, k);
         let solver = Simulation::new(config(), center_spawn(0))
             .with_default_material(Box::new(m))
             .with_boundary(Box::new(SlipBoundary::new(2)));
@@ -468,7 +476,9 @@ fn run_scenarios() {
             precompute_initial_volumes: true,
             ..SpawnRegion::for_sim(&config())
         };
-        let water = NewtonianFluidMaterial::low_viscosity(1.0, 400.0);
+        // rho=4.0, not 1.0 (real bug fixed): matches this spawn's real
+        // density (particle_mass=1.0 / spacing^2=0.25 = 4.0), not a mismatched round number.
+        let water = NewtonianFluidMaterial::low_viscosity(4.0, 400.0);
         let mut solver = Simulation::new(config(), water_spawn)
             .with_default_material(Box::new(water))
             .with_boundary(Box::new(FrictionBoundary::new(2, 0.0)));

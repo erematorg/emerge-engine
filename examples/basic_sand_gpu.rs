@@ -57,6 +57,11 @@ fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimul
     let config = SimConfig {
         boundary_thickness: 3,
         max_substeps_per_step: 12,
+        // Deliberately weak, NOT real IRL gravity (real g_grid ~= 981 via
+        // SimConfig::earth) -- tuned down for a calmer, more legible demo at
+        // this grid scale. Deferred: basic_sand_gui.rs's
+        // gravity_fraction slider is the real-IRL-with-live-control
+        // pattern, not yet ported to every plain example.
         gravity: Vec2::new(0.0, -0.3),
         ..SimConfig::earth(GRID, 0.01, DT)
     };
@@ -133,8 +138,8 @@ impl State {
         let mut renderer = Renderer::new(sim.device(), sim.particle_count(), fmt);
         renderer.set_camera(sim.queue(), GRID as u32, size.width, size.height, 0.6, true);
         renderer.set_color_mode(ColorMode::ByPhysics);
-        renderer.set_optical_params(MAT_LOOSE as usize, SIGMA_SAND);
-        renderer.set_optical_params(MAT_DENSE as usize, SIGMA_SAND);
+        renderer.set_optical_params(sim.queue(), MAT_LOOSE as usize, SIGMA_SAND);
+        renderer.set_optical_params(sim.queue(), MAT_DENSE as usize, SIGMA_SAND);
         println!(
             "sand GPU: {} particles  |  LMB push  RMB pull  R reset  Q quit",
             sim.particle_count()
