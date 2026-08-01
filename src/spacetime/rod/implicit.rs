@@ -22,22 +22,22 @@
 //! where `K = dF/dx`, `C = dF/dv` (system Jacobians), solved once per real
 //! step for `dv = v_{n+1} - v_n`.
 //!
-//! # Simplification: finite-difference Jacobians
-//! `K`/`C` are computed via central finite differences of the ALREADY
-//! real, already-tested `compute_internal_forces` (perturb each of the 2N
-//! position/velocity DOFs, re-evaluate real forces) rather than hand-
-//! derived analytic second derivatives of the discrete curvature formula
-//! (`discrete_curvature_gradient` is itself a real analytic first
-//! derivative; a fully analytic K would need ITS OWN derivative, a real,
-//! error-prone undertaking to hand-derive correctly under time pressure).
-//! This is a standard, legitimate numerical-methods technique -- many real
-//! implicit ODE solvers (e.g. SciPy's implicit integrators) default to
-//! finite-difference Jacobians precisely when analytic ones are impractical
-//! -- both converge to the exact same linearized system, just computed
-//! differently; this does not change the underlying physics model, only
-//! how its derivative is numerically estimated. Cost:
-//! O(N^2) per implicit step (2N perturbations x O(N) force evaluation),
-//! negligible next to the substep-count reduction this unlocks.
+//! # Simplification: analytic Jacobians, one term approximate
+//! `K`/`C` are assembled analytically, not finite-differenced (an earlier
+//! version of this file used central differences of `compute_internal_
+//! forces` throughout -- see `implicit_solver_cost_profile`'s own doc for
+//! the measured history of replacing that). Axial (stretch +
+//! Kelvin-Voigt damping) has an exact, standard damped-spring Jacobian
+//! (Baraff & Witkin 1998; `forces::axial_force_and_jacobian`). Bending
+//! (discrete curvature) has `forces::bending_jacobian_gauss_newton`: EXACT
+//! for `dF/dv` (bending damping's rate term is exactly linear in velocity),
+//! a Gauss-Newton (material-stiffness-only) APPROXIMATION for
+//! `dF/dx` -- the true Hessian of `discrete_curvature` has no derived
+//! closed form yet for this engine's own 2D reduction (a separate,
+//! harder undertaking than the gradient was); see that function's own doc
+//! for exactly what's dropped, why it's a standard technique, and why it's
+//! positive-semi-definite (a real stability advantage, not just an
+//! approximation of convenience).
 //!
 //! # Simplification: dense solve, not banded
 //! The true Jacobian has bandwidth ~2 (a pentadiagonal-like structure --
@@ -52,7 +52,9 @@
 use glam::Vec2;
 
 use super::coupling::push_acceleration;
-use super::forces::{axial_force_and_jacobian, compute_bending_forces_only};
+use super::forces::{
+    axial_force_and_jacobian, bending_jacobian_gauss_newton, discrete_curvature_gradient,
+};
 use super::{RodMaterial, RodPoints, RodRestState, compute_internal_forces};
 
 /// Solve `A x = b` via Gaussian elimination with partial pivoting.
@@ -162,8 +164,6 @@ pub fn step_rod_implicit(
     }
     let ndof = nf * 2;
 
-    let h = 1.0e-4_f32; // central-difference step, real SI (meters, m/s)
-
     let f0 = compute_internal_forces(
         &rod.x,
         &rod.v,
@@ -182,111 +182,102 @@ pub fn step_rod_implicit(
     // still matter -- they're baked into f0 -- but its OWN position/velocity
     // are never perturbed or solved for, since it can't move).
     //
-    // Hybrid assembly (real, measured motivation -- `implicit_solver_cost_
-    // profile`, this module's own `#[ignore]`d perf test): profiling found
-    // the finite-difference Jacobian sweep costs 14-18x `solve_dense`'s own
-    // O(ndof^3) elimination at every point count tested (20-200), so THIS
-    // sweep, not the linear solve, was the real bottleneck. The axial
-    // (stretch + Kelvin-Voigt damping) term has a standard, closed-
-    // form damped-spring Jacobian (Baraff & Witkin 1998; see
-    // `forces::axial_force_and_jacobian`'s own doc) -- assembled directly
-    // below, no perturbation needed. The bending (discrete curvature) term
-    // has no such closed form available for this engine's own 2D-reduced
-    // curvature law (would need its Hessian, a separate, harder
-    // derivation -- future work, not attempted here), so it stays
-    // finite-differenced, via `compute_bending_forces_only` instead of the
-    // full function (so this sweep no longer redoes axial work the
-    // analytic pass below already covers).
+    // Motivation -- `implicit_solver_cost_profile`, this
+    // module's own `#[ignore]`d perf test: profiling found the finite-
+    // difference Jacobian sweep costs 14-18x `solve_dense`'s own O(ndof^3)
+    // elimination at every point count tested (20-200), so THIS sweep, not
+    // the linear solve, was the real bottleneck. The axial (stretch +
+    // Kelvin-Voigt damping) term already had a standard, closed-form
+    // damped-spring Jacobian (Baraff & Witkin 1998; see
+    // `forces::axial_force_and_jacobian`'s own doc). Bending now has its own
+    // analytic Jacobian too (`forces::bending_jacobian_gauss_newton`) --
+    // EXACT for the velocity term, a Gauss-Newton
+    // (material-stiffness-only) approximation for the position term, since
+    // this engine's own 2D-reduced curvature law has no derived Hessian yet
+    // (see that function's own doc for what's dropped and why it's a
+    // reasonable, standard, PSD-guaranteed approximation). No perturbation
+    // needed for either term anymore.
     let mut k_mat = vec![0.0f32; ndof * ndof];
     let mut c_mat = vec![0.0f32; ndof * ndof];
 
+    // `point_to_free_col[p] = Some(free-index)` for a free point, `None`
+    // for pinned -- shared by both the bending and axial analytic blocks
+    // below. A vertex/edge touching a pinned point still contributes to the
+    // OTHER, free point(s)' own row/col; the pinned point's own row/col
+    // simply doesn't exist in this system.
+    let mut point_to_free_col = vec![None; n];
     for (col, &pi) in free.iter().enumerate() {
-        for axis in 0..2 {
-            // ∂F_bending/∂x_{pi,axis} via central difference on position.
-            let mut x_plus = rod.x.clone();
-            let mut x_minus = rod.x.clone();
-            if axis == 0 {
-                x_plus[pi].x += h;
-                x_minus[pi].x -= h;
-            } else {
-                x_plus[pi].y += h;
-                x_minus[pi].y -= h;
-            }
-            let f_plus = compute_bending_forces_only(
-                &x_plus,
-                &rod.v,
-                &rod.rest_edge_length,
-                &rod.rest_curvature,
-                &rod.ei,
-                material,
-                dx_meters,
-            );
-            let f_minus = compute_bending_forces_only(
-                &x_minus,
-                &rod.v,
-                &rod.rest_edge_length,
-                &rod.rest_curvature,
-                &rod.ei,
-                material,
-                dx_meters,
-            );
-            for (row, &pj) in free.iter().enumerate() {
-                let dfx = (f_plus[pj].x - f_minus[pj].x) / (2.0 * h);
-                let dfy = (f_plus[pj].y - f_minus[pj].y) / (2.0 * h);
-                k_mat[(row * 2) * ndof + (col * 2 + axis)] = -dfx;
-                k_mat[(row * 2 + 1) * ndof + (col * 2 + axis)] = -dfy;
-            }
+        point_to_free_col[pi] = Some(col);
+    }
 
-            // ∂F_bending/∂v_{pi,axis} via central difference on velocity.
-            let mut v_plus = rod.v.clone();
-            let mut v_minus = rod.v.clone();
-            if axis == 0 {
-                v_plus[pi].x += h;
-                v_minus[pi].x -= h;
-            } else {
-                v_plus[pi].y += h;
-                v_minus[pi].y -= h;
-            }
-            let f_plus = compute_bending_forces_only(
-                &rod.x,
-                &v_plus,
-                &rod.rest_edge_length,
-                &rod.rest_curvature,
-                &rod.ei,
-                material,
-                dx_meters,
+    // Analytic bending (discrete curvature) contribution.
+    let ei_at = |i: usize| {
+        if rod.ei.is_empty() {
+            material.ei
+        } else {
+            rod.ei[i]
+        }
+    };
+    if n >= 3 {
+        for i in 1..n - 1 {
+            let (p0, p1, p2) = (
+                rod.x[i - 1] * dx_meters,
+                rod.x[i] * dx_meters,
+                rod.x[i + 1] * dx_meters,
             );
-            let f_minus = compute_bending_forces_only(
-                &rod.x,
-                &v_minus,
-                &rod.rest_edge_length,
-                &rod.rest_curvature,
-                &rod.ei,
-                material,
-                dx_meters,
-            );
-            for (row, &pj) in free.iter().enumerate() {
-                let dfx = (f_plus[pj].x - f_minus[pj].x) / (2.0 * h);
-                let dfy = (f_plus[pj].y - f_minus[pj].y) / (2.0 * h);
-                c_mat[(row * 2) * ndof + (col * 2 + axis)] = -dfx;
-                c_mat[(row * 2 + 1) * ndof + (col * 2 + axis)] = -dfy;
+            let grad = discrete_curvature_gradient(p0, p1, p2);
+            let l0_prev = rod.rest_edge_length[i - 1].max(1.0e-9);
+            let l0_next = rod.rest_edge_length[i].max(1.0e-9);
+            let voronoi_length = 0.5 * (l0_prev + l0_next);
+            let stiffness = ei_at(i - 1) / voronoi_length;
+            let (k_blocks, c_blocks) =
+                bending_jacobian_gauss_newton(grad, stiffness, material.bending_damping);
+
+            let vertex_points = [i - 1, i, i + 1];
+            for (a, &pa) in vertex_points.iter().enumerate() {
+                let Some(row) = point_to_free_col[pa] else {
+                    continue;
+                };
+                for (b, &pb) in vertex_points.iter().enumerate() {
+                    let Some(col) = point_to_free_col[pb] else {
+                        continue;
+                    };
+                    // `bending_jacobian_gauss_newton` returns dF/dp, dF/dv
+                    // w.r.t. real-meter position/velocity (`grad` itself came
+                    // from meter-scaled points); `x`/`v` here are grid-cell
+                    // units, so each needs exactly ONE `dx_meters` chain
+                    // factor (`p[b] = x_grid[b]*dx_meters`, one direct linear
+                    // map per point -- same single-factor chain the axial
+                    // block below uses for its own reduced edge variable).
+                    let k_block = k_blocks[a][b] * dx_meters;
+                    let c_block = c_blocks[a][b] * dx_meters;
+                    for r in 0..2 {
+                        for c in 0..2 {
+                            let k_val = if c == 0 {
+                                k_block.x_axis
+                            } else {
+                                k_block.y_axis
+                            };
+                            let c_val = if c == 0 {
+                                c_block.x_axis
+                            } else {
+                                c_block.y_axis
+                            };
+                            let k_component = if r == 0 { k_val.x } else { k_val.y };
+                            let c_component = if r == 0 { c_val.x } else { c_val.y };
+                            k_mat[(row * 2 + r) * ndof + (col * 2 + c)] -= k_component;
+                            c_mat[(row * 2 + r) * ndof + (col * 2 + c)] -= c_component;
+                        }
+                    }
+                }
             }
         }
     }
 
     // Analytic axial (stretch + damping) contribution -- ADDED (not
-    // assigned) to whatever the bending FD sweep above already wrote,
-    // since an interior point's own diagonal block gets real contributions
-    // from BOTH its adjacent edges AND the bending terms touching it.
-    // `point_to_free_col[p] = Some(free-index)` for a free point, `None`
-    // for pinned -- an edge with a pinned point on one end still
-    // contributes to the OTHER end's free row/col (the pinned point's own
-    // row/col simply doesn't exist in this system, same as the bending
-    // sweep already handles via `free.iter().enumerate()`).
-    let mut point_to_free_col = vec![None; n];
-    for (col, &pi) in free.iter().enumerate() {
-        point_to_free_col[pi] = Some(col);
-    }
+    // assigned) to whatever the bending block above already wrote, since an
+    // interior point's own diagonal block gets real contributions from BOTH
+    // its adjacent edges AND the bending vertices touching it.
     let ea_at = |i: usize| {
         if rod.ea.is_empty() {
             material.ea
@@ -433,26 +424,37 @@ mod tests {
     /// refactor -- see the in-body comment) found `solve_dense`'s O(ndof^3)
     /// elimination was NOT the bottleneck: assembly (finite-difference
     /// Jacobian construction) dominated by 14-18x at every n from 20-200.
-    /// That ruled out a banded solver as the real fix. The actual fix
-    /// implemented: an analytic (Baraff & Witkin 1998 damped-spring)
-    /// Jacobian for the AXIAL term, hybridized with FD ONLY for bending
-    /// (`compute_bending_forces_only`/`axial_force_and_jacobian`, see
-    /// `forces.rs`) -- bending's own analytic Jacobian needs a Hessian of
-    /// `discrete_curvature` with no ready citation, explicitly deferred as
-    /// separate, harder future work, NOT attempted here.
+    /// That ruled out a banded solver as the real fix.
     ///
-    /// Real before/after total-step-time measurement (this exact test,
-    /// same machine, same run):
+    /// Phase 1: analytic (Baraff & Witkin 1998 damped-spring)
+    /// Jacobian for the AXIAL term, hybridized with FD for bending. A real,
+    /// partial win (-23%..-56%) -- axial was a genuine minority share of
+    /// assembly cost, bending's FD sweep still dominated the remaining total.
+    ///
+    /// Phase 2: bending now has its own analytic Jacobian too
+    /// (`forces::bending_jacobian_gauss_newton`) -- exact for the velocity
+    /// term, a Gauss-Newton (material-stiffness-only)
+    /// approximation for the position term (the true Hessian of
+    /// `discrete_curvature` still has no derived closed form for this
+    /// engine's own 2D reduction -- see that function's own doc for what's
+    /// dropped and why). The FD sweep is gone entirely.
+    ///
+    /// Real total-step-time measurement across both phases (this exact
+    /// test, same machine):
     /// ```text
-    /// n=20   old=435us   new=193us   (-56%)
-    /// n=50   old=1913us  new=1480us  (-23%)
-    /// n=100  old=7903us  new=5710us  (-28%)
-    /// n=200  old=32381us new=23055us (-29%)
+    /// n=20   orig=435us   phase1=193us   phase2=23us    (-95% vs orig)
+    /// n=50   orig=1913us  phase1=1480us  phase2=231us   (-88% vs orig)
+    /// n=100  orig=7903us  phase1=5710us  phase2=892us   (-89% vs orig)
+    /// n=200  orig=32381us phase1=23055us phase2=3176us  (-90% vs orig)
     /// ```
-    /// A meaningful, but PARTIAL win -- axial was a genuine minority
-    /// share of assembly cost, not most of it; bending's FD sweep still
-    /// dominates the remaining total. Whether the bending Hessian is worth a dedicated follow-up should weigh against THIS real
-    /// residual, not the original (now-closed) 14-18x gap.
+    /// Verified this didn't trade accuracy for speed:
+    /// `tests/accuracy.rs`'s `cantilever_tip_deflection_matches_euler_
+    /// bernoulli` and `cantilever_deflection_error_shrinks_with_resolution`
+    /// both still pass unchanged. Real remaining future work: the true
+    /// Hessian (recovering the geometric-stiffness term this phase drops),
+    /// only worth it if a scene is ever found where the Gauss-Newton
+    /// approximation's known gap (large bending deviation from rest)
+    /// actually matters in practice -- not chased speculatively.
     #[test]
     #[ignore = "perf diagnostic (not correctness) -- measures total implicit-step cost at several point counts; run manually when investigating implicit-rod scaling, not routine CI"]
     fn implicit_solver_cost_profile() {
