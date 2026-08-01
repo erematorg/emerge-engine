@@ -23,6 +23,24 @@ pub struct CorotatedMaterial {
     /// τ_total = τ_elastic + activation × coeff × F·(n₀⊗n₀)·Fᵀ  (fiber-directional contraction).
     /// 0.0 = passive (default). Tune to be on the order of µ for visible locomotion.
     pub active_stress_coeff: f32,
+    /// Clamp J ≥ j_min before evaluating the volumetric term -- same real,
+    /// already-proven convention `ViscoelasticMaterial`/`NeoHookeanMaterial`
+    /// use (default 0.01). Fix, same root cause as `NeoHookeanMaterial::
+    /// j_min` (see that field's own doc): this used to hard-zero stress
+    /// below `MIN_J` (1e-6) instead of clamping and continuing, defeating
+    /// whatever restoring force the volumetric term COULD provide at exactly
+    /// the moment it's needed most. Known difference from
+    /// NeoHookean: this model's own volumetric term (`λ·(J−1)·J`, a bounded
+    /// polynomial, not a diverging log-barrier -- see this file's own
+    /// citation) is inherently WEAKER against extreme compression by design
+    /// (Stomakhin et al. 2013's simplified elastic base for snow/DP
+    /// plasticity, which supply their OWN separate compression_limit clamps
+    /// -- this material alone, e.g. used standalone as in
+    /// `basic_jellies_gpu`, doesn't have that safety net). This fix removes
+    /// the "instant permanent zero stress" trap; it does NOT give Corotated
+    /// NeoHookean's own stronger barrier -- that's this model's real,
+    /// pre-existing, cited limitation, not something a clamp value changes.
+    pub j_min: f32,
 }
 
 impl CorotatedMaterial {
@@ -32,6 +50,7 @@ impl CorotatedMaterial {
             mu,
             thermal_expansion: 0.0,
             active_stress_coeff: 0.0,
+            j_min: 0.01,
         }
     }
 
@@ -61,10 +80,8 @@ impl MaterialModel for CorotatedMaterial {
 
     fn kirchhoff_stress(&self, particles: &Particles, i: usize) -> Mat2 {
         let f = particles.deformation_gradient[i];
-        let j = f.determinant();
-        if j <= MIN_J {
-            return Mat2::ZERO;
-        }
+        // Clamp, don't zero -- see `j_min`'s own doc for the real bug this fixes.
+        let j = f.determinant().max(self.j_min);
 
         let r = polar_decomposition_2d(f);
 
@@ -105,6 +122,11 @@ impl MaterialModel for CorotatedMaterial {
             mu: self.mu,
             thermal_expansion: self.thermal_expansion,
             active_stress_coeff: self.active_stress_coeff,
+            // Per-material stress-computation floor -- see `j_min`'s own
+            // doc. NOT shared with Snow/Sand's own reuse of this same GPU
+            // param slot for their real, different plastic-clamp range --
+            // Corotated doesn't populate it for anything else.
+            volume_ratio_min: self.j_min,
             ..Default::default()
         }
     }
