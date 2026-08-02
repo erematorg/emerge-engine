@@ -1,4 +1,4 @@
-// Lives in emerge, not the host application (see ARCHITECTURE.md §10): a deliberate exception
+// Lives in emerge, not the host application: a deliberate exception
 // that doesn't participate in the substep loop at all -- a standalone ODE
 // the caller integrates, writing its output into
 // `Particle::activation`/`activation_dir` between steps.
