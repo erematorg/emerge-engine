@@ -112,8 +112,11 @@ pub use solver::density::compute_density_grid;
 /// initial particle regions for `GpuSimulation::new` or to merge multiple regions.
 ///
 /// Respects `SpawnRegion::shape` (box or disk), jitter, and material assignment.
-/// For physically accurate initial volumes call with `spawn.precompute_volumes()`
-/// or follow up with `estimate_particle_volumes`.
+/// For solid/plastic materials, call with `spawn.precompute_volumes()` or
+/// follow up with `estimate_particle_volumes` when a kernel-measured initial
+/// volume is required. `GpuSimulation::new` subsequently runs each registered
+/// material's initializer; strict WC-MPM liquids establish `V0=m/rho0` there
+/// and must not use a kernel-density estimate as EOS state.
 ///
 /// Typical pattern:
 /// ```rust,no_run
@@ -136,12 +139,12 @@ pub fn build_particles(config: &SimConfig, spawn: SpawnRegion) -> Vec<Particle> 
     particles
 }
 
-/// Estimate initial particle volumes from P2G density.
+/// Estimate initial particle volumes from a P2G density measurement.
 ///
-/// Use when building particles manually for `GpuSimulation::new` and you need the same
-/// physically accurate density that `SpawnRegion::precompute_volumes()` gives you
-/// inside `Simulation::spawn_region`. Without it, initial particle density is geometric
-/// (`mass / spacing²`) which can cause a pressure spike on the first substep.
+/// Use for solid/plastic particle sets whose material model consumes that
+/// measurement. This low-level helper has no material registry and therefore
+/// must not be applied to strict WC-MPM liquid particles: their EOS state is
+/// initialized from conserved mass and rest density by `GpuSimulation::new`.
 pub fn estimate_particle_volumes(particles: &mut Vec<Particle>, grid_res: usize) {
     use crate::solver::density::estimate_particle_volumes as density_estimate;
     let mut soa = Particles::from(std::mem::take(particles));

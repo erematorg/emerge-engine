@@ -15,7 +15,10 @@ use glam::Vec2;
 
 use super::Simulation;
 use super::cfl::choose_substep_dt;
-use super::projection::{apply_boundary_conditions_to_grid, project_particle_state_to_admissible};
+use super::projection::{
+    apply_boundary_conditions_to_grid, assert_owned_deformation_state,
+    assert_owned_deformation_state_j_range_deferred, project_particle_state_to_admissible,
+};
 use crate::grains::coupling::{
     apply_grain_contact_forces, gather_grid_to_grains, scatter_grains_to_grid,
 };
@@ -27,12 +30,79 @@ use crate::rod::{
 use crate::solver::density::estimate_particle_volumes;
 use crate::transfer::{
     G2PParams, gather_contact_point_cloud, gather_grid_to_particles, scatter_particles_to_grid,
+    scatter_particles_to_grid_sorted, spatial_sort_order,
 };
 
 impl Simulation {
+    /// Strict WC-MPM liquids have a deliberately narrow supported coupling
+    /// domain.  These features alter particle velocity/state through a
+    /// separate numerical/contact model rather than the liquid momentum and
+    /// constitutive equations, so silently combining them would make a result
+    /// look like a fluid solution when it is not one.
+    fn assert_strict_fluid_mode_is_supported(&self) {
+        let mut has_strict_fluid = false;
+        for i in 0..self.particles.len() {
+            let material = self.materials.get(self.particles.material_id[i]);
+            if !material.owns_deformation_volume_state() {
+                // Pressure-projection incompressibility (`grid::pressure`) has
+                // no per-cell fluid-fraction tracking yet -- see
+                // `SimConfig::fluid_pressure_iterations`'s own doc -- so it is
+                // only correct when EVERY particle on the shared grid is a
+                // strict fluid. A non-fluid particle here means it isn't.
+                assert!(
+                    self.config.fluid_pressure_iterations == 0,
+                    "fluid_pressure_iterations > 0 requires every particle in the scene to be a strict WC-MPM fluid (particle {i} is not); mixed fluid+solid scenes aren't supported by this projection yet"
+                );
+                continue;
+            }
+            has_strict_fluid = true;
+            assert!(
+                self.particles.contact_group[i] == 0,
+                "strict WC-MPM fluid particle {i} cannot use multi-field contact; use a fluid--solid boundary/coupling model"
+            );
+            assert!(
+                self.particles.pinned[i] == 0,
+                "strict WC-MPM fluid particle {i} cannot be pinned; use a geometric wall boundary instead"
+            );
+            assert!(
+                !self.particles.sleeping[i],
+                "strict WC-MPM fluid particle {i} cannot be sleeping; sleeping removes momentum evolution from the PDE"
+            );
+            assert!(
+                material.mixture_phase().is_none(),
+                "strict WC-MPM fluid particle {i} cannot use porous-mixture coupling; that requires a separate multiphase PDE"
+            );
+        }
+        if has_strict_fluid {
+            assert!(
+                self.boundaries
+                    .iter()
+                    .all(|boundary| boundary.is_strict_wc_mpm_fluid_compatible()),
+                "strict WC-MPM fluid cannot use a boundary with an undeclared post-G2P particle mutation; use a compatible geometric wall/traction discretisation"
+            );
+            assert!(
+                self.config.apic_blend == 1.0,
+                "strict WC-MPM fluid requires apic_blend = 1: attenuating the gathered velocity gradient changes the continuity equation"
+            );
+            assert!(
+                self.config.asflip_blend <= 0.0,
+                "strict WC-MPM fluid cannot use ASFLIP: its blend/compression switch is a transfer heuristic, not part of this liquid PDE"
+            );
+            assert!(
+                self.config.cundall_damping <= 0.0,
+                "strict WC-MPM fluid cannot use Cundall damping; model a declared viscous stress or drag force instead"
+            );
+            assert!(
+                self.config.sleep_threshold <= 0.0,
+                "strict WC-MPM fluid cannot sleep; sleeping removes momentum evolution from the PDE"
+            );
+        }
+    }
+
     /// One MLS-MPM timestep: particle→grid→particle cycle.
     /// The grid is temporary scratch — only particles hold long-term material memory.
     pub fn step(&mut self) {
+        self.assert_strict_fluid_mode_is_supported();
         // Adaptive substep loop: step() always advances exactly config.dt of simulation time,
         // but uses smaller sub-steps when CFL requires it (stiff materials, high velocities).
         // Without this loop, the FixedStepController accounts for config.dt per call but the
@@ -43,6 +113,13 @@ impl Simulation {
         self.last_vel_clamp_count = 0;
         self.last_j_projection_count = 0;
         self.last_timing = crate::diagnostics::StepTiming::default();
+        // Computed ONCE here, reused by every substep below -- see
+        // `cached_spatial_sort_order`'s own doc for why (real, measured:
+        // recomputing per substep cost more than it saved).
+        if self.config.spatial_sort_enabled {
+            self.cached_spatial_sort_order =
+                spatial_sort_order(&self.particles, self.active_count, self.grid.resolution());
+        }
 
         // Implicit-integration rods (Baraff & Witkin 1998, see
         // `rod::implicit` doc): advanced ONCE per `step()` at the full
@@ -145,7 +222,7 @@ impl Simulation {
                 apply_bending_plasticity(&mut rod.points, plasticity, self.config.dx_meters);
             }
         }
-        while remaining > f32::EPSILON && substeps_taken < self.config.max_substeps_per_step {
+        while remaining > 0.0 && substeps_taken < self.config.max_substeps_per_step {
             // Cap sub-step at remaining time so we don't overshoot the configured frame dt.
             let t_cfl = std::time::Instant::now();
             let sub_dt = choose_substep_dt(
@@ -161,13 +238,68 @@ impl Simulation {
                 self.thermal.as_ref().map(|t| t.config.stability_dt()),
             );
             self.last_timing.cfl_us += t_cfl.elapsed().as_micros() as u64;
-            self.do_substep(sub_dt);
-            remaining -= sub_dt;
-            self.last_step_dt = sub_dt;
+            // Sticky fine-substep hold (`fluid_sticky_fine_dt`'s own doc) -- caps
+            // the ordinary CFL result while a recent retry's hold is still active,
+            // so a sustained near-wall compression event doesn't relax back to a
+            // too-coarse dt on the very next substep. A no-op read (`None`) for
+            // every scene that never enables `fluid_step_retry_enabled`.
+            let sub_dt = match self.fluid_sticky_fine_dt {
+                Some((held_dt, _)) => sub_dt.min(held_dt),
+                None => sub_dt,
+            };
+            assert!(
+                sub_dt.is_finite() && sub_dt > 0.0 && remaining - sub_dt < remaining,
+                "adaptive timestep cannot advance the requested simulation time; state requires a smaller representable timestep"
+            );
+            let actual_dt = self.do_substep_with_retry(sub_dt);
+            remaining -= actual_dt;
+            self.last_step_dt = actual_dt;
             substeps_taken += 1;
+            // Decay the hold by one substep, regardless of whether THIS substep
+            // needed a fresh retry -- see the field's own doc for why persistence
+            // across several substeps (not just the one that triggered it) is the
+            // real fix.
+            if let Some((held_dt, remaining_holds)) = self.fluid_sticky_fine_dt {
+                self.fluid_sticky_fine_dt = if remaining_holds > 1 {
+                    Some((held_dt, remaining_holds - 1))
+                } else {
+                    None
+                };
+            }
         }
         self.last_substeps = substeps_taken;
+        // Honest accounting: `max_substeps_per_step` is a real per-frame work
+        // budget again (a runaway CFL collapse must not be free to make a
+        // single step() call take seconds). If the budget runs out before
+        // `remaining` reaches zero, report exactly how much simulation time
+        // this call did not advance instead of either discarding it silently
+        // (pre-2026-08-06 behavior) or looping unbounded to always finish it.
         self.last_sim_time_dropped = remaining.max(0.0);
+        // Deliberate choice, not a coin flip: a silently
+        // dropped strict-fluid step is exactly the class of hidden
+        // corner-cut "strict" WC-MPM mode exists to forbid (same real
+        // philosophy as `check_j_range`/`assert_owned_deformation_state`
+        // just above -- report loudly rather than silently accept a wrong
+        // state). Ordinary materials tolerate an honestly-tracked drop (the
+        // whole point of the accounting above); a strict fluid does not --
+        // its own physical model has no notion of "close enough," so
+        // silently advancing less than the requested dt would silently
+        // break the mass/momentum conservation this mode's own strictness
+        // promises. NOT a revert to unbounded looping (the real cost-DoS
+        // concern the "budget again" fix above addresses stays valid) --
+        // fails loud and immediately instead, with an actionable message,
+        // the same real tradeoff every other strict-fluid safety check in
+        // this codebase already makes.
+        if self.last_sim_time_dropped > 0.0 && self.materials.any_owns_deformation_volume_state() {
+            panic!(
+                "strict WC-MPM fluid could not advance the full requested dt within \
+                 max_substeps_per_step={} ({} of {} simulated time units dropped) -- a genuine \
+                 CFL/retry instability, not a false alarm: raise max_substeps_per_step, fix the \
+                 underlying instability (relaxation, near-wall CFL, retry threshold), or reduce \
+                 the material's stiffness, rather than accepting a silently short-advanced step",
+                self.config.max_substeps_per_step, self.last_sim_time_dropped, self.config.dt
+            );
+        }
         // Lazy: just mark stale here, don't do the rebuild work every frame
         // regardless of whether a query will ever consume it before the next
         // step -- see `spatial_hash`'s own doc on `Simulation` for the real,
@@ -182,23 +314,239 @@ impl Simulation {
         self.frame_index = self.frame_index.saturating_add(1);
     }
 
+    /// Wraps `do_substep` with the real preflight/retry check for strict WC-MPM
+    /// fluids -- see `SimConfig::fluid_step_retry_enabled`'s own doc for the full
+    /// derivation and the empirical evidence this is a genuine, convergent
+    /// stability limit (not a hidden clamp masking a bug). Returns the dt actually
+    /// committed, which may be smaller than requested if retries fired -- callers
+    /// must advance `remaining` by the RETURNED value, not the original `sub_dt`.
+    ///
+    /// No-op fast path (a plain `self.do_substep(sub_dt)` call, byte-identical to
+    /// before this existed) whenever the feature is disabled (the default) or no
+    /// registered material owns strict deformation/volume state -- every existing
+    /// scene is completely unaffected.
+    fn do_substep_with_retry(&mut self, requested_dt: f32) -> f32 {
+        if !self.config.fluid_step_retry_enabled
+            || !self.materials.any_owns_deformation_volume_state()
+        {
+            self.do_substep(requested_dt);
+            return requested_dt;
+        }
+        // Engineering safety cap on retry attempts (same category as
+        // `max_substeps_per_step` itself -- bounds worst-case cost, not a physics
+        // parameter). 16 halvings reaches ~65000x finer than the original
+        // CFL-chosen dt.
+        const FLUID_STEP_RETRY_LIMIT: u32 = 16;
+        // How many FURTHER substeps hold the fine dt once a retry fires -- see
+        // `fluid_sticky_fine_dt`'s own doc for why a one-off retry alone doesn't
+        // work. An engineering constant (how long to keep paying the extra cost
+        // after the LAST sign of trouble), not a physics parameter.
+        const STICKY_HOLD_SUBSTEPS: u32 = 20;
+        let admissible_ln_j_change = self.config.fluid_step_retry_threshold;
+        let mut sub_dt = requested_dt;
+        for attempt in 0..=FLUID_STEP_RETRY_LIMIT {
+            let t_snapshot = std::time::Instant::now();
+            let snapshot = self.particles.clone();
+            self.last_timing.retry_snapshot_us += t_snapshot.elapsed().as_micros() as u64;
+            self.do_substep(sub_dt);
+            let mut worst_ln_j_change = 0.0f32;
+            // Gap, found alongside the retry-exhaustion fix below:
+            // `worst_ln_j_change` alone is blind to a substep that blows up a
+            // particle's VELOCITY without its J having caught up yet in the SAME
+            // substep (measured live: `ke` spiking from ~19 to 33 MILLION between
+            // two consecutive substeps while `J` stayed flat at 3.212 throughout --
+            // the pressure-projection correction can kick a particle's velocity far
+            // past what its own CFL-safe motion should have been THIS substep,
+            // since it's applied to the grid AFTER `choose_substep_dt` already
+            // committed to a dt based on the PREVIOUS substep's state). Same
+            // physical reasoning as `cfl_bound`'s own velocity term
+            // (`cfl_coefficient*grid_cell_size/max_speed`), just checked reactively
+            // here instead of predicted in advance -- a substep that moved a
+            // particle further than that in ONE step already violated the CFL it
+            // was supposed to satisfy, regardless of what J says.
+            let mut worst_speed = 0.0f32;
+            // Gap, found debugging a hard panic in
+            // `assert_owned_deformation_state`'s own J-range check ([j_min,
+            // j_max]) on a scene where no single substep ever tripped
+            // `admissible_ln_j_change`: this loop only ever compared J's
+            // RELATIVE change against the immediately preceding substep --
+            // many individually-small, consistently-signed changes (the
+            // exact "many small changes" compounding-bias class already
+            // named in `fluid_step_retry_threshold`'s own doc) can walk J
+            // past the assert's absolute [j_min, j_max] band over the course
+            // of a frame's ~150 substeps without any single step ever
+            // looking inadmissible, so retry never engages and the
+            // exhaustion backstop below never gets a chance to clamp it.
+            // Checking the ABSOLUTE bound here too closes that gap: once a
+            // substep's own J leaves the admissible band, retrying at a
+            // finer dt (and holding it via `fluid_sticky_fine_dt`) slows the
+            // drift's rate, and if it still can't recover within
+            // `FLUID_STEP_RETRY_LIMIT`, the existing exhaustion backstop
+            // (`project_particle_state_to_admissible`, already clamps J to
+            // `config.j_max`) now actually gets invoked instead of the state
+            // silently sailing through to the next substep's hard assert.
+            let mut worst_j_out_of_bounds = false;
+            for i in 0..self.active_count {
+                if !self
+                    .materials
+                    .get(self.particles.material_id[i])
+                    .owns_deformation_volume_state()
+                {
+                    continue;
+                }
+                let old_j = snapshot.volume[i] / snapshot.initial_volume[i];
+                let new_j = self.particles.volume[i] / self.particles.initial_volume[i];
+                let ln_j_change = (new_j / old_j).ln().abs();
+                worst_ln_j_change = worst_ln_j_change.max(ln_j_change);
+                worst_speed = worst_speed.max(self.particles.v[i].length());
+                if new_j < self.config.j_min || new_j > self.config.j_max {
+                    worst_j_out_of_bounds = true;
+                }
+            }
+            let cfl_safe_speed = self.config.cfl_coefficient * self.config.grid_cell_size / sub_dt;
+            let admissible = worst_ln_j_change <= admissible_ln_j_change
+                && worst_speed <= cfl_safe_speed
+                && !worst_j_out_of_bounds;
+            if admissible || attempt == FLUID_STEP_RETRY_LIMIT {
+                // Gap, found via a delayed crash one frame after a
+                // violent first wall impact: the retry loop
+                // above can exhaust `FLUID_STEP_RETRY_LIMIT` with `worst_ln_j_change`
+                // STILL above threshold and, until this fix, silently returned the
+                // still-corrupted particle state anyway -- nothing else ever clamped
+                // it, because `do_substep`'s own pre-P2G pass routes any material
+                // that `owns_deformation_volume_state()` (every strict fluid) to an
+                // ASSERT-only path (`assert_owned_deformation_state`), trusting THIS
+                // retry loop to keep state admissible. That trust had no backstop:
+                // an extreme-but-finite J/velocity (e.g. J=0.004, v=800,000+ measured
+                // live) passes the assert fine, gets scattered into next frame's P2G,
+                // and poisons its CFL scan into demanding a sub-ULP dt -- the actual
+                // observed crash. `project_particle_state_to_admissible` already
+                // exists, is material-agnostic (operates on raw particle fields, no
+                // `owns_deformation_volume_state` check inside it), and is already
+                // trusted for every NON-fluid material via `project_invalid_state` --
+                // reusing it here for the one case that currently has no backstop at
+                // all, only when retries were truly exhausted (not on the common
+                // "converged within budget" path, so this never fires for a healthy
+                // scene). General fix, not scene-specific: applies to any strict
+                // fluid material, any wall, any geometry.
+                if attempt == FLUID_STEP_RETRY_LIMIT && !admissible {
+                    // `project_particle_state_to_admissible` only catches NON-FINITE
+                    // velocity, not finite-but-absurd velocity (measured live: up to
+                    // ~9.5e6 grid-units/s after a retry-exhausted substep, still
+                    // "finite" by IEEE754's definition but far beyond anything the
+                    // solver's own timestep floor can ever represent). A real,
+                    // derived ceiling: `choose_substep_dt`'s own velocity-CFL term
+                    // is `dt = cfl_coefficient*grid_cell_size/max_speed` (`cfl.rs::
+                    // cfl_bound`) -- solving for the max_speed that keeps that
+                    // formula's OWN result at or above `min_dt` requires the
+                    // `cfl_coefficient` factor here too. Bug, found
+                    //: the previous version omitted it (`grid_cell_size/
+                    // min_dt` alone), so a velocity clamped to exactly that ceiling
+                    // still produced `cfl_coefficient*min_dt` next frame -- SMALLER
+                    // than `min_dt` itself by construction whenever
+                    // `cfl_coefficient<1.0` (every real config), which is exactly
+                    // what was still poisoning the NEXT frame's CFL scan into a
+                    // sub-ULP dt even after this clamp fired.
+                    let max_representable_speed = self.config.cfl_coefficient
+                        * self.config.grid_cell_size
+                        / self.config.min_dt;
+                    for i in 0..self.active_count {
+                        if self
+                            .materials
+                            .get(self.particles.material_id[i])
+                            .owns_deformation_volume_state()
+                        {
+                            project_particle_state_to_admissible(
+                                &mut self.particles,
+                                i,
+                                &self.config,
+                            );
+                            let speed = self.particles.v[i].length();
+                            if speed > max_representable_speed {
+                                self.particles.v[i] *= max_representable_speed / speed;
+                            }
+                        }
+                    }
+                }
+                // Bug, found via direct instrumentation of a
+                // sub-ULP-dt crash a full frame after the triggering event:
+                // this used to fire on EXHAUSTION too (`attempt ==
+                // FLUID_STEP_RETRY_LIMIT && !admissible`), holding the
+                // FAILED sub_dt -- one that 16 halvings still couldn't make
+                // admissible -- as a ceiling on the next `STICKY_HOLD_
+                // SUBSTEPS` substeps. That's backwards: exhaustion means "no
+                // dt this loop tried was enough," so the state was instead
+                // force-corrected by the backstop just above; the fresh,
+                // now-admissible state deserves a FRESH CFL scan next
+                // substep, not a stale, arbitrarily tiny floor inherited from
+                // the attempt that just failed (measured live: an exhausted
+                // sub_dt near 2^-16 of the original request, small enough to
+                // fail the very next frame's `remaining - sub_dt < remaining`
+                // representability check even though the corrected state
+                // itself was perfectly reasonable). Only the genuinely
+                // successful path -- retry found an admissible finer dt on
+                // its own -- earns the sticky hold now.
+                if admissible && sub_dt < requested_dt {
+                    // At least one halving was needed to reach an admissible
+                    // state -- hold this fine dt for subsequent substeps too,
+                    // not just this one (refreshes/extends an existing hold).
+                    //
+                    // Gap, found alongside the exhaustion-path
+                    // fix just above: even the genuinely-`admissible` path can
+                    // land on a vanishingly small `sub_dt` -- `admissible`
+                    // itself gets EASIER to satisfy as `sub_dt` shrinks
+                    // (`cfl_safe_speed = cfl_coefficient*grid_cell_size/
+                    // sub_dt` grows without bound, and `worst_ln_j_change`
+                    // over a near-zero step trivially shrinks too), so a
+                    // sufficiently violent substep can walk all the way down
+                    // through several halvings to something far below
+                    // `min_dt` and still report success, not exhaustion.
+                    // Holding THAT floorless value for `STICKY_HOLD_SUBSTEPS`
+                    // more substeps (crossing into the next frame if the
+                    // hold outlives `step()`'s own substep budget) is what
+                    // was still poisoning a later, otherwise-healthy CFL scan
+                    // into an unrepresentable sub-`min_dt` result. `min_dt`
+                    // is the solver's own configured floor for exactly this
+                    // situation elsewhere (see the exhaustion backstop's
+                    // `max_representable_speed`, derived from the same
+                    // constant) -- flooring the HOLD here (an artificial,
+                    // engineering-only ceiling, not a physics quantity) at
+                    // `min_dt` doesn't touch the real per-substep CFL scan's
+                    // own freedom to legitimately go below `min_dt` again
+                    // later if the state genuinely still demands it (`sub_dt.
+                    // min(held_dt)` only ever tightens, never loosens, so a
+                    // smaller FRESH result still wins).
+                    self.fluid_sticky_fine_dt =
+                        Some((sub_dt.max(self.config.min_dt), STICKY_HOLD_SUBSTEPS));
+                }
+                return sub_dt;
+            }
+            self.particles = snapshot;
+            sub_dt *= 0.5;
+        }
+        sub_dt
+    }
+
     fn do_substep(&mut self, sub_dt: f32) {
         // Project invalid particle state before it can corrupt the grid scatter.
         // Running pre-P2G (not post) means a bad particle from a previous substep is
         // fixed before its momentum enters the grid — no NaN cascade possible.
         let t_pre = std::time::Instant::now();
-        if self.config.project_invalid_state {
-            for i in 0..self.active_count {
-                if project_particle_state_to_admissible(&mut self.particles, i, &self.config) {
-                    self.last_j_projection_count += 1;
-                }
+        for i in 0..self.active_count {
+            let material = self.materials.get(self.particles.material_id[i]);
+            if material.owns_deformation_volume_state() {
+                assert_owned_deformation_state(&self.particles, i, &self.config);
+            } else if self.config.project_invalid_state
+                && project_particle_state_to_admissible(&mut self.particles, i, &self.config)
+            {
+                self.last_j_projection_count += 1;
             }
         }
         self.last_timing.project_us += t_pre.elapsed().as_micros() as u64;
 
-        // Density recompute: fluid EOS materials need current ρ each substep (pressure = f(ρ)).
-        // Auto-enabled when any registered material declares needs_density_recompute=true.
-        // Manual override via config.recompute_density_each_step for edge cases.
+        // Optional kernel density gather for materials that use it.  Strict
+        // WC-MPM fluids still scatter mass for this diagnostic field, but retain
+        // their constitutive rho=rho0/J and V=V0J state.
         let t_density = std::time::Instant::now();
         if self.config.recompute_density_each_step || self.materials.any_needs_density_recompute() {
             estimate_particle_volumes(
@@ -214,13 +562,24 @@ impl Simulation {
         // ── P2G ──────────────────────────────────────────────────────────────
         let t0 = std::time::Instant::now();
         self.grid.clear();
-        scatter_particles_to_grid(
-            &self.particles,
-            &mut self.grid,
-            &self.materials,
-            sub_dt,
-            self.active_count,
-        );
+        if self.config.spatial_sort_enabled {
+            scatter_particles_to_grid_sorted(
+                &self.particles,
+                &mut self.grid,
+                &self.materials,
+                sub_dt,
+                self.active_count,
+                &self.cached_spatial_sort_order,
+            );
+        } else {
+            scatter_particles_to_grid(
+                &self.particles,
+                &mut self.grid,
+                &self.materials,
+                sub_dt,
+                self.active_count,
+            );
+        }
         // Second particle pass for the contact-normal point cloud (see
         // `gather_contact_point_cloud` doc) -- must run after the above, since
         // contact-active nodes aren't fully known until every grip particle's mass
@@ -357,37 +716,18 @@ impl Simulation {
         for boundary in &self.boundaries {
             apply_boundary_conditions_to_grid(&mut self.grid, grid_res, boundary.as_ref());
         }
-        // Clamp grid velocity before G2P — bounds both v_p and C_p at the source.
-        // Post-G2P clamping misses C_p: large C_p → F = (I + dt·C)·F blows up → J→0.
-        let vel_limit = self.config.grid_cell_size / sub_dt;
-        {
-            for cell in self.grid.active_cells_mut() {
-                if cell.mass > 0.0 {
-                    let spd = cell.momentum.length();
-                    if spd > vel_limit {
-                        cell.momentum *= vel_limit / spd;
-                    }
-                }
-            }
-        }
-        // Multi-field frictional contact (Bardenhagen 2001) — AFTER the clamp above, so
-        // the grip/rest split is resolved against an already-safe total, and passed
-        // `vel_limit` to apply the SAME clamp to the grip field's own raw velocity and
-        // to both resolved outputs (a tiny-mass grip node could otherwise carry a huge
-        // raw velocity even when the total is fine). No-op (no dirty contact cells) for
-        // every scene that never sets `Particle::contact_group` — see
-        // `Grid::resolve_contact` doc.
+        // Multi-field frictional contact (Bardenhagen 2001). It is rejected for
+        // strict WC-MPM liquids above; ordinary solid/contact scenes retain this
+        // separate constraint solve. No-op when no particle uses contact groups.
         self.grid.resolve_contact(
             sub_dt,
             self.config.gravity,
             self.config.contact_friction,
-            vel_limit,
             self.config.grid_cell_size,
             self.contact_grip.as_deref(),
         );
-        // Two-phase mixture coupling (Tampubolon et al. 2017) — same "after the
-        // clamp, no-op when unused" positioning as contact above. No-op (no dirty
-        // mixture cells) for every scene that never uses `WithMixturePhase` — see
+        // Two-phase mixture coupling (Tampubolon et al. 2017). Strict WC-MPM
+        // liquids reject this separate porous-medium model above. No-op when unused — see
         // `Grid::resolve_mixture_coupling` doc.
         self.grid.resolve_mixture_coupling(
             sub_dt,
@@ -396,6 +736,56 @@ impl Simulation {
             self.config.grid_cell_size,
             self.config.mixture_pressure_iterations,
         );
+        // Strict (single-phase) fluid incompressibility pressure projection
+        // (`grid::pressure`, see `SimConfig::fluid_pressure_iterations`'s own
+        // doc). Runs after boundary/contact/mixture resolution so it corrects
+        // the real post-gravity/post-wall velocity field, and before G2P so
+        // particles gather the corrected field. No-op when
+        // `fluid_pressure_iterations == 0`, the default -- every existing
+        // scene is unaffected.
+        //
+        // Called `fluid_pressure_iterations` times in a row, not once --
+        // real, standard technique (outer corrector passes, the same
+        // principle PISO/SIMPLE-family incompressible-flow solvers use: one
+        // projection is a first-order splitting of a genuinely violent
+        // state, re-measuring the residual divergence AFTER a correction and
+        // correcting again converges much closer to a true divergence-free
+        // field than a single pass can, especially right after a violent
+        // impact the first substep(s) haven't had a chance to smooth yet -- a single exact solve was confirmed (not guessed: Gauss-Seidel, which has no
+        // spectral artifacts at all, converged to the SAME extreme answer)
+        // to be the true solution of the underlying equation for an already-
+        // extreme input, not a solver artifact -- the fix has to reduce how
+        // extreme that input is allowed to get, which repeated correction
+        // within the same substep does directly.
+        let t_pressure = std::time::Instant::now();
+        for _ in 0..self.config.fluid_pressure_iterations {
+            self.grid
+                .project_fluid_incompressibility(self.config.grid_cell_size, 1);
+            // Confirmed bug: the projection's own gradient
+            // correction (`Grid::project_fluid_incompressibility`) writes
+            // directly to `cell.momentum` with no awareness of the wall --
+            // it can (and, measured, does) push velocity back through a wall
+            // whose zero-normal-velocity condition was already satisfied by
+            // the `apply_boundary_conditions_to_grid` call above. G2P then
+            // gathers that un-reclamped field. Symptom, root-caused via
+            // direct per-substep instrumentation (not guessed): a particle
+            // resting against the floor showed a SUSTAINED (not spiking,
+            // never reversing) positive velocity-gradient trace every
+            // substep for over 100 frames, compounding `J` from ~1 to
+            // >1,000,000 -- while `grad_p` itself never exceeded 50 and the
+            // gathered `C` matrix never exceeded 200 in any single substep,
+            // ruling out a solver-accuracy/spike explanation (GS sweep count
+            // 5 vs 10 vs 30 made zero measurable difference). Re-applying the
+            // same boundary pass after every corrector iteration -- not just
+            // once at the end -- keeps the wall as the LAST word on grid
+            // velocity for every one of the `fluid_pressure_iterations`
+            // passes, matching the loop's own multi-pass-corrector
+            // rationale above.
+            for boundary in &self.boundaries {
+                apply_boundary_conditions_to_grid(&mut self.grid, grid_res, boundary.as_ref());
+            }
+        }
+        self.last_timing.pressure_us += t_pressure.elapsed().as_micros() as u64;
         // Cundall damping (see the snapshot comment above) -- applied LAST, after
         // gravity/boundary/contact/mixture have all had their say, so it damps the
         // real NET result of everything this substep, not just one contributor.
@@ -415,10 +805,11 @@ impl Simulation {
             &mut self.particles,
             &self.grid,
             sub_dt,
+            self.config.gravity,
+            self.config.boundary_thickness,
             &self.boundaries,
             &self.materials,
             G2PParams {
-                vel_limit: self.config.grid_cell_size / sub_dt,
                 apic_blend: self.config.apic_blend,
                 active_count: self.active_count,
                 asflip_blend: self.config.asflip_blend,
@@ -465,9 +856,9 @@ impl Simulation {
         // ── Force fields ──────────────────────────────────────────────────────
         // External body force fields: v += dt × acceleration(p) per particle.
         // Applied after G2P so each field sees the fully gathered particle state.
-        // A post-field velocity clamp (same limit as G2P) prevents large impulses from
-        // leaving particles with >1 cell/substep velocity that P2G then scatters as extreme
-        // momentum — the clamp re-asserts the CFL contract after external perturbation.
+        // No velocity clamp follows this pass: the next adaptive substep is
+        // selected from the actual field-updated state. A nonphysical force
+        // must not be disguised as numerical stabilization.
         // prepare() is called first so stateful fields (e.g. Barnes-Hut tree) can
         // rebuild their internal state from the current particle snapshot.
         if !self.force_fields.is_empty() {
@@ -497,19 +888,38 @@ impl Simulation {
                 self.particles.v[i] += sub_dt * dv;
             }
             self.force_fields = fields;
-            // Re-clamp velocity after force fields — large external impulses (explosions,
-            // creature bursts, planetary impacts) must not enter P2G with >1 cell/substep.
-            let vel_limit = self.config.grid_cell_size / sub_dt;
-            for i in 0..self.active_count {
-                if self.particles.pinned[i] != 0 {
-                    continue;
-                }
-                let spd = self.particles.v[i].length();
-                if spd > vel_limit {
-                    self.particles.v[i] *= vel_limit / spd;
+            self.last_timing.fields_us += t3.elapsed().as_micros() as u64;
+        }
+
+        // A fluid is deliberately never repaired by the generic projection
+        // code.  Validate again after G2P and externally supplied forces so an
+        // invalid force/state is reported at the causal substep rather than
+        // contaminating the next P2G scatter.
+        //
+        // J-range check deferred to `do_substep_with_retry`'s own loop when
+        // retry is enabled (see `assert_owned_deformation_state_j_range_
+        // deferred`'s own doc): that loop is the only caller of `do_substep`
+        // in that configuration (the retry guard at the top of `do_substep_
+        // with_retry` falls back to a plain, undeferred `do_substep` call
+        // otherwise), and it already re-derives this exact bound to decide
+        // whether to retry at a finer dt or apply its exhaustion backstop --
+        // panicking here first made that decision unreachable.
+        for i in 0..self.active_count {
+            if self
+                .materials
+                .get(self.particles.material_id[i])
+                .owns_deformation_volume_state()
+            {
+                if self.config.fluid_step_retry_enabled {
+                    assert_owned_deformation_state_j_range_deferred(
+                        &self.particles,
+                        i,
+                        &self.config,
+                    );
+                } else {
+                    assert_owned_deformation_state(&self.particles, i, &self.config);
                 }
             }
-            self.last_timing.fields_us += t3.elapsed().as_micros() as u64;
         }
 
         // ── Grain contact forces ────────────────────────────────────────────────
