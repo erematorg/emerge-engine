@@ -9,14 +9,11 @@ use egui_wgpu::ScreenDescriptor;
 /// gravity slider (`Simulation::set_gravity`, 1.0 = genuine 9.81 m/s²).
 ///
 /// PHASE RANGE (this material's own version of sand's loose/dense split):
-/// cycles between its three real, distinct presets --
-/// `saturated_loam` (soft, yields easily), `consolidated_clay` (stiff,
-/// slower creep -- a preset previously found unstable, now fixed via
-/// `cundall_damping=1.0`+`apic_blend=0.05`; see `granular_fluid_
-/// consolidated_clay_settles_with_cundall_damping` in `tests/
-/// physics_correctness.rs`, both enabled here by default so this demo shows
-/// the already-fixed settled behavior, not the old oscillation), and
-/// `cytoplasmic` (soft biological-matrix regime).
+/// cycles between its three distinct presets -- `saturated_loam` (soft,
+/// yields easily), `consolidated_clay` (stiff, slower creep), and
+/// `cytoplasmic` (soft biological-matrix regime). Their declared shear and
+/// bulk viscosities supply dissipation; this demo never applies global
+/// settling/Cundall damping as a substitute for constitutive physics.
 ///
 /// Honest disclosure carried over from the material's own doc: the
 /// constitutive LAW (Tait EOS + corotated elastic + SVD plasticity) is real
@@ -53,17 +50,13 @@ const POUR_BOX: IVec2 = IVec2::new(2, 1);
 const DIG_RADIUS: f32 = 4.0;
 
 fn make_sim() -> Simulation {
-    let mut config = SimConfig {
+    // Dissipation is supplied only by the material's declared shear/bulk
+    // viscosity. No global settling or Cundall damping is enabled here.
+    let config = SimConfig {
         boundary_thickness: 3,
         max_substeps_per_step: 12,
         ..SimConfig::earth(GRID, 0.01, DT)
     };
-    // Already-validated quasi-static settling recipe -- see
-    // granular_fluid_consolidated_clay_settles_with_cundall_damping
-    // (tests/physics_correctness.rs). Enabled by default so this demo shows
-    // the material's real settled behavior, not the pre-fix oscillation.
-    config.cundall_damping = 1.0;
-    config.apic_blend = 0.05;
 
     let spawn = |c: Vec2, mat, seed| SpawnRegion {
         spacing: 0.5,
@@ -76,7 +69,17 @@ fn make_sim() -> Simulation {
         position_jitter: 0.3,
         ..SpawnRegion::for_sim(&config)
     };
-    let mut solver = Simulation::new(config, spawn(Vec2::new(16.0, 40.0), MAT_LOAM, 11))
+    // Correction:
+    // spawning at y=40 (same ~30-unit drop `basic_sand_gui.rs` also uses)
+    // exposed a measured impact-stability gap -- unlike sand,
+    // GranularFluidMaterial's own numerics bounce substantially on a hard
+    // impact even with real viscosity added (see `dynamic_viscosity`/
+    // `bulk_viscosity` on the material itself). This demo's own point is
+    // cursor push/pull/dig/pour interaction, not impact-stress-testing a
+    // free fall this material was never shown to handle as well as sand --
+    // spawning close to the floor sidesteps a disclosed, still-open
+    // gap rather than hiding it.
+    let mut solver = Simulation::new(config, spawn(Vec2::new(16.0, 12.0), MAT_LOAM, 11))
         .with_default_material(Box::new(GranularFluidMaterial::saturated_loam(600.0, 0.3)))
         .with_material(
             MAT_CLAY,
@@ -87,7 +90,7 @@ fn make_sim() -> Simulation {
             Box::new(GranularFluidMaterial::cytoplasmic(600.0, 0.3)),
         )
         .with_boundary(Box::new(SlipBoundary::new(config.boundary_thickness)));
-    let _ = solver.add_body(spawn(Vec2::new(48.0, 40.0), MAT_CLAY, 22));
+    let _ = solver.add_body(spawn(Vec2::new(48.0, 12.0), MAT_CLAY, 22));
     solver
 }
 
