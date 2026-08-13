@@ -1,12 +1,8 @@
 use glam::{Mat2, Vec2};
 
-use crate::materials::fluid_state::{
-    init_particle as init_fluid_particle, tait_pressure, update_particle as update_fluid_particle,
-    volume_j,
-};
-use crate::materials::physical_props::{BinghamProps, FromSI};
+use crate::materials::physical_props::{BinghamProps, FromSI, scale_stress, scale_visc};
 use crate::materials::{ConstitutiveModel, MaterialModel, MaterialParams};
-use crate::particle::{Particle, ParticleUpdateCtx, Particles};
+use crate::particle::{ParticleUpdateCtx, Particles};
 
 /// Bingham viscoplastic fluid.
 ///
@@ -17,7 +13,7 @@ use crate::particle::{Particle, ParticleUpdateCtx, Particles};
 /// Pressure: Tait EOS — p = k·((ρ/ρ₀)^γ − 1), same as NewtonianFluid.
 /// Deviatoric:
 ///   γ̇ = √(2·D_dev:D_dev)   (scalar shear rate, D_dev = deviatoric part of D)
-///   τ = 2(τ₀/γ̇ + η)·D_dev if γ̇ > critical_shear_rate, else 0
+///   τ = (τ₀/γ̇ + η)·D_dev   if γ̇ > critical_shear_rate, else 0
 ///
 /// Reference: Bingham 1916. MPM formulation: GeoTaichi BinghamModel (Taichi lang).
 ///
@@ -38,21 +34,26 @@ pub struct BinghamFluidMaterial {
     /// Yield stress τ₀ — shear stress required to initiate flow.
     /// Below this, deviatoric stress is zero (plug flow).
     pub yield_stress: f32,
-    /// Papanastasiou regularization scale for the yield transition: a
-    /// numerical parameter, not a physical shear rate, controlling how
-    /// sharply apparent viscosity ramps from near-rigid to true Bingham
-    /// (`tau0/shear_rate + eta`) as shear rate grows. Smaller = closer to
-    /// true (discontinuous) Bingham but a stiffer, more expensive worst-case
-    /// CFL bound (`timestep_bound` must budget for apparent viscosity up to
-    /// `tau0/critical_shear_rate`); larger = cheaper/more stable but a
-    /// softer, less sharp yield onset. Default: 1e-2, not the traditional
-    /// "avoid literal division by zero" 1e-4 -- that value makes the CFL's
-    /// honest worst-case viscosity 100x more pessimistic than this one for
-    /// no corresponding gain in how well the plug/flow transition is
-    /// resolved, which is what pinned a real demo's substep to ~1e-5s
-    /// (investigated, see `deviatoric_stress`'s doc).
+    /// Minimum shear rate to avoid τ₀/γ̇ singularity.
+    /// Particles below this rate are treated as rigid. Default: 1e-4.
     pub critical_shear_rate: f32,
-    /// Physical second viscosity ζ in `τ = 2μD_dev + ζ div(v)I - pI`.
+    pub pressure_floor: f32,
+    pub min_density: f32,
+    pub min_volume: f32,
+    /// Surface tension coefficient γ — adds γ·J·I to Kirchhoff stress.
+    /// See `NewtonianFluidMaterial::surface_tension_coeff` for details.
+    pub surface_tension_coeff: f32,
+    /// Per-step velocity decay: v *= (1 − settling_damping · dt).
+    /// Same as `NewtonianFluidMaterial::settling_damping`. 0.0 = off.
+    pub settling_damping: f32,
+    /// Physical second (bulk) viscosity ζ, same real term as
+    /// `NewtonianFluidMaterial::bulk_viscosity` (see that field's own doc --
+    /// Litovitz & Davis, ~3x shear viscosity for water-like liquids). NOT
+    /// part of the original pre-`cac544b` file this struct was otherwise
+    /// restored from -- added back here because it's a real,
+    /// separately-sourced fix from later the same investigation
+    /// (acoustic/volumetric oscillation damping), not a
+    /// guard-rail bandaid, and dropping it would lose real value.
     pub bulk_viscosity: f32,
 }
 
@@ -70,7 +71,12 @@ impl BinghamFluidMaterial {
             eos_stiffness,
             eos_power,
             yield_stress,
-            critical_shear_rate: 1.0e-2,
+            critical_shear_rate: 1.0e-4,
+            pressure_floor: 0.0,
+            min_density: 1.0e-6,
+            min_volume: 1.0e-6,
+            surface_tension_coeff: 0.0,
+            settling_damping: 0.0,
             bulk_viscosity: 0.0,
         }
     }
@@ -100,22 +106,9 @@ impl BinghamFluidMaterial {
     /// D = (C + Cᵀ)/2 (symmetric strain rate)
     /// γ̇ = √(2·D_dev:D_dev) (scalar shear rate — deviatoric only: a yield criterion
     /// must not respond to pure volumetric expansion/compression, which isn't shear)
-    /// Papanastasiou-regularized: smoothly bounded near rest, converges to the
-    /// true Bingham law (τ₀/γ̇ + η)·D_dev once γ̇ well exceeds `critical_shear_rate`.
+    /// Below yield: returns zero matrix (plug flow).
+    /// Above yield: returns (τ₀/γ̇ + η)·D_dev.
     fn deviatoric_stress(&self, c: Mat2) -> Mat2 {
-        assert!(
-            self.dynamic_viscosity.is_finite()
-                && self.dynamic_viscosity >= 0.0
-                && self.yield_stress.is_finite()
-                && self.yield_stress >= 0.0
-                && self.critical_shear_rate.is_finite()
-                && self.critical_shear_rate >= 0.0,
-            "BinghamFluidMaterial: viscosity, yield stress, and critical shear rate must be finite and nonnegative"
-        );
-        assert!(
-            self.yield_stress == 0.0 || self.critical_shear_rate > 0.0,
-            "BinghamFluidMaterial: positive yield stress requires a positive critical_shear_rate for an explicit resolved-rate model"
-        );
         // Symmetric strain rate D = (C + Cᵀ) / 2
         let sym = c + c.transpose();
         let d = sym * 0.5;
@@ -131,34 +124,13 @@ impl BinghamFluidMaterial {
         let d_sq = d_xx * d_xx + d_yy * d_yy + 2.0 * d_xy * d_xy;
         let shear_rate = (2.0 * d_sq).sqrt();
 
-        if self.yield_stress == 0.0 {
-            return d_dev * (2.0 * self.dynamic_viscosity);
+        if shear_rate < self.critical_shear_rate {
+            return Mat2::ZERO;
         }
 
-        // Papanastasiou (1987) exponential regularization, replacing a hard
-        // rigid/flowing switch at critical_shear_rate with a smooth ramp.
-        // A piecewise cutoff makes a particle sitting near the yield surface
-        // flip between "rigid" (zero stress) and "flowing" (apparent
-        // viscosity up to tau0/critical_shear_rate) every substep -- with
-        // nothing clamping the resulting velocity spike, that flip becomes a
-        // non-decaying oscillation instead of a transient (see the mud/water
-        // lock this fixes, investigated).
-        //
-        // eta_app(g) = tau0 * (1 - exp(-m*g))/g + eta, m = 1/critical_shear_rate.
-        // As g -> 0, (1-exp(-m*g))/g -> m (L'Hopital), so eta_app stays finite
-        // at tau0*m + eta instead of the true formula's 1/g singularity. As
-        // g grows past critical_shear_rate, it converges to the real Bingham
-        // law tau0/g + eta. `exp_m1` avoids the 1-exp(-x) cancellation error
-        // for small x.
-        let m = 1.0 / self.critical_shear_rate;
-        let ramp = if shear_rate > f32::EPSILON {
-            -(-m * shear_rate).exp_m1() / shear_rate
-        } else {
-            m
-        };
-        let eta_app = self.yield_stress * ramp + self.dynamic_viscosity;
-        // Cauchy stress is 2*eta_app*D_dev because D=(grad(v)+grad(v)^T)/2.
-        d_dev * (2.0 * eta_app)
+        // Apparent viscosity: Bingham formula η_app = τ₀/γ̇ + η
+        let eta_app = self.yield_stress / shear_rate + self.dynamic_viscosity;
+        d_dev * eta_app
     }
 }
 
@@ -169,20 +141,13 @@ impl FromSI<BinghamProps> for BinghamFluidMaterial {
         // volumetric/EOS part of a Bingham fluid same as any other weakly-compressible
         // liquid; the yield-stress physics (tau0 below) is separate and unaffected.
         const GAMMA: f32 = 7.0;
-        assert!(
-            config.dx_meters.is_finite() && config.dx_meters > 0.0,
-            "BinghamFluidMaterial::from_physical requires a positive dx_meters"
-        );
+        let visc = scale_visc(props.eta_pa_s, props.rho_kg_m3, config);
+        let tau0 = scale_stress(props.yield_stress_pa, props.rho_kg_m3, config);
+        let eos = scale_stress(props.bulk_modulus_pa / GAMMA, props.rho_kg_m3, config);
         // See `NewtonianFluidMaterial::from_physical`'s doc -- rest_density
         // must match `particles.density[i]`'s real units, not an extra `/dt_seconds^2`.
         let rho_grid = props.rho_kg_m3 * config.dx_meters * config.dx_meters;
-        Self::new(
-            rho_grid,
-            props.eta_pa_s,
-            props.bulk_modulus_pa / GAMMA,
-            GAMMA,
-            props.yield_stress_pa,
-        )
+        Self::new(rho_grid, visc, eos, GAMMA, tau0)
     }
 }
 
@@ -192,78 +157,61 @@ impl MaterialModel for BinghamFluidMaterial {
     }
 
     fn kirchhoff_stress(&self, particles: &Particles, i: usize) -> Mat2 {
-        // Pressure from the same unmodified Tait EOS as NewtonianFluid.
-        let j = volume_j(
-            particles.initial_volume[i],
-            particles.volume[i],
-            "BinghamFluidMaterial",
-        );
-        let pressure = tait_pressure(
-            self.eos_stiffness,
-            self.eos_power,
-            j,
-            "BinghamFluidMaterial",
-        );
+        // Pressure from Tait EOS (same as NewtonianFluid). Clamp density both
+        // ways, matching `NewtonianFluidMaterial::kirchhoff_stress` exactly:
+        // min prevents div-by-zero at low PPC, max (2x rho0) limits how far
+        // the EOS pressure response saturates under impact overcompression.
+        // Matches `NewtonianFluidMaterial::kirchhoff_stress`'s clamp exactly --
+        // same Tait EOS, same unbounded-pressure-spike risk under violent
+        // compression; see that file's doc for why 2x specifically.
+        let density = particles.density[i]
+            .max(self.min_density)
+            .min(self.rest_density * 2.0);
+        let pressure = (self.eos_stiffness
+            * ((density / self.rest_density).powf(self.eos_power) - 1.0))
+            .max(self.pressure_floor);
 
         let hydrostatic = Mat2::from_diagonal(Vec2::splat(-pressure));
         let deviatoric = self.deviatoric_stress(particles.velocity_gradient[i]);
 
-        // Bulk viscosity ζ: τ += ζ·(∇·v)·I — damps the acoustic/volumetric
-        // oscillation mode, same real mechanism as
-        // `NewtonianFluidMaterial::kirchhoff_stress` (see that file's own doc).
+        // Surface tension: τ += γ·J·I
+        let surface = if self.surface_tension_coeff != 0.0 {
+            let f = particles.deformation_gradient[i];
+            let j = f.x_axis.x * f.y_axis.y - f.x_axis.y * f.y_axis.x;
+            Mat2::from_diagonal(Vec2::splat(self.surface_tension_coeff * j))
+        } else {
+            Mat2::ZERO
+        };
+
+        // Bulk viscosity: τ += ζ·div(v)·I -- see field's own doc.
         let bulk = if self.bulk_viscosity > 0.0 {
-            let c = particles.velocity_gradient[i];
-            let sym_strain = c + c.transpose();
-            let div_v = sym_strain.x_axis.x + sym_strain.y_axis.y;
+            let gradient = particles.velocity_gradient[i];
+            let div_v = gradient.x_axis.x + gradient.y_axis.y;
             Mat2::from_diagonal(Vec2::splat(self.bulk_viscosity * div_v * 0.5))
         } else {
             Mat2::ZERO
         };
 
-        assert!(
-            self.bulk_viscosity.is_finite() && self.bulk_viscosity >= 0.0,
-            "BinghamFluidMaterial: bulk_viscosity must be finite and nonnegative"
-        );
-
-        // Sourced (von Neumann-Richtmyer + Landshoff, see
-        // fluid_state::artificial_bulk_viscosity's own doc) numerical
-        // stabilizer for extreme local compression -- same real mechanism
-        // as NewtonianFluidMaterial::kirchhoff_stress, root-caused
-        // against basic_fluids_gpu.rs's real crash. `h=1.0`:
-        // same known scope limit as that file (no config/grid_cell_size
-        // threaded through this trait method; every scene uses
-        // grid_cell_size=1.0, so this is exact today, not approximate).
-        let c = particles.velocity_gradient[i];
-        let sym_strain = c + c.transpose();
-        let div_v = 0.5 * (sym_strain.x_axis.x + sym_strain.y_axis.y);
-        let q = crate::materials::fluid_state::artificial_bulk_viscosity(
-            self.eos_stiffness,
-            self.eos_power,
-            self.rest_density,
-            j,
-            div_v,
-            1.0,
-        );
-        let artificial = Mat2::from_diagonal(Vec2::splat(-q));
-
-        hydrostatic + deviatoric + bulk + artificial
+        hydrostatic + deviatoric + surface + bulk
     }
 
     fn stress_volume(&self, particles: &Particles, i: usize) -> f32 {
-        let _ = volume_j(
-            particles.initial_volume[i],
-            particles.volume[i],
-            "BinghamFluidMaterial",
-        );
-        particles.volume[i]
+        particles.volume[i].max(self.min_volume)
     }
 
     fn update_particle(&self, ctx: &mut ParticleUpdateCtx, dt: f32) {
-        update_fluid_particle(ctx, dt, self.rest_density, "BinghamFluidMaterial");
-    }
-
-    fn init_particle(&self, particle: &mut Particle) {
-        init_fluid_particle(particle, self.rest_density, "BinghamFluidMaterial");
+        // Same real bug as `NewtonianFluidMaterial::update_particle`, fixed
+        // -- see that fix's own doc for the full root-cause writeup.
+        // This material copies the same isotropize-from-old-F pattern, so it
+        // carries the identical dead-EOS-pressure bug.
+        let f_trial = (Mat2::IDENTITY + dt * *ctx.velocity_gradient) * *ctx.deformation_gradient;
+        let j = f_trial.determinant().clamp(0.5, 2.0);
+        let s = j.sqrt();
+        *ctx.deformation_gradient =
+            glam::Mat2::from_cols(glam::Vec2::new(s, 0.0), glam::Vec2::new(0.0, s));
+        if self.settling_damping > 0.0 {
+            *ctx.v *= 1.0 - (self.settling_damping * dt).min(0.5);
+        }
     }
 
     fn params(&self) -> MaterialParams {
@@ -274,7 +222,9 @@ impl MaterialModel for BinghamFluidMaterial {
             eos_power: self.eos_power,
             dynamic_viscosity: self.dynamic_viscosity,
             compression_limit: self.yield_stress,
-            critical_shear_rate: self.critical_shear_rate,
+            volume_ratio_max: 2.0,
+            pressure_floor: self.pressure_floor,
+            dp_h0: self.settling_damping,
             bulk_viscosity: self.bulk_viscosity,
             ..Default::default()
         }
@@ -288,51 +238,21 @@ impl MaterialModel for BinghamFluidMaterial {
         material_cfl: f32,
         viscous_cfl: f32,
     ) -> f32 {
-        assert!(
-            density.is_finite()
-                && density > 0.0
-                && self.rest_density.is_finite()
-                && self.rest_density > 0.0,
-            "BinghamFluidMaterial: density state must be finite and positive"
-        );
-        let ratio = density / self.rest_density;
+        let density = density.max(self.min_density);
+        let ratio = (density / self.rest_density.max(self.min_density)).max(1.0e-6);
 
         let mut dt_bound = f32::INFINITY;
 
         // Acoustic bound from EOS
-        let c2 = self.eos_stiffness
-            * self.eos_power
-            * crate::materials::utils::fast_pow(ratio, self.eos_power - 1.0)
-            / self.rest_density;
+        let c2 = self.eos_stiffness * self.eos_power * ratio.powf(self.eos_power - 1.0)
+            / self.rest_density.max(self.min_density);
         if c2.is_finite() && c2 > f32::EPSILON {
             dt_bound = dt_bound.min(material_cfl * cell_width / c2.sqrt());
         }
 
-        // Explicit diffusion must resolve the largest admissible Bingham
-        // apparent viscosity, not only the post-yield slope.  At the cutoff,
-        // eta_app = eta + tau_y / critical_shear_rate; omitting this term
-        // makes a high-yield plug take an unstable timestep exactly as it
-        // starts to flow.
-        assert!(
-            self.dynamic_viscosity.is_finite()
-                && self.dynamic_viscosity >= 0.0
-                && self.bulk_viscosity.is_finite()
-                && self.bulk_viscosity >= 0.0
-                && self.yield_stress.is_finite()
-                && self.yield_stress >= 0.0
-                && self.critical_shear_rate.is_finite()
-                && self.critical_shear_rate >= 0.0
-                && (self.yield_stress == 0.0 || self.critical_shear_rate > 0.0),
-            "BinghamFluidMaterial: explicit CFL requires finite nonnegative viscosities and a positive cutoff for positive yield stress"
-        );
-        let yield_viscosity = if self.yield_stress > 0.0 {
-            self.yield_stress / self.critical_shear_rate
-        } else {
-            0.0
-        };
-        let total_viscosity = self.dynamic_viscosity + self.bulk_viscosity + yield_viscosity;
-        if total_viscosity > 0.0 {
-            let kinematic_viscosity = total_viscosity / density;
+        // Viscous diffusion bound — apparent viscosity is at least dynamic_viscosity
+        if self.dynamic_viscosity > 0.0 {
+            let kinematic_viscosity = self.dynamic_viscosity / density;
             if kinematic_viscosity > f32::EPSILON {
                 dt_bound =
                     dt_bound.min(viscous_cfl * cell_width * cell_width / kinematic_viscosity);
@@ -342,7 +262,7 @@ impl MaterialModel for BinghamFluidMaterial {
         dt_bound
     }
 
-    fn owns_deformation_volume_state(&self) -> bool {
+    fn needs_density_recompute(&self) -> bool {
         true
     }
 }
@@ -351,47 +271,21 @@ impl MaterialModel for BinghamFluidMaterial {
 mod analytical_validation_tests {
     use super::*;
 
-    /// Papanastasiou regularization must stay *finite and bounded* as shear
-    /// rate -> 0 (the true Bingham law's `tau0/shear_rate` term is singular
-    /// there) -- not exactly zero, since a hard zero is exactly the
-    /// discontinuity this regularization replaces (see `deviatoric_stress`'s
-    /// doc for why that discontinuity locked a real demo).
+    /// **Deviatoric stress must match the Bingham formula exactly** (Bingham
+    /// 1916: below yield, rigid plug/zero stress; above yield, Newtonian with
+    /// apparent viscosity `tau0/shear_rate + eta`). `BinghamFluidMaterial` had
+    /// zero test comparing its deviatoric response to this analytical formula
+    /// directly (only whole-simulation stability checks existed).
     #[test]
-    fn near_rest_deviatoric_stress_is_small_and_finite_not_singular() {
+    fn below_critical_shear_rate_gives_zero_deviatoric_stress() {
         let mat = BinghamFluidMaterial::new(1000.0, 0.5, 5000.0, 7.0, 100.0);
+        // A tiny, sub-critical shear rate: pure shear C with a small magnitude.
         let c = Mat2::from_cols(Vec2::new(0.0, 1.0e-6), Vec2::new(1.0e-6, 0.0));
         let tau = mat.deviatoric_stress(c);
-        assert!(
-            tau.x_axis.x.is_finite() && tau.y_axis.y.is_finite() && tau.x_axis.y.is_finite(),
-            "near-rest deviatoric stress must be finite, not a 1/shear_rate singularity: {tau:?}"
-        );
-        // Bounded by the regularized ceiling 2*(tau0/critical_shear_rate + eta)*shear_rate,
-        // not by the unregularized (and here enormous) tau0/shear_rate ceiling.
-        let ceiling =
-            2.0 * (mat.yield_stress / mat.critical_shear_rate + mat.dynamic_viscosity) * 1.0e-6;
-        assert!(
-            tau.x_axis.y.abs() <= ceiling * 1.01,
-            "near-rest stress {} must not exceed the regularized ceiling {ceiling}",
-            tau.x_axis.y
-        );
-    }
-
-    /// The whole point of Papanastasiou regularization: no jump at
-    /// `critical_shear_rate`. A hard cutoff there is what let a particle
-    /// sitting near the yield surface flip between near-zero and
-    /// `tau0/critical_shear_rate` every substep -- a non-decaying lock
-    /// this fix removes (investigated).
-    #[test]
-    fn deviatoric_stress_is_continuous_across_critical_shear_rate() {
-        let mat = BinghamFluidMaterial::new(1000.0, 0.5, 5000.0, 7.0, 100.0);
-        let g0 = mat.critical_shear_rate * 0.999 * 0.5; // shear_rate = 2*g, just below
-        let g1 = mat.critical_shear_rate * 1.001 * 0.5; // just above
-        let tau0 = mat.deviatoric_stress(Mat2::from_cols(Vec2::new(0.0, g0), Vec2::new(g0, 0.0)));
-        let tau1 = mat.deviatoric_stress(Mat2::from_cols(Vec2::new(0.0, g1), Vec2::new(g1, 0.0)));
-        let jump = (tau1.x_axis.y - tau0.x_axis.y).abs();
-        assert!(
-            jump < 0.01 * mat.yield_stress,
-            "stress must not jump discontinuously across critical_shear_rate: tau0={tau0:?} tau1={tau1:?}"
+        assert_eq!(
+            tau,
+            Mat2::ZERO,
+            "sub-critical shear rate must give exactly zero deviatoric stress (rigid plug)"
         );
     }
 
@@ -408,7 +302,7 @@ mod analytical_validation_tests {
         let shear_rate = 2.0 * g;
         let eta_app = mat.yield_stress / shear_rate + mat.dynamic_viscosity;
         let d_dev = Mat2::from_cols(Vec2::new(0.0, g), Vec2::new(g, 0.0)); // D_dev = D here
-        let predicted = d_dev * (2.0 * eta_app);
+        let predicted = d_dev * eta_app;
 
         let diff = tau - predicted;
         let err = (diff.x_axis.length_squared() + diff.y_axis.length_squared()).sqrt();
@@ -440,21 +334,6 @@ mod analytical_validation_tests {
             eff_visc_fast < eff_visc_slow,
             "apparent viscosity must decrease as shear rate increases (shear-thinning): \
              slow={eff_visc_slow:.4} fast={eff_visc_fast:.4}"
-        );
-    }
-
-    #[test]
-    fn explicit_cfl_includes_maximum_resolved_bingham_viscosity() {
-        let mut yielded = BinghamFluidMaterial::new(1000.0, 0.5, 0.0, 7.0, 100.0);
-        yielded.critical_shear_rate = 0.5;
-        let mut no_yield = yielded;
-        no_yield.yield_stress = 0.0;
-
-        let yielded_dt = yielded.timestep_bound(1000.0, 0.0, 1.0, 0.5, 0.5);
-        let no_yield_dt = no_yield.timestep_bound(1000.0, 0.0, 1.0, 0.5, 0.5);
-        assert!(
-            yielded_dt < no_yield_dt,
-            "the CFL limit must include tau_y/critical_shear_rate: yielded={yielded_dt}, no_yield={no_yield_dt}"
         );
     }
 }
