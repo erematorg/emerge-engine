@@ -17,12 +17,11 @@
 //! is overwhelmingly bifurcation; true simultaneous trifurcation would need
 //! a further real extension, not attempted here.
 //!
-//! Per-edge/per-bending-vertex stiffness (`ea`/`ei`) is stored explicitly,
-//! not one shared `RodMaterial` — a real trunk and its fine branches
-//! genuinely differ in stiffness, unlike a single unbranched rod where one
-//! material was always a reasonable assumption. Damping stays network-wide
-//! for now (known simplification — real stiffness variation across a
-//! plant is dramatic, damping ratio variation far less so).
+//! Per-edge/per-bending-vertex stiffness and damping (`ea`/`ei`,
+//! `axial_damping`/`bending_damping`) are stored explicitly, not one shared
+//! `RodMaterial` — a real trunk and its fine branches genuinely differ in
+//! their mechanical response, unlike a single unbranched rod where one
+//! material was always a reasonable assumption.
 
 use glam::Vec2;
 
@@ -34,6 +33,7 @@ pub struct NetworkEdge {
     pub b: usize,
     pub rest_length_m: f32,
     pub ea: f32,
+    pub axial_damping: f32,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -43,6 +43,7 @@ pub struct NetworkBendingVertex {
     pub p2: usize,
     pub rest_curvature: f32,
     pub ei: f32,
+    pub bending_damping: f32,
     pub voronoi_length_m: f32,
 }
 
@@ -55,7 +56,9 @@ pub struct RodNetwork {
     pub position_compensation: Vec<Vec2>,
     pub edges: Vec<NetworkEdge>,
     pub bending: Vec<NetworkBendingVertex>,
+    /// Default copied into new edges by network constructors.
     pub axial_damping: f32,
+    /// Default copied into new bending vertices by network constructors.
     pub bending_damping: f32,
 }
 
@@ -138,6 +141,7 @@ pub fn build_y_branch(spec: YBranchSpec) -> RodNetwork {
             b: i + 1,
             rest_length_m: trunk_seg_m,
             ea,
+            axial_damping,
         });
     }
     for i in 0..n_trunk_points.saturating_sub(2) {
@@ -148,6 +152,7 @@ pub fn build_y_branch(spec: YBranchSpec) -> RodNetwork {
             p2: i + 2,
             rest_curvature: 0.0,
             ei,
+            bending_damping,
             voronoi_length_m: voronoi,
         });
     }
@@ -179,6 +184,7 @@ pub fn build_y_branch(spec: YBranchSpec) -> RodNetwork {
             b: w[1],
             rest_length_m: branch_seg_m,
             ea,
+            axial_damping,
         });
     }
     for w in branch_indices.windows(3) {
@@ -188,6 +194,7 @@ pub fn build_y_branch(spec: YBranchSpec) -> RodNetwork {
             p2: w[2],
             rest_curvature: 0.0,
             ei,
+            bending_damping,
             voronoi_length_m: branch_seg_m,
         });
     }
@@ -215,6 +222,7 @@ pub fn build_y_branch(spec: YBranchSpec) -> RodNetwork {
             p2: branch_indices[1],
             rest_curvature: discrete_curvature(p0, p1, p2),
             ei,
+            bending_damping,
             voronoi_length_m: 0.5 * (trunk_seg_m + branch_seg_m),
         });
     }
@@ -254,7 +262,7 @@ pub fn compute_network_internal_forces(net: &RodNetwork, dx_meters: f32) -> Vec<
         let f_stretch = edge.ea * (l - l0) / l0;
         let rel_v = (net.v[edge.b] - net.v[edge.a]) * dx_meters;
         let strain_rate = rel_v.dot(dir);
-        let f_damp = net.axial_damping * strain_rate;
+        let f_damp = edge.axial_damping * strain_rate;
 
         let f = (f_stretch + f_damp) * dir;
         force[edge.a] += f;
@@ -276,7 +284,7 @@ pub fn compute_network_internal_forces(net: &RodNetwork, dx_meters: f32) -> Vec<
         let kappa_dot = grad[0].dot(net.v[bv.p0] * dx_meters)
             + grad[1].dot(net.v[bv.p1] * dx_meters)
             + grad[2].dot(net.v[bv.p2] * dx_meters);
-        let damp_coeff = net.bending_damping * kappa_dot;
+        let damp_coeff = bv.bending_damping * kappa_dot;
 
         let total_coeff = coeff + damp_coeff;
         force[bv.p0] -= total_coeff * grad[0];
@@ -303,8 +311,8 @@ pub fn network_cfl_dt(net: &RodNetwork, safety: f32) -> f32 {
         let l0 = edge.rest_length_m.max(1.0e-9);
         omega_sq[edge.a] += edge.ea / (m_a * l0);
         omega_sq[edge.b] += edge.ea / (m_b * l0);
-        damping_rate[edge.a] += net.axial_damping;
-        damping_rate[edge.b] += net.axial_damping;
+        damping_rate[edge.a] += edge.axial_damping;
+        damping_rate[edge.b] += edge.axial_damping;
     }
     for bv in &net.bending {
         let voronoi_length = bv.voronoi_length_m.max(1.0e-9);
@@ -313,8 +321,8 @@ pub fn network_cfl_dt(net: &RodNetwork, safety: f32) -> f32 {
             if bv.ei > 0.0 {
                 omega_sq[p] += bv.ei / (m * voronoi_length.powi(3));
             }
-            if net.bending_damping > 0.0 {
-                damping_rate[p] += net.bending_damping / voronoi_length.powi(2);
+            if bv.bending_damping > 0.0 {
+                damping_rate[p] += bv.bending_damping / voronoi_length.powi(2);
             }
         }
     }
@@ -355,5 +363,85 @@ pub fn step_network(net: &mut RodNetwork, gravity: Vec2, dx_meters: f32, dt: f32
             continue;
         }
         net.x[i] += net.v[i] * dt;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn test_network() -> RodNetwork {
+        build_y_branch(YBranchSpec {
+            trunk_start: Vec2::new(0.0, 0.0),
+            junction: Vec2::new(0.0, 2.0),
+            branch_end: Vec2::new(2.0, 3.0),
+            n_trunk_points: 3,
+            n_branch_points: 3,
+            linear_density_kg_per_m: 1.0,
+            dx_meters: 1.0,
+            ea: 0.0,
+            ei: 0.0,
+            axial_damping: 2.0,
+            bending_damping: 3.0,
+        })
+    }
+
+    #[test]
+    fn constructor_copies_network_damping_defaults_to_each_branch_element() {
+        let net = test_network();
+        assert!(net.edges.iter().all(|edge| edge.axial_damping == 2.0));
+        assert!(
+            net.bending
+                .iter()
+                .all(|vertex| vertex.bending_damping == 3.0)
+        );
+    }
+
+    #[test]
+    fn internal_forces_use_per_element_damping_not_network_defaults() {
+        let mut net = test_network();
+        net.axial_damping = 1000.0;
+        net.bending_damping = 1000.0;
+        for edge in &mut net.edges {
+            edge.axial_damping = 0.0;
+        }
+        for vertex in &mut net.bending {
+            vertex.bending_damping = 0.0;
+        }
+        assert!(
+            network_cfl_dt(&net, 0.5).is_infinite(),
+            "CFL damping bound must also ignore network-wide construction defaults"
+        );
+
+        let edge = net.edges[0];
+        let edge_dir = (net.x[edge.b] - net.x[edge.a]).normalize();
+        net.v[edge.b] = edge_dir;
+        assert!(
+            compute_network_internal_forces(&net, 1.0)
+                .iter()
+                .all(|force| force.length() < 1.0e-6),
+            "network-wide defaults must not leak into existing edges or vertices"
+        );
+
+        net.edges[0].axial_damping = 4.0;
+        assert!(network_cfl_dt(&net, 0.5).is_finite());
+        let axial_forces = compute_network_internal_forces(&net, 1.0);
+        assert!(
+            axial_forces[edge.a].length() > 1.0,
+            "the edited edge's own axial damping must contribute force"
+        );
+
+        net.v.fill(Vec2::ZERO);
+        net.edges[0].axial_damping = 0.0;
+        let vertex = net.bending[0];
+        let grad =
+            discrete_curvature_gradient(net.x[vertex.p0], net.x[vertex.p1], net.x[vertex.p2]);
+        net.v[vertex.p0] = grad[0];
+        net.bending[0].bending_damping = 5.0;
+        let bending_forces = compute_network_internal_forces(&net, 1.0);
+        assert!(
+            bending_forces.iter().any(|force| force.length() > 1.0e-3),
+            "the edited bending vertex's own damping must contribute force"
+        );
     }
 }
