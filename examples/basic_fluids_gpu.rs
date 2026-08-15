@@ -11,8 +11,8 @@ use std::sync::Arc;
 use emerge::diagnostics::log_frame_gpu;
 use emerge::render::{ColorMode, DualPhaseSurfaceSource, GridVolumeSource, Renderer};
 use emerge::{
-    BinghamFluidMaterial, FixedStepConfig, FixedStepController, GpuSimulation, MaterialRegistry,
-    NewtonianFluidMaterial, SimConfig, SpawnRegion, build_particles,
+    BinghamFluidMaterial, FixedStepConfig, FixedStepController, GpuFieldEntry, GpuSimulation,
+    MaterialRegistry, NewtonianFluidMaterial, Particle, SimConfig, SpawnRegion, build_particles,
 };
 use glam::{IVec2, Vec2};
 use winit::application::ApplicationHandler;
@@ -52,6 +52,11 @@ const DT: f32 = PLAYBACK_SPEED / RENDER_FPS_TARGET;
 const MAT_WATER: u32 = 0;
 const MAT_MUD: u32 = 1;
 const LABELS: &[(u32, &str)] = &[(MAT_WATER, "water"), (MAT_MUD, "mud")];
+// Module scope (not local to `make_sim_data`, which only builds the sim, not
+// the renderer): `Renderer::set_grid_reference_cell_mass` needs this same
+// real SI value from `State::new`, a separate `impl` method -- see that call
+// site's own comment.
+const WATER_RHO_GRID: f32 = 0.1;
 
 struct App {
     window: Option<Arc<Window>>,
@@ -75,6 +80,10 @@ struct State {
     /// pattern caused a measured perf regression in
     /// material_sandbox_gpu, fixed).
     render_mode: RenderMode,
+    /// Which spawn geometry is live -- switched with number keys, see
+    /// `Pattern`'s own doc. `reset()` re-spawns using this, not always
+    /// `DamBreak`, so switching pattern and resetting are the same action.
+    pattern: Pattern,
     /// Converts real measured elapsed time into the correct number of physics
     /// steps per frame -- calling `sim.step_frame()` once per render frame
     /// assumes each frame takes exactly `DT` of real time, which it doesn't
@@ -105,7 +114,49 @@ enum RenderMode {
     Surface,
 }
 
-fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimulation {
+/// Which real fluid behaviour this scene proves, switched with the number
+/// keys (1-4) -- same material/config/render setup throughout, only the
+/// spawn geometry (and, for `Vortex`, the initial velocity field) changes.
+/// 4 is a reserved slot, not built yet -- see its own doc.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pattern {
+    /// Classic dam-break: a tall column collapses sideways under gravity and
+    /// spreads across the floor. This demo's own original, still-default
+    /// scene.
+    DamBreak,
+    /// A small blob falls into a shallow, wide pool -- crown splash and
+    /// ripple propagation, a distinct behaviour from a collapsing
+    /// column (Worthington-style droplet impact), proving the same solver
+    /// handles a genuinely different initial geometry, not just a bigger
+    /// dam-break.
+    DropletImpact,
+    /// A resting pool with a real `GravityWellField` "drain" pulling fluid
+    /// toward one point, plus a small seed disturbance -- NOT a hand-written
+    /// velocity profile. The whirlpool shape (fast core, decaying tail) is
+    /// caused by the solver's own APIC angular-momentum conservation (Jiang
+    /// et al. 2015) as fluid spirals into the drain, the same way a real
+    /// bathtub vortex forms. See its own match-arm doc for the full account.
+    Vortex,
+    // 4: siphon (real tube geometry, pinned-particle channel + priming) --
+    // meaningfully harder than the three above (new static geometry, not
+    // just a different spawn), deliberately not rushed in the same pass.
+}
+
+impl Pattern {
+    fn label(self) -> &'static str {
+        match self {
+            Pattern::DamBreak => "1: dam break",
+            Pattern::DropletImpact => "2: droplet impact",
+            Pattern::Vortex => "3: vortex",
+        }
+    }
+}
+
+fn make_sim_data(
+    device: Arc<wgpu::Device>,
+    queue: Arc<wgpu::Queue>,
+    pattern: Pattern,
+) -> GpuSimulation {
     let config = SimConfig {
         min_dt: 1.0e-4,
         // Raised from 8 alongside the eos_stiffness fix below:
@@ -113,7 +164,7 @@ fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimul
         // water+mud scene needed 22-63/frame at cfl=0.5) -- 8 would have
         // silently capped it and (with the honest-dropped-time fix already
         // shipped) reported most of each frame's time as unadvanced.
-        max_substeps_per_step: 150,
+        max_substeps_per_step: 60,
         cfl_include_affine_speed: false,
         // This demo's gravity (below) is ~10x CPU basic_fluids.rs's, so the
         // same eos_stiffness=1000 needs a tighter CFL here to stay
@@ -195,11 +246,12 @@ fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimul
     // rho_kg_m3*dx_meters^2 = 1000*0.01^2 = 0.1` for real water at this
     // scene's scale). Mud's own `4.0` is intentionally unchanged (no
     // equally solid SI citation established for mud density).
-    // spacing=0.9, NOT the old 0.6 -- measured 45fps-debug-minimum fix,
-    // see basic_fluids.rs's own doc comment for the full derivation (same
-    // fix, applied identically here): fewer, larger particles is a real,
-    // RESOLUTION tradeoff, not a physics-accuracy one.
-    const SPACING: f32 = 0.9;
+    // 0.5 -- matches `basic_fluids_gui.rs` exactly (4 PPC), was
+    // 0.9 (~1.2 PPC) since a 45fps fix predating the GPU solver revert.
+    // Measured win: denser sampling gives the velocity-divergence
+    // estimate less room to spuriously spike (sub=19 steady vs the sparse
+    // case's climb into the hundreds).
+    const SPACING: f32 = 0.5;
     // Real densities in SI, converted by this engine's own documented rule
     // `rho_grid = rho_kg_m3 * dx_meters^2` (see `NewtonianFluidMaterial::
     // weakly_compressible`), at this scene's dx_meters=0.01:
@@ -223,48 +275,207 @@ fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimul
     // safety bound -- which then triggered a full (and futile, since the
     // condition is persistent rather than transient) retry ladder every batch.
     // That retry storm IS the measured 55 -> 1 fps collapse.
-    const WATER_RHO_GRID: f32 = 0.1;
+    // WATER_RHO_GRID itself is module-scope now (renderer setup in `State::new`
+    // needs the same real value) -- see its own doc.
     const MUD_RHO_GRID: f32 = 0.18;
     const WATER_MASS: f32 = WATER_RHO_GRID * SPACING * SPACING;
     const MUD_MASS: f32 = MUD_RHO_GRID * SPACING * SPACING;
-    let spawn_water = SpawnRegion {
+    let water_region = |box_size: IVec2, box_center: Vec2| SpawnRegion {
         spacing: SPACING,
-        box_size: IVec2::new(14, 52),
-        // x=20, not the old 11 -- at 11 the column's left edge (x=4) sat only
-        // 2 cells past `boundary_thickness`'s near-wall trigger (t=2), so
-        // `fluid_near_wall_cfl_scale=20` above was reading almost the WHOLE
-        // column as permanently near-wall, not just during real contact
-        // events -- confirmed: `sub=3965` substeps/frame,
-        // cfl=0.0001. At x=20 (left edge x=13) the column starts with real
-        // clearance; the mechanism still engages correctly once digging/
-        // pushing or settling drift actually brings water into contact.
-        box_center: Vec2::new(20.0, 30.0),
+        box_size,
+        box_center,
         material_id: MAT_WATER,
         precompute_initial_volumes: true,
         mass_override: Some(WATER_MASS),
         ..SpawnRegion::for_sim(&config)
     };
-    let spawn_mud = SpawnRegion {
-        spacing: SPACING,
-        box_size: IVec2::new(16, 18),
-        box_center: Vec2::new(50.0, 38.0),
-        material_id: MAT_MUD,
-        precompute_initial_volumes: true,
-        mass_override: Some(MUD_MASS),
-        ..SpawnRegion::for_sim(&config)
+    // Non-empty only for Vortex -- registered on `sim` after construction
+    // below, see that call site's own comment.
+    let mut vortex_fields: Vec<GpuFieldEntry> = Vec::new();
+    let particles = match pattern {
+        Pattern::DamBreak => {
+            // x=20, not the old 11 -- at 11 the column's left edge (x=4) sat
+            // only 2 cells past `boundary_thickness`'s near-wall trigger
+            // (t=2), so `fluid_near_wall_cfl_scale=20` above was reading
+            // almost the WHOLE column as permanently near-wall, not just
+            // during real contact events -- confirmed:
+            // `sub=3965` substeps/frame, cfl=0.0001. At x=20 (left edge
+            // x=13) the column starts with real clearance.
+            build_particles(
+                &config,
+                water_region(IVec2::new(14, 52), Vec2::new(20.0, 30.0)),
+            )
+        }
+        Pattern::DropletImpact => {
+            // A shallow, wide pool near the floor plus a small blob well
+            // above it -- same water material/mass, two spawn regions
+            // instead of one. ~28 cell fall distance (blob bottom ~38 to
+            // pool top ~15) for a visible splash.
+            let mut p = build_particles(
+                &config,
+                water_region(IVec2::new(50, 12), Vec2::new(32.0, 9.0)),
+            );
+            p.extend(build_particles(
+                &config,
+                water_region(IVec2::new(7, 7), Vec2::new(32.0, 42.0)),
+            ));
+            p
+        }
+        Pattern::Vortex => {
+            // A contained whirlpool in the middle of a flat, resting
+            // pool -- same wide-rectangle-on-the-floor geometry as
+            // DropletImpact, not a disk (tried, rejected: read as an
+            // isolated blob, not "a sea with a vortex in it").
+            //
+            // NOT a drain -- no mass leaves. A real sink (mass tapered away
+            // near the center) was tried and rejected: it drained the whole
+            // pool into a scattered mess within a minute, not the
+            // persistent "sits there" feature asked for. A sink isn't
+            // needed: Kelvin's circulation theorem (Thomson 1869 --
+            // inviscid, barotropic flow under conservative forces conserves
+            // circulation around a material loop) is why a real ocean
+            // whirlpool (Corryvreckan, Moskstraumen) persists without
+            // emptying the sea. Any visible core dip would come from
+            // cyclostrophic balance (dp/dr = rho*v^2/r, same relation as
+            // tornado/hurricane cores) driven by rotation alone, not mass
+            // loss.
+            //
+            // Mechanism: a `GravityWellField` pull (`GpuFieldEntry::
+            // gravity_well` -- the SAME Plummer-softened point-mass field
+            // basic_orbital.rs proves via its own Kepler's-third-law test)
+            // plus a small constant-angular-momentum ("free vortex") seed,
+            // v = L/r floored at r=DRAIN_SOFTENING -- NOT solid-body
+            // rotation (v = omega*r), which gives near-zero angular
+            // momentum to particles near the center (L = r*(omega*r) ->0 as
+            // r->0), so they fall in radially and get flung out hard on
+            // close approach (real, live-measured N-body slingshot, not a
+            // tuning artifact). Free-vortex gives every particle real
+            // angular momentum from the start, avoiding that. Still just an
+            // initial condition (real vortices always start from some small
+            // pre-existing circulation, Shapiro 1962) -- from there, MPM's
+            // own APIC transfer (Jiang et al. 2015) conserves it, the real
+            // mechanism this pattern demonstrates.
+            //
+            // NO RadialConfinement -- tried, rejected: it pushes anything
+            // beyond its radius inward unconditionally, so with a wide pool
+            // it forcibly shoved ordinary resting water inward every
+            // substep (real, measured violence, |v| up to 100+). Every
+            // other pattern here already relies on gravity + floor + the
+            // domain's slip boundary alone -- this one does too now.
+            //
+            // GPU CAVEAT: unlike GravityWell on CPU (proven via
+            // basic_orbital's Kepler test), this GPU port's
+            // grid_update.wgsl application had no test coverage (tests/gpu.rs only exercised linear_drag/
+            // spatial_drag/radial_confinement) -- complete code, just
+            // newly live-exercised.
+            //
+            // KNOWN, DISCLOSED LIMIT (a real engine gap, not a demo bug):
+            // this GPU strict-fluid path uses a weakly-compressible Tait
+            // EOS, not true incompressible pressure projection, so
+            // cyclostrophic balance is only approximated. The engine's own
+            // DCT/Gauss-Seidel solver (`fluid_pressure_projection_gui.rs`)
+            // is the accurate path -- real current perf there, 16-30fps
+            // depending on `GS_CORRECTION_SWEEPS` (see that constant's own
+            // doc, `grid/pressure.rs`), the old "0.1-0.2fps" figure was
+            // stale and is now corrected -- but that solver has its own
+            // separate, unresolved wall-free-pool instability, so still not a
+            // drop-in replacement here. Scoped as its own project.
+            //
+            // POOL_BOX/DRAIN_EDGE_R/DRAIN_SOFTENING below are live-verified
+            // stable (1400+ frames one config, 650+ frames
+            // this final one) -- not re-derived from scratch each time.
+            // Known constraint: this vortex needs real room
+            // (~44-cell working diameter) to stay stable, and GRID=64
+            // doesn't leave much margin beyond that for a visibly larger
+            // surrounding calm sea -- a bigger GRID would be the honest
+            // way to get more visible margin around the same vortex; not
+            // changed.
+            //
+            // PERF STATUS (real, unresolved): this pattern live-measured
+            // at 10-15fps steady state vs the other two patterns' 28-38fps.
+            // Two real attempts at a fix, BOTH tried and reverted:
+            //  1. Weakening DRAIN_EDGE_ACCEL_FRACTION/SEED_EDGE_SPEED
+            //     together barely moved fps (10-15 either way) AND broke
+            //     the seed/drain's own centripetal balance (particles
+            //     started drifting outward instead of orbiting -- the two
+            //     constants were tuned as a matched pair, not independent
+            //     knobs).
+            //  2. Narrowing POOL_BOX (54->44) for more wall clearance --
+            //     did NOT fix it either: the pool's own genuine outward
+            //     spread (not just its initial footprint) still reached
+            //     both walls.
+            // Root driver, real not guessed: the GPU CFL scan here has NO
+            // gradient/rotation-rate term (unlike the CPU path) -- driven
+            // by raw max particle speed. A sustained rotating core keeps
+            // SOME particle's speed persistently elevated (unlike a
+            // settling puddle, which drops toward zero), so substep count
+            // stays high for the pattern's entire lifetime, not just an
+            // opening transient. Fix needs either regional/local
+            // substepping (already scoped as its own 5-8 day project) or a
+            // fundamentally gentler mechanism -- not a quick constant
+            // tweak. REVERTED to the last live-verified-stable values
+            // below; perf remains a disclosed, open problem.
+            const POOL_BOX: IVec2 = IVec2::new(54, 48);
+            let pool_center = Vec2::new(32.0, 26.0);
+            let drain_center = pool_center;
+            const DRAIN_EDGE_R: f32 = 17.0;
+            let drain_edge_r = DRAIN_EDGE_R;
+            const DRAIN_EDGE_ACCEL_FRACTION: f32 = 0.02;
+            let drain_gm =
+                DRAIN_EDGE_ACCEL_FRACTION * config.gravity.length() * drain_edge_r * drain_edge_r;
+            const DRAIN_SOFTENING: f32 = 2.0; // ~4 particle spacings (SPACING=0.5)
+            vortex_fields.push(GpuFieldEntry::gravity_well(
+                drain_center,
+                drain_gm,
+                DRAIN_SOFTENING * DRAIN_SOFTENING,
+                0.0, // no cutoff -- softening alone bounds the near-core force
+                0.0,
+            ));
+            // NO RadialConfinement here -- REJECTED, live-tested and
+            // reverted: `radial_confinement` pushes ANYTHING
+            // beyond its radius inward unconditionally -- it doesn't know
+            // "that's just resting pool water," not overflow from the
+            // vortex. With a wide rectangular pool (most of it well beyond
+            // any reasonable basin radius, by design -- that's the calm
+            // sea), it was forcibly shoving ordinary resting water inward
+            // every substep, colliding with the undisturbed pool and
+            // producing real, measured violence (|v| up to 100+ within the
+            // first ~20 frames). Every other pattern in this file (dam
+            // break, droplet impact) already relies on gravity + the
+            // floor + the domain's own slip boundary alone, with no
+            // confinement field at all -- this pattern does the same now.
+            const SWIRL_SEED_RADIUS: f32 = 22.0; // how far out the seed disturbance reaches, not a wall
+            let mut p = build_particles(&config, water_region(POOL_BOX, pool_center));
+            // Seed edge speed -- an order of magnitude below the drain's
+            // own eventual spin-up speeds, a disturbance not a driving
+            // force. Free-vortex (constant angular momentum) profile --
+            // see the mechanism doc above for why, not solid-body
+            // rotation.
+            const SEED_EDGE_SPEED: f32 = 1.0;
+            let seed_l = SEED_EDGE_SPEED * drain_edge_r;
+            for particle in p.iter_mut() {
+                let r = particle.x - drain_center;
+                let dist = r.length();
+                // Only the disk of particles actually within the vortex's
+                // own working radius gets the seed -- the rest of the pool
+                // is the calm, undisturbed "sea" the vortex sits in,
+                // exactly as intended (a flat resting pool, one contained
+                // feature in the middle, not the whole body spun up).
+                if dist < SWIRL_SEED_RADIUS {
+                    let d = dist.max(DRAIN_SOFTENING);
+                    particle.v = (seed_l / (d * d)) * Vec2::new(-r.y, r.x);
+                }
+            }
+            p
+        }
     };
-    let particles = build_particles(&config, spawn_water);
-    // TEMPORARY: mud disabled -- isolating the demo to water
-    // ONLY, per explicit user instruction, so the classic dam-break case
-    // can be verified real/correct on its own before mud's own separate,
-    // still-open Bingham-yield-stress instability is chased further. Real
-    // water fixes (force-volume cap, bulk viscosity, dense grid_update,
-    // mass-trust-floor) confirmed calm and bounded in isolation -- this re-verifies that live, cleanly, without mud's own
-    // unrelated instability muddying (literally) the picture. Revert by
-    // uncommenting the line below once mud's own issue is separately
-    // resolved.
-    let _ = &spawn_mud; // kept alive for the commented-out call below
-    // particles.extend(build_particles(&config, spawn_mud));
+    // Mud material stays defined/registered below (Pattern::DamBreak's own
+    // scene used to spawn it too) but unused by either pattern's own spawn
+    // above -- TEMPORARY: isolating both to water only, so the
+    // classic dam-break case (and now droplet impact) can be verified real/
+    // correct before mud's own separate, still-open Bingham-yield-stress
+    // instability is chased further.
+    let _ = MUD_MASS;
 
     // Real water: Cole 1948 Tait exponent (7.0) + real dynamic viscosity, not a
     // hand-picked 0.1/3.0 pair -- see NewtonianFluidMaterial::low_viscosity.
@@ -392,6 +603,15 @@ fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimul
     // over-damped the scene entirely (reported: "doesn't even move"). Left
     // off (0.0, the constructor default) pending an isolated re-test of
     // clamp+pressure_floor alone before adding this back in.
+    //
+    //: root-caused instead -- the GPU solver's post-`cac544b`
+    // strict-fluid/DCT-pressure/retry rewrite (`dcefbaf`) was the actual
+    // source of the sustained instability this demo showed, not a missing damping
+    // term. The GPU solver internals are reverted to their pre-`dcefbaf`
+    // state (proven live: 60fps steady, J bounded, real settling, on a
+    // HARDER two-material scene than this one) -- this constant stays off,
+    // pending whatever the rebuilt strict-fluid contract needs once that
+    // work resumes.
     // Mud gets the SAME real Mach criterion and the SAME gamma as water
     //: sizing only water correctly would leave mud as the
     // material that drives the CFL minimum (the adaptive dt is a MINIMUM over
@@ -424,6 +644,13 @@ fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimul
     registry.insert(MAT_MUD, Box::new(mud));
 
     let mut sim = GpuSimulation::with_device(device, queue, config, particles, registry);
+    // Vortex's real drain + basin -- see that match arm's own doc for the
+    // full physical account. Registered once here (persists every substep
+    // until cleared, see `add_force_field_gpu`'s own doc) since `sim` only
+    // exists from this point on.
+    for field in vortex_fields {
+        sim.add_force_field_gpu(field);
+    }
     // TEMPORARY: regional-substepping plan's own Step 0 --
     // measure the real per-pass GPU breakdown on this exact hard scene
     // before writing any milestone-1 code (see `purring-swinging-cookie.md`
@@ -454,6 +681,45 @@ fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimul
     // the WC-MPM stress, prescribed gravity, and geometric wall conditions.
 
     sim
+}
+
+/// Shared diagnostic line for a single traced/outlier particle -- DRY
+/// extraction: MIN_J_OUTLIER, OUTLIER, and MUD_OUTLIER below
+/// each printed this same field set independently before this. Only mud's
+/// own trace needs `friction_hardening` (its Bingham yield state); `None`
+/// omits that segment entirely rather than printing a meaningless 0.0 for
+/// water.
+fn print_particle_trace(
+    label: &str,
+    idx: usize,
+    p: &Particle,
+    neighbors_tight: usize,
+    neighbors_wide: usize,
+    friction_hardening: Option<f32>,
+) {
+    let j = p.deformation_gradient.determinant();
+    let fh = friction_hardening
+        .map(|v| format!(" friction_hardening={v:.4}"))
+        .unwrap_or_default();
+    println!(
+        "  {label} idx={idx} x=({:.3},{:.3}) v=({:.3},{:.3}) |v|={:.3} \
+         F=[{:.3},{:.3};{:.3},{:.3}] J={j:.4} volume={:.6} initial_volume={:.6} \
+         density={:.4} mass={:.6}{fh} neighbors(r=1.5)={neighbors_tight} \
+         neighbors(r=3.0)={neighbors_wide}",
+        p.x.x,
+        p.x.y,
+        p.v.x,
+        p.v.y,
+        p.v.length(),
+        p.deformation_gradient.x_axis.x,
+        p.deformation_gradient.y_axis.x,
+        p.deformation_gradient.x_axis.y,
+        p.deformation_gradient.y_axis.y,
+        p.volume,
+        p.initial_volume,
+        p.density,
+        p.mass,
+    );
 }
 
 impl State {
@@ -494,10 +760,21 @@ impl State {
             view_formats: vec![],
         };
         surface.configure(&device, &sc);
-        let sim = make_sim_data(Arc::new(device), Arc::new(queue));
+        let sim = make_sim_data(Arc::new(device), Arc::new(queue), Pattern::DamBreak);
         let mut renderer = Renderer::new(sim.device(), sim.particle_count(), fmt);
         renderer.set_camera(sim.queue(), GRID as u32, size.width, size.height, 0.6, true);
         renderer.set_color_mode(ColorMode::ByMaterial);
+        // Ported from `basic_fluids_gui.rs`: never called here, so
+        // GridVolume/Surface thresholded this scene's real SI water mass
+        // (WATER_RHO_GRID=0.1, a FULL cell) against the old absolute
+        // mass_floor -- discarding almost everything (live-reported:
+        // GridVolume rendered as near-empty fragments).
+        renderer.set_grid_reference_cell_mass(WATER_RHO_GRID);
+        // Same port: default 6x oversamples the surface grid for this
+        // particle count, so each cell sees too few particles and reads
+        // density noise as speckle (live-reported: bumpy, mottled Surface
+        // mode). 4x gives each cell a real sample, at 0.44x the cost.
+        renderer.set_surface_res_multiplier(4);
         // Real Beer-Lambert optics for grid-volume mode's per-material coloring
         // (ByMaterial's palette above is separate/unrelated -- see
         // material_sandbox_gpu.rs's own comment on this exact distinction). Water
@@ -543,7 +820,7 @@ impl State {
         // default light angle (matches the old hardcoded shader value)
         // applies until this is deliberately turned on.
         println!(
-            "fluids GPU: {} particles  |  LMB push  RMB pull  G grid-volume  R reset  Q quit",
+            "fluids GPU: {} particles  |  LMB push  RMB pull  G grid-volume  R reset  1/2 pattern (3 vortex disabled: perf, 4 reserved)  Q quit",
             sim.particle_count()
         );
         Self {
@@ -558,6 +835,19 @@ impl State {
             fps_timer: std::time::Instant::now(),
             fps_frames: 0,
             render_mode: RenderMode::Particles,
+            // Vortex stays real, working code (see its own match-arm doc) --
+            // just not reachable via the live Digit3 keypress (2026-08-15,
+            // real perf gap: 10-15fps vs 28-38fps for patterns 1/2, not
+            // ready for casual demo use). Still constructible for real dev
+            // testing via this env var, same convention as
+            // `EMERGE_DEBUG_PRESSURE` elsewhere -- keeps the
+            // variant genuinely used (not dead code) without forcing it on
+            // anyone running the demo normally.
+            pattern: if std::env::var("EMERGE_VORTEX_DEBUG").is_ok() {
+                Pattern::Vortex
+            } else {
+                Pattern::DamBreak
+            },
             // NOT `::standard()` (2026-08-07 fix): that hardcodes a 64-step-
             // per-render catch-up cap, sized for cheap physics steps. Once
             // `SimConfig::max_substeps_per_step` needed raising to 150 for a
@@ -593,21 +883,31 @@ impl State {
     }
 
     fn cursor_grid(&self) -> Vec2 {
-        Vec2::new(
-            self.cursor_pos[0] / self.surface_config.width as f32 * GRID as f32,
-            (1.0 - self.cursor_pos[1] / self.surface_config.height as f32) * GRID as f32,
-        )
+        // Exact inverse of set_camera's NDC projection (accounts for
+        // aspect-ratio letterboxing) -- the naive width/height scaling this
+        // replaced was the same bug already found and fixed in
+        // basic_fluids_gui.rs, just never ported here:
+        // it only matched the grid at a square window, drifting off (LMB/
+        // RMB push/pull landing at the wrong point, reading as "the cursor
+        // doesn't work") at any other aspect ratio.
+        let (gx, gy) = self.renderer.screen_to_grid(
+            self.cursor_pos[0],
+            self.cursor_pos[1],
+            self.surface_config.width,
+            self.surface_config.height,
+        );
+        Vec2::new(gx, gy)
     }
 
     fn reset(&mut self) {
         let (device, queue) = (self.sim.device().clone(), self.sim.queue().clone());
-        self.sim = make_sim_data(device, queue);
+        self.sim = make_sim_data(device, queue, self.pattern);
         self.frame = 0;
         // Real elapsed time since the LAST reset (possibly seconds ago, if the
         // window was idle) must not be replayed as a burst of catch-up steps.
         self.stepper.reset();
         self.last_instant = std::time::Instant::now();
-        println!("reset");
+        println!("reset ({})", self.pattern.label());
     }
 
     fn update_and_render(&mut self) {
@@ -686,27 +986,15 @@ impl State {
                                 .total_cmp(&b.deformation_gradient.determinant())
                         })
                     {
-                        let j = p.deformation_gradient.determinant();
                         let neighbors_tight = self.sim.count_near(p.x, 1.5, MAT_WATER);
                         let neighbors_wide = self.sim.count_near(p.x, 3.0, MAT_WATER);
-                        println!(
-                            "  MIN_J_OUTLIER idx={idx} x=({:.3},{:.3}) v=({:.3},{:.3}) |v|={:.3} F=[{:.3},{:.3};{:.3},{:.3}] J={:.4} volume={:.6} initial_volume={:.6} density={:.4} mass={:.6} neighbors(r=1.5)={} neighbors(r=3.0)={}",
-                            p.x.x,
-                            p.x.y,
-                            p.v.x,
-                            p.v.y,
-                            p.v.length(),
-                            p.deformation_gradient.x_axis.x,
-                            p.deformation_gradient.y_axis.x,
-                            p.deformation_gradient.x_axis.y,
-                            p.deformation_gradient.y_axis.y,
-                            j,
-                            p.volume,
-                            p.initial_volume,
-                            p.density,
-                            p.mass,
+                        print_particle_trace(
+                            "MIN_J_OUTLIER",
+                            idx,
+                            p,
                             neighbors_tight,
                             neighbors_wide,
+                            None,
                         );
                     }
                 }
@@ -719,27 +1007,15 @@ impl State {
                         .filter(|(_, p)| p.material_id == MAT_WATER)
                         .max_by(|(_, a), (_, b)| a.v.length().total_cmp(&b.v.length()))
                     {
-                        let j = p.deformation_gradient.determinant();
                         let neighbors_tight = self.sim.count_near(p.x, 1.5, MAT_WATER);
                         let neighbors_wide = self.sim.count_near(p.x, 3.0, MAT_WATER);
-                        println!(
-                            "  OUTLIER idx={idx} x=({:.3},{:.3}) v=({:.3},{:.3}) |v|={:.3} F=[{:.3},{:.3};{:.3},{:.3}] J={:.4} volume={:.6} initial_volume={:.6} density={:.4} mass={:.6} neighbors(r=1.5)={} neighbors(r=3.0)={}",
-                            p.x.x,
-                            p.x.y,
-                            p.v.x,
-                            p.v.y,
-                            p.v.length(),
-                            p.deformation_gradient.x_axis.x,
-                            p.deformation_gradient.y_axis.x,
-                            p.deformation_gradient.x_axis.y,
-                            p.deformation_gradient.y_axis.y,
-                            j,
-                            p.volume,
-                            p.initial_volume,
-                            p.density,
-                            p.mass,
+                        print_particle_trace(
+                            "OUTLIER",
+                            idx,
+                            p,
                             neighbors_tight,
                             neighbors_wide,
+                            None,
                         );
                         // TEMPORARY: dump the outlier's own 9-cell G2P gather
                         // stencil directly (same base/window g2p.wgsl uses:
@@ -785,28 +1061,15 @@ impl State {
                         .filter(|(_, p)| p.material_id == MAT_MUD)
                         .max_by(|(_, a), (_, b)| a.v.length().total_cmp(&b.v.length()))
                     {
-                        let j = p.deformation_gradient.determinant();
                         let neighbors_tight = self.sim.count_near(p.x, 1.5, MAT_MUD);
                         let neighbors_wide = self.sim.count_near(p.x, 3.0, MAT_MUD);
-                        println!(
-                            "  MUD_OUTLIER idx={idx} x=({:.3},{:.3}) v=({:.3},{:.3}) |v|={:.3} F=[{:.3},{:.3};{:.3},{:.3}] J={:.4} volume={:.6} initial_volume={:.6} density={:.4} mass={:.6} friction_hardening={:.4} neighbors(r=1.5)={} neighbors(r=3.0)={}",
-                            p.x.x,
-                            p.x.y,
-                            p.v.x,
-                            p.v.y,
-                            p.v.length(),
-                            p.deformation_gradient.x_axis.x,
-                            p.deformation_gradient.y_axis.x,
-                            p.deformation_gradient.x_axis.y,
-                            p.deformation_gradient.y_axis.y,
-                            j,
-                            p.volume,
-                            p.initial_volume,
-                            p.density,
-                            p.mass,
-                            p.friction_hardening,
+                        print_particle_trace(
+                            "MUD_OUTLIER",
+                            idx,
+                            p,
                             neighbors_tight,
                             neighbors_wide,
+                            Some(p.friction_hardening),
                         );
                     }
                 }
@@ -915,6 +1178,24 @@ impl ApplicationHandler for App {
             } => match key {
                 KeyCode::Escape | KeyCode::KeyQ => el.exit(),
                 KeyCode::KeyR => s.reset(),
+                KeyCode::Digit1 => {
+                    s.pattern = Pattern::DamBreak;
+                    s.reset();
+                }
+                KeyCode::Digit2 => {
+                    s.pattern = Pattern::DropletImpact;
+                    s.reset();
+                }
+                KeyCode::Digit3 => {
+                    println!(
+                        "vortex disabled in this build: real, GPU-verified physics but 10-15fps \
+                         (vs 28-38fps for patterns 1/2) -- see fluid_solver_perf_reality_check \
+                         memory. Not removed: run with EMERGE_VORTEX_DEBUG=1 set to start on it."
+                    );
+                }
+                KeyCode::Digit4 => {
+                    println!("pattern slot not built yet");
+                }
                 KeyCode::KeyG => {
                     s.render_mode = match s.render_mode {
                         RenderMode::Particles => RenderMode::GridVolume,

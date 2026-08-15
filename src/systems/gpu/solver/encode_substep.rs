@@ -23,12 +23,6 @@ pub(super) struct SubstepGates {
     /// skipped, a REPLACEMENT of two passes with one. See `g2p_asflip_fused.wgsl`'s own
     /// doc for why fusion is structurally required.
     pub(super) asflip_active: bool,
-    /// `true` for strict WC-MPM fluid scenes only -- dispatches `cfl_scan` right
-    /// after `particles_update`/`g2p_asflip_fused` (using the JUST-finalized F/
-    /// velocity_gradient state) to compute the NEXT substep's CFL bound GPU-
-    /// natively, replacing the old per-batch CPU-mirror scan. See
-    /// `cfl_scan.wgsl`'s own doc for the real crash this fixes.
-    pub(super) cfl_scan_active: bool,
 }
 
 impl GpuSimulation {
@@ -46,7 +40,6 @@ impl GpuSimulation {
             thermal_active,
             resource_active,
             asflip_active,
-            cfl_scan_active,
         } = gates;
         {
             // GPU sparse grid Phase 1 — re-detect active blocks from CURRENT particle
@@ -134,45 +127,6 @@ impl GpuSimulation {
             pass.set_bind_group(3, &self.resource_bind_group, &[]);
             pass.dispatch_workgroups(particle_wg, 1, 1);
         }
-        // Dense fixed-point decode (mass+momentum, main+grip grid) --
-        // MUST run strictly after p2g (reads what p2g just scattered) and
-        // strictly before grid_cohesion (which reads NEIGHBOR cells' mass --
-        // see grid_decode_main's own doc for why this is a genuine data race
-        // otherwise, not a style choice).
-        let grid_wg_1d = (self.config.grid_res as u32).div_ceil(8);
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("grid_decode"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipelines.grid_decode);
-            pass.set_bind_group(0, bg, &[]);
-            pass.set_bind_group(1, &self.contact_bind_group, &[]);
-            pass.set_bind_group(2, &self.thermal_bind_group, &[]);
-            pass.set_bind_group(3, &self.resource_bind_group, &[]);
-            pass.dispatch_workgroups(grid_wg_1d, grid_wg_1d, 1);
-        }
-        // Real grid-mediated cohesion/surface-tension (CSF) -- see
-        // grid_cohesion_main's own doc. Runs strictly after grid_decode
-        // (needs every neighbor's mass already real f32) and strictly before
-        // grid_update (adds its momentum correction before normalize/
-        // gravity/boundary consume it). No-op (immediate return every
-        // thread) whenever `cohesion_params.gamma_grid <= 0.0` -- the
-        // default, every scene that hasn't explicitly enabled real cohesion
-        // pays only the dispatch overhead of this pass, not the per-cell
-        // gradient work.
-        {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("grid_cohesion"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipelines.grid_cohesion);
-            pass.set_bind_group(0, bg, &[]);
-            pass.set_bind_group(1, &self.contact_bind_group, &[]);
-            pass.set_bind_group(2, &self.thermal_bind_group, &[]);
-            pass.set_bind_group(3, &self.resource_bind_group, &[]);
-            pass.dispatch_workgroups(grid_wg_1d, grid_wg_1d, 1);
-        }
         {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("grid_update"),
@@ -183,13 +137,10 @@ impl GpuSimulation {
             pass.set_bind_group(1, &self.contact_bind_group, &[]);
             pass.set_bind_group(2, &self.thermal_bind_group, &[]);
             pass.set_bind_group(3, &self.resource_bind_group, &[]);
-            // REAL FIX: back to dense, matching grid_decode_main's
-            // own dense coverage -- see grid_update.wgsl's grid_update_main doc
-            // for the full, confirmed (via tests/gpu.rs bisection) root cause.
-            // The GPU sparse grid Phase 2 optimization this pass used to have
-            // (active-block-gated dispatch) is a disclosed, known
-            // performance regression from this fix, not a hidden one.
-            pass.dispatch_workgroups(grid_wg_1d, grid_wg_1d, 1);
+            // GPU sparse grid Phase 2: same active-block dispatch pattern as grid_clear (see
+            // grid_update.wgsl's doc comment) -- was the last remaining O(grid_res²)-dispatch
+            // pass; now bounded to occupied blocks (+ one substep's grace period) instead.
+            pass.dispatch_workgroups(2 * NUM_BLOCKS as u32, 1, 1);
         }
         // Skipped entirely under the same `contact_active` gate as `gather_contact_points`
         // above -- safe ONLY because `g2p.wgsl` itself is gated on the identical flag (see
@@ -256,30 +207,13 @@ impl GpuSimulation {
                 pass.dispatch_workgroups(particle_wg, 1, 1);
             }
         }
-        // Per-substep GPU-native CFL reduction (strict WC-MPM fluids only) -- runs
-        // right after particles_update/g2p_asflip_fused, using the state EITHER
-        // path just finalized (F, velocity_gradient, volume/density), to compute
-        // the bound the NEXT substep's dt is chosen from. See cfl_scan.wgsl's own
-        // doc for the real crash this fixes and SubstepGates::cfl_scan_active's
-        // doc for the gating rationale.
-        if cfl_scan_active {
-            let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("cfl_scan"),
-                timestamp_writes: None,
-            });
-            pass.set_pipeline(&self.pipelines.cfl_scan);
-            pass.set_bind_group(0, bg, &[]);
-            pass.set_bind_group(1, &self.contact_bind_group, &[]);
-            pass.set_bind_group(2, &self.thermal_bind_group, &[]);
-            pass.set_bind_group(3, &self.resource_bind_group, &[]);
-            pass.dispatch_workgroups(particle_wg, 1, 1);
-        }
         // Skipped entirely (not just an empty loop body) when force_fields_main is
         // provably a no-op for every particle this frame -- see force_fields_needed's
         // doc comment above (step_frame) for the full reasoning and the real measured
-        // cost this avoids. When skipped, no force update is required; there is
-        // no hidden velocity clamp in either path, so this is a
-        // correctness-preserving skip, not an approximation.
+        // cost this avoids. When skipped, the velocity this pass would have re-clamped
+        // is exactly what g2p already clamped to (particles_update's only effect on v
+        // is multiplicative damping, never amplifying), so this is a correctness-
+        // preserving skip, not an approximation.
         if force_fields_needed {
             let mut pass = encoder.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("force_fields"),
