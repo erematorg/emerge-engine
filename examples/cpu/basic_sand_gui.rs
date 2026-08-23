@@ -1,6 +1,6 @@
 extern crate emerge_engine as emerge;
 
-#[path = "gui_common/mod.rs"]
+#[path = "../gui_common/mod.rs"]
 mod gui_common;
 
 /// `basic_sand.rs` with a live egui panel (same wgpu-native egui

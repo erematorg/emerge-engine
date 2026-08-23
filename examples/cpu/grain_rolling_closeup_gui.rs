@@ -1,6 +1,6 @@
 extern crate emerge_engine as emerge;
 
-#[path = "gui_common/mod.rs"]
+#[path = "../gui_common/mod.rs"]
 mod gui_common;
 
 /// Dedicated close-up scene for grain rolling -- built after
