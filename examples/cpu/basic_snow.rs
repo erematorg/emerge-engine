@@ -7,7 +7,7 @@ use egui_wgpu::ScreenDescriptor;
 /// `basic_snow.rs` (two real snowballs colliding -- Stomakhin 2013 snow
 /// plasticity, soft powder vs packed snow, packed snow fractures into loose
 /// granular on hard impact via a real phase transition) with a live
-/// egui panel -- same pattern as `basic_sand_gui.rs`: real gravity slider
+/// egui panel -- same pattern as `basic_sand.rs`: real gravity slider
 /// (1.0 = genuine IRL 9.81 m/s²) and push/pull strength. Materials, the
 /// collision setup, and the fracture mechanic are unchanged from
 /// `basic_snow.rs` -- already real and good, not touched.
@@ -20,7 +20,7 @@ use egui_wgpu::ScreenDescriptor;
 /// collision-launch speed -- consistent across all three materials
 /// rather than a fresh guess.
 ///
-///   cargo run --example basic_snow_gui --features render
+///   cargo run --example basic_snow --features render
 use emerge::render::{ColorMode, Renderer};
 use emerge::{
     DruckerPragerMaterial, SimConfig, Simulation, SlipBoundary, SpawnRegion, StomakhinMaterial,
@@ -42,7 +42,7 @@ const BALL_R: f32 = 9.0;
 const BALL_A: Vec2 = Vec2::new(16.0, 44.0);
 const BALL_B: Vec2 = Vec2::new(48.0, 44.0);
 const SPEED: f32 = 15.0;
-// Radius of the directional dig nudge, grid cells -- matches basic_sand_gui.rs.
+// Radius of the directional dig nudge, grid cells -- matches basic_sand.rs.
 const DIG_RADIUS: f32 = 4.0;
 
 fn make_sim() -> Simulation {
@@ -177,7 +177,7 @@ impl State {
         );
 
         println!(
-            "basic_snow_gui: {} particles  |  LMB push  RMB pull  D toggle dig  R reset  Q quit",
+            "basic_snow: {} particles  |  LMB push  RMB pull  D toggle dig  R reset  Q quit",
             sim.particles().len()
         );
         Self {
@@ -240,7 +240,7 @@ impl State {
         }
         // Digging: nudges nearby particles along the cursor's OWN movement
         // direction (a furrow), not radially like push/pull -- same proven
-        // mechanism as basic_sand_gui.rs, no second body, no impulse call.
+        // mechanism as basic_sand.rs, no second body, no impulse call.
         let cursor = self.cursor_grid();
         if self.digging {
             let delta = cursor - self.last_cursor_grid;

@@ -7,7 +7,7 @@ use egui_wgpu::ScreenDescriptor;
 /// Live demo of the new `DruckerPragerMaterial::compaction_sensitivity`
 /// mechanic (real, single-phase/dry compaction: denser packing under real
 /// load -> higher friction, Bolton 1986's real relative-density-to-friction
-/// relation). Same GUI boilerplate as `basic_sand_gui.rs` -- LMB push, RMB
+/// relation). Same GUI boilerplate as `basic_sand.rs` -- LMB push, RMB
 /// pull (`apply_radial_impulse`, already real, already existed) are the ONLY
 /// forcing here. No scripted/automatic event of any kind drives this scene --
 /// an earlier version of this file auto-injected a periodic velocity kick to
@@ -23,7 +23,7 @@ use egui_wgpu::ScreenDescriptor;
 /// every 2s (deep-bulk vs surface, same regions used in the engine-side
 /// diagnostic) -- reporting only, not driving anything.
 ///
-///   cargo run --example sand_compaction_gui --features render
+///   cargo run --example sand_compaction --features render
 use emerge::render::{ColorMode, Renderer};
 use emerge::{
     AabbConfinementField, DruckerPragerMaterial, FrictionBoundary, SimConfig, Simulation,
@@ -223,7 +223,7 @@ impl State {
         );
 
         println!(
-            "sand_compaction_gui: {} particles | compaction_sensitivity={COMPACTION_SENSITIVITY} | LMB push RMB pull Q quit -- push/pull the pile yourself, nothing forces it automatically",
+            "sand_compaction: {} particles | compaction_sensitivity={COMPACTION_SENSITIVITY} | LMB push RMB pull Q quit -- push/pull the pile yourself, nothing forces it automatically",
             sim.particles().len()
         );
         Self {
