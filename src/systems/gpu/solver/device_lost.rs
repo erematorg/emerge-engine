@@ -2,11 +2,11 @@ use super::GpuSimulation;
 
 impl GpuSimulation {
     /// Report of why this instance's device was lost, if it ever
-    /// was — `None` in ordinary operation. Automatically wired for `new()`
+    /// was -- `None` in ordinary operation. Automatically wired for `new()`
     /// instances; `with_device()` instances need one explicit call to
     /// `enable_device_lost_detection()` first (see that method's doc for why
     /// it isn't automatic there). Once set, `step_frame` and the blocking sync
-    /// methods become safe no-ops instead of panicking on a dead device —
+    /// methods become safe no-ops instead of panicking on a dead device --
     /// callers that care should poll this rather than assume silence means
     /// healthy.
     pub fn device_lost_reason(&self) -> Option<String> {
@@ -14,32 +14,32 @@ impl GpuSimulation {
     }
 
     /// Opt in to real device-lost detection (the confirmed real cause of
-    /// emerge issue #10 — a genuine `Out of Memory` device loss under
+    /// emerge issue #10 -- a genuine `Out of Memory` device loss under
     /// sustained load on slow/software GPU backends). Called automatically by `new()`
     /// (which owns its device exclusively, so it's always safe there). NOT
     /// automatic for `with_device()` (shared-device use, e.g. a renderer on the
     /// same device as this sim) because a wgpu device can only have ONE
     /// lost-callback (and, as of, only one uncaptured-error handler
-    /// too — same `Option<Arc<dyn Handler>>` single-slot storage internally,
-    /// confirmed by reading wgpu-27.0.1's `ErrorSinkRaw`) — auto-registering
+    /// too -- same `Option<Arc<dyn Handler>>` single-slot storage internally,
+    /// confirmed by reading wgpu-27.0.1's `ErrorSinkRaw`) -- auto-registering
     /// here could silently overwrite a caller's own handler. Call this
     /// explicitly after `with_device()` if you (like the host application) don't have your own
     /// device-lost handling and want emerge's; don't call it if you've already
-    /// registered your own callback/handler on this device — the second
+    /// registered your own callback/handler on this device -- the second
     /// registration wins and the first is silently lost (this is wgpu's own
     /// behavior, not something this method can prevent).
     ///
     /// ALSO installs an uncaptured-error handler. wgpu's default behavior for
     /// ANY uncaptured error is an unconditional panic (`panic!("wgpu error:
     /// {err}")`, confirmed by reading wgpu-27.0.1's `default_error_handler`)
-    /// — this handler replaces that default and **never panics**, regardless
+    /// -- this handler replaces that default and **never panics**, regardless
     /// of what the error says.
     ///
     /// That "never" is load-bearing, not a simplification: a more "precise"
     /// version that classified errors naming a destroyed/lost resource as an
     /// inferred device loss (no panic), but still panicked for anything else,
     /// crashed with `STATUS_STACK_BUFFER_OVERRUN` on the D3D12 WARP backend
-    /// (the same one windows-latest CI uses) — unwinding a panic from inside
+    /// (the same one windows-latest CI uses) -- unwinding a panic from inside
     /// `wgpu_core::Queue::submit`'s internal error path is unsafe on that
     /// backend, independent of whether the error looks like device loss or a
     /// real bug. Do not reintroduce a "still panic for real bugs" branch

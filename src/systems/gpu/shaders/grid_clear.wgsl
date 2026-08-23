@@ -1,13 +1,13 @@
-// Grid clear — zero cells before each P2G pass.
+// Grid clear -- zero cells before each P2G pass.
 //
 // GPU sparse grid Phase 1: dispatch one workgroup per
-// POTENTIAL active-block slot (NUM_BLOCKS, fixed worst-case size — no indirect dispatch yet,
+// POTENTIAL active-block slot (NUM_BLOCKS, fixed worst-case size -- no indirect dispatch yet,
 // that's Phase 3), with an early-return guard for slots beyond how many blocks are actually
 // active this frame. The few workgroups that proceed clear only their own block's real cell
-// range, not the whole grid_res² grid — this is where the actual win comes from. P2G,
+// range, not the whole grid_res² grid -- this is where the actual win comes from. P2G,
 // grid_update, and G2P are untouched by this phase; they still index the (still dense) grid
 // buffer exactly as before. Only which cells get zeroed changes, never the value written once
-// a cell is touched — same physics, less wasted work.
+// a cell is touched -- same physics, less wasted work.
 //
 // Must run before P2G every substep so the atomic scatter starts from zero.
 //
@@ -24,20 +24,20 @@ struct StepParams {
     particle_count:     u32,
     dt:                 f32,
     kernel_d_inverse:          f32,
-    gravity:            vec2<f32>, // angled gravity — offset 16, 8-byte aligned ✓
+    gravity:            vec2<f32>, // angled gravity -- offset 16, 8-byte aligned ✓
     boundary_thickness: u32,
     vel_limit:          f32,
     sleep_threshold:    f32,
     _pad0:              u32,
     _pad1:              u32,
-    _pad2:              u32, // 48 bytes — 16-byte aligned for uniform binding ✓
+    _pad2:              u32, // 48 bytes -- 16-byte aligned for uniform binding ✓
 }
 
-// override, not a hardcoded literal — must match particle_sort.wgsl's NUM_BLOCKS_PER_DIM
+// override, not a hardcoded literal -- must match particle_sort.wgsl's NUM_BLOCKS_PER_DIM
 // exactly, single Rust-side source of truth (src/gpu/mod.rs step_params module).
 override NUM_BLOCKS_PER_DIM: u32;
-const NUM_BLOCKS: u32 = 256u; // NUM_BLOCKS_PER_DIM² — array sizes can't be override-derived
-// Thread-grid covering one block, per workgroup — see the grid-stride loop below for why a
+const NUM_BLOCKS: u32 = 256u; // NUM_BLOCKS_PER_DIM² -- array sizes can't be override-derived
+// Thread-grid covering one block, per workgroup -- see the grid-stride loop below for why a
 // fixed-size workgroup still correctly covers a block whose real cell range is larger.
 const BLOCK_THREADS_PER_DIM: u32 = 16u;
 
@@ -47,10 +47,10 @@ const BLOCK_THREADS_PER_DIM: u32 = 16u;
 @group(0) @binding(9)  var<storage, read_write> active_block_count:      atomic<u32>;
 @group(0) @binding(10) var<storage, read_write> active_block_ids_prev:   array<u32, NUM_BLOCKS>;
 @group(0) @binding(11) var<storage, read_write> active_block_count_prev: u32;
-// Multi-field contact (GPU port, first slice) — same dense grid_res² cell range as
+// Multi-field contact (GPU port, first slice) -- same dense grid_res² cell range as
 // `grid` above, zeroed alongside it every substep. See buffers.rs doc for the full
 // rationale. `contact_point_counts` (bucketed per coarse BLOCK, not per cell) is
-// cleared separately by particle_sort_clear_main (particle_sort.wgsl) instead — its
+// cleared separately by particle_sort_clear_main (particle_sort.wgsl) instead -- its
 // 256-entry size doesn't match this pass's per-CELL iteration.
 @group(1) @binding(12) var<storage, read_write> grip_grid:               array<Cell>;
 
@@ -67,10 +67,10 @@ const MAX_RENDER_MATERIAL_SLOTS: u32 = 16u;
 @group(1) @binding(30) var<storage, read_write> material_mass:        array<f32>;
 @group(1) @binding(31) var<uniform>              material_mass_params: MaterialMassParams;
 
-// Dispatch: (2 * NUM_BLOCKS, 1, 1) workgroups, every frame, fixed — worst case (every block
+// Dispatch: (2 * NUM_BLOCKS, 1, 1) workgroups, every frame, fixed -- worst case (every block
 // active, in both lists) never overflows. workgroup_id.x is a SLOT, not a block ID. Slots
 // 0..NUM_BLOCKS index THIS substep's active_block_ids; slots NUM_BLOCKS..2*NUM_BLOCKS index
-// active_block_ids_prev (LAST substep's list, offset by NUM_BLOCKS) — the one-substep grace
+// active_block_ids_prev (LAST substep's list, offset by NUM_BLOCKS) -- the one-substep grace
 // period that guarantees a block which just stopped being active still gets cleared one more
 // time. See active_block_swap_main in particle_sort.wgsl for why this exists. Most slots
 // beyond their list's real count do nothing at all.
@@ -96,7 +96,7 @@ fn grid_clear_main(
     let x_start = block_x * block_size;
     let y_start = block_y * block_size;
     // Last block per row/column covers a smaller residual range when grid_res doesn't divide
-    // evenly by NUM_BLOCKS_PER_DIM — clamp so no cell index ever reaches grid_res.
+    // evenly by NUM_BLOCKS_PER_DIM -- clamp so no cell index ever reaches grid_res.
     let x_end = min(x_start + block_size, res);
     let y_end = min(y_start + block_size, res);
 

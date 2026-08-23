@@ -74,18 +74,18 @@ pub struct SimSnapshot {
     /// A solver step now advances the full requested time, so this is zero.
     pub sim_time_dropped: f32,
     /// Wall-clock time breakdown for the last `step()` call. All values in microseconds.
-    /// Accumulated across all substeps — divide by `substeps_last_step` for per-substep cost.
+    /// Accumulated across all substeps -- divide by `substeps_last_step` for per-substep cost.
     pub timing: StepTiming,
     /// Total kinetic energy (sum of `0.5 * mass * |v|^2`) across all particles.
     /// Generic sanity signal for ANY scene: should decay toward a steady value
     /// under damping (viscous/plastic materials) or oscillate boundedly for a purely
-    /// elastic one — unbounded growth with no external force driving it is a real bug,
+    /// elastic one -- unbounded growth with no external force driving it is a real bug,
     /// not just "high energy."
     pub total_kinetic_energy: f32,
     /// Max speed among particles with `Particle::pinned != 0`. Should read exactly 0.0
-    /// for any scene using pinned/Dirichlet anchors — G2P forces `v=0` on pinned
+    /// for any scene using pinned/Dirichlet anchors -- G2P forces `v=0` on pinned
     /// particles every substep (see `transfer.rs`). Nonzero here means the pinning
-    /// mechanism itself is broken (a real engine bug), not a scene-tuning issue —
+    /// mechanism itself is broken (a real engine bug), not a scene-tuning issue --
     /// added specifically so this class of bug is directly observable instead of
     /// inferred indirectly from a body slowly drifting.
     pub max_pinned_particle_speed: f32,
@@ -133,7 +133,7 @@ impl SimSnapshot {
 }
 
 /// Wall-clock timing breakdown for one `step()` call (sum of all substeps).
-/// Measured with `std::time::Instant` — zero external dependencies.
+/// Measured with `std::time::Instant` -- zero external dependencies.
 /// Read via `solver.diagnostics_snapshot().timing`.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct StepTiming {
@@ -159,9 +159,9 @@ pub struct StepTiming {
     pub fields_us: u64,
     /// Thermal + scalar diffusion. Zero if neither is active.
     pub thermal_us: u64,
-    /// CFL timestep selection (choose_substep_dt) — iterates all particles once per substep.
+    /// CFL timestep selection (choose_substep_dt) -- iterates all particles once per substep.
     pub cfl_us: u64,
-    /// Spatial hash rebuild (O(N) per substep) — powers particles_near / count_near queries.
+    /// Spatial hash rebuild (O(N) per substep) -- powers particles_near / count_near queries.
     pub spatial_hash_us: u64,
     /// Phase rule evaluation + sleep scoring (O(N) per substep).
     pub phase_sleep_us: u64,
