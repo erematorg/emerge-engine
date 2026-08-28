@@ -295,6 +295,11 @@ name = "phase_states_headless"
 path = "examples/cpu/phase_states_headless.rs"
 
 [[example]]
+name = "phase_states_gui"
+path = "examples/cpu/phase_states_gui.rs"
+required-features = ["render", "experimental"]
+
+[[example]]
 name = "basic_energy"
 path = "examples/cpu/basic_energy.rs"
 required-features = ["render", "experimental"]
