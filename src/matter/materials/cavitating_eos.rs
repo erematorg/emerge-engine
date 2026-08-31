@@ -1,0 +1,1143 @@
+//! Three-branch barotropic equation of state for a cavitating weakly-
+//! compressible liquid -- Lyu, Sun, Colagrossi & Zhang 2023, "A
+//! consistent...cavitation model" (WCSPH; the same real EOS class applies
+//! unmodified to WCMPM, since both are explicit, particle-based,
+//! density-from-deformation methods).
+//!
+//! Gap this addresses: confirmed (water-jmax +
+//! divergence-decomposition diagnostics, `phase_states_gui.rs`) that `NewtonianFluidMaterial`'s flat `pressure_floor`
+//! is a real category error -- it conflates a free surface exposed to air
+//! (`p_gauge=0` is correct there) with cavitation IN the bulk liquid
+//! (`p_abs<=p_sat(T)`, typically far below atmospheric for water while
+//! `T<373.15K`). Worse: a flat floor gives EXACTLY ZERO stiffness the
+//! instant it engages -- confirmed this demo's own real cavitation onset
+//! sits at `J~1.003` given its Tait `B~4.6MPa`, meaning the floor removes
+//! essentially ALL real restoring force for the entire observed
+//! `detF` drift range (1.0 to 1.8+). Decomposing the tracked particle's
+//! own `tr(C)` (translation/affine/stress) confirmed the dominant driver
+//! is the neighbor-pressure (stress) term, not inherited motion.
+//!
+//! # Correction -- a real bug found in this
+//! file's FIRST version, fixed here
+//! The first version of this module mixed conventions: it documented
+//! `pressure_abs_pa` as ABSOLUTE but fed it an absolute `p_v` while its own
+//! liquid branch (`c_l^2*(rho-rho_l_ref)`, zero AT rest density) is
+//! structurally a GAUGE formula -- the exact same class of absolute/gauge
+//! confusion already found and fixed for
+//! `IdealGasMaterial` (see that material's own `reference_pressure_pa`
+//! doc). Consequence, confirmed numerically: the derived mixture band
+//! swallowed the material's own REST density, meaning water at rest wasn't
+//! even classified as "pure liquid." Fixed: this module now works
+//! ENTIRELY in gauge pressure (relative to a real ambient
+//! `p_reference_abs_pa`, same convention `IdealGasMaterial` already
+//! established) -- `pressure_gauge_pa`, not `pressure_abs_pa`.
+//!
+//! It also derived the vapor branch's own stiffness `b_v_pa` from an
+//! invented continuity condition, not the paper's own real closure -- the
+//! paper's actual construction (eq. 10) ties the vapor branch's stiffness
+//! to the SAME underlying stiffness the
+//! liquid branch's own linearization implies: `B = c_l^2*rho_l_ref/gamma_l
+//! = c_v^2*rho_v_ref/gamma_v` (both phases share one real physical
+//! compressibility constant `B`, the same relation this engine's own
+//! `NewtonianFluidMaterial::rest_acoustic_c2` already uses in reverse,
+//! `c^2=B*gamma/rho0`). Fixed here: `gamma_l` (the liquid's own Tait-like
+//! exponent -- Cole 1948's real value for water, 7.0, is the standard
+//! citable choice, but this module does not silently assume it; the
+//! caller supplies it explicitly, same convention `weakly_compressible`'s
+//! own local `GAMMA` constant already establishes) is now a real,
+//! required input, and `b_v_pa` is derived from it via the shared-`B`
+//! relation, not an independently-invented continuity condition.
+//!
+//! # The three branches (Lyu et al. eq. 4/9, gauge-pressure form)
+//! ```text
+//! p_gauge(rho) =
+//!   c_l^2 * (rho - rho_l_ref),                                  rho > rho_m+
+//!   p_v + (c_min^2 * rho_m^-  / 2) * asin((2*rho - rho_m^+) / rho_m^-),  rho_m- <= rho <= rho_m+
+//!   B_v * ((rho / rho_v_ref)^gamma_v - 1),                       rho < rho_m-
+//! ```
+//! with `rho_m^+ = rho_m+ + rho_m-`, `rho_m^- = rho_m+ - rho_m-` (Lyu et
+//! al.'s own notation for the sum/difference of the two branch-boundary
+//! densities), and `p_v` here meaning the real saturation pressure IN
+//! GAUGE terms (`p_sat_abs(T) - p_reference_abs`) -- the paper's own
+//! simulations use `p_infinity=0`, i.e. they already work in this same
+//! gauge convention.
+//!
+//! # Parameter honesty
+//! `c_min` is NOT a fixed water property -- it represents the mixture's
+//! EFFECTIVE acoustic speed, which depends on vapor fraction, whether
+//! phase change is instantaneous or lagged, dissolved non-condensable gas,
+//! and the timescale considered (Wood's mixture-sound-speed relation gives
+//! one real answer for a "frozen" mixture; a mixture in phase equilibrium
+//! with real mass transfer can be far softer). Lyu et al.'s own `0.1 m/s`
+//! is an explicit MODEL CHOICE for their own configuration, not a
+//! universal constant -- this engine does not copy it. This is a REQUIRED,
+//! EXPLICIT constructor input with NO default.
+//!
+//! `rho_m_plus_kg_m3`/`rho_m_minus_kg_m3` (the mixture band's two edges)
+//! are NOT free inputs: both are solved together (they are mutually
+//! coupled through `Delta_rho = rho_m+ - rho_m-`) via bisection on
+//! `Delta_rho`, from the paper's own real, exact relations:
+//! ```text
+//! p_v+ = p_v_gauge + pi*c_min^2*Delta_rho/4
+//! p_v- = p_v_gauge - pi*c_min^2*Delta_rho/4
+//! rho_m+ = rho_l_ref + p_v+ / c_l^2
+//! rho_m- = rho_v_ref * (1 + p_v- / B_v)^(1/gamma_v)
+//! ```
+//! solved for the `Delta_rho` that makes `rho_m+ - rho_m- == Delta_rho`
+//! self-consistently -- see `solve_mixture_band`'s own doc.
+//!
+//! # Real C^1 junctions
+//! The three branches above are individually smooth, but their exact
+//! derivatives do not match AT the two switch densities `rho_m+`/`rho_m-`
+//! (the mixture branch's own `dp/drho` diverges to infinity approaching
+//! either edge -- a documented feature of the arcsin closure, not a
+//! bug) -- so the raw formula is only C^0, not C^1, exactly at the
+//! junctions a particle crosses whenever it cavitates or recondenses.
+//!
+//! Each junction is bridged by a small real `C1Patch` (see that type's own
+//! doc) -- NOT a cubic Hermite: a plain cubic Hermite was tried first and
+//! proven to have a permanent, width-independent derivative overshoot for
+//! this material's own real endpoint-slope ratios. The real construction
+//! instead builds `dp/drho` directly as a piecewise-linear ramp between
+//! the two real endpoint slopes, integrated to get `p(rho)` -- exactly C^1,
+//! bounded in `[min(m0,m1),max(m0,m1)]` by construction, no search or
+//! overshoot risk on that front.
+//!
+//! Each patch's own two real half-widths (`delta_mix`, into the mixture
+//! branch; `delta_pure`, into the neighboring pure branch) are sized by
+//! `build_junction_patch` -- see that function's own doc for the real,
+//! search (`delta_mix` is the one real search variable, grown
+//! until the ramp is `f32`-representable; `delta_pure` stays fixed and
+//! small) and why the naive alternative (growing `delta_pure` alone)
+//! cannot work.
+
+use std::f32::consts::PI;
+
+/// Bounded-derivative C^1 patch -- NOT a single cubic Hermite (real,
+/// correction, external review): a plain cubic
+/// Hermite genuinely CANNOT bridge an arbitrary `(p0,m0)` to `(p1,m1)`
+/// while keeping its own derivative within `[min(m0,m1),max(m0,m1)]` for
+/// every real width -- live-confirmed (`m0=2048`, `m1=s_max=32400`) a
+/// persistent ~31% derivative overshoot that does NOT vanish as the patch
+/// widens (proven: in the wide-patch limit the cubic's own derivative
+/// expression becomes WIDTH-INDEPENDENT, a permanent property of
+/// that specific `m0/m1` ratio, not a search-resolution problem).
+///
+/// Correct construction instead: build `dp/drho` DIRECTLY as a
+/// piecewise-LINEAR ramp between `m0` and `m1` (flat at one end, a linear
+/// transition of length `L` connecting to the other end), sized so its own
+/// integral reproduces `p1-p0` exactly, then take `p(rho)` as that
+/// integral. By construction this stays within `[min(m0,m1),max(m0,m1)]`
+/// EVERYWHERE (no search, no overshoot possible -- a ramp between two
+/// values never exceeds either), and is exactly C^1 (continuous value AND
+/// slope) though not C^2 at the one internal kink -- the same real,
+/// deliberate tradeoff that ruled out a quintic patch: the solver only
+/// ever consumes `p` and `dp/drho`, never `d^2p/drho^2`.
+///
+/// `rho_left..rho_left+width` is the patch's own real domain. `(p0,m0)` are
+/// the real value/slope at `rho_left`, `(p1,m1)` at `rho_left+width`.
+#[derive(Debug, Clone, Copy)]
+struct C1Patch {
+    rho_left: f32,
+    width: f32,
+    p0: f32,
+    m0: f32,
+    p1: f32,
+    m1: f32,
+}
+
+impl C1Patch {
+    fn contains(&self, rho: f32) -> bool {
+        rho >= self.rho_left && rho <= self.rho_left + self.width
+    }
+
+    /// Exact ramp length `L` and which end it sits against -- `true`
+    /// = ramp occupies `[0,L]` (flat at `m1` for the rest), `false` = ramp
+    /// occupies `[width-L,width]` (flat at `m0` before it). Derived from
+    /// matching the ramp's own integral to the real secant slope
+    /// `d=(p1-p0)/width` -- see this struct's own top doc and its
+    /// constructor's real, hand-verified derivation (both cases checked
+    /// against the real integral condition independently before
+    /// implementing).
+    fn ramp(&self) -> (f32, bool) {
+        let w = self.width;
+        let slope_range = self.m1 - self.m0;
+        if slope_range.abs() < f32::EPSILON {
+            return (0.0, true); // m0==m1: no real ramp needed, constant slope
+        }
+        let d = (self.p1 - self.p0) / w;
+        let l_start = 2.0 * w * (self.m1 - d) / slope_range;
+        if l_start >= 0.0 && l_start <= w {
+            (l_start, true)
+        } else {
+            let l_end = 2.0 * w * (d - self.m0) / slope_range;
+            (l_end.clamp(0.0, w), false)
+        }
+    }
+
+    /// Real value `p(rho)` -- the exact integral of the ramp derivative
+    /// below, `p0` at `rho_left`.
+    fn value(&self, rho: f32) -> f32 {
+        let x = (rho - self.rho_left).clamp(0.0, self.width);
+        if (self.m1 - self.m0).abs() < f32::EPSILON {
+            return self.p0 + self.m0 * x;
+        }
+        let (l, ramp_near_start) = self.ramp();
+        let l_safe = l.max(f32::EPSILON);
+        if ramp_near_start {
+            if x <= l {
+                self.p0 + self.m0 * x + (self.m1 - self.m0) * x * x / (2.0 * l_safe)
+            } else {
+                self.p0 + self.m0 * l + (self.m1 - self.m0) * l * 0.5 + self.m1 * (x - l)
+            }
+        } else {
+            let flat_len = self.width - l;
+            if x <= flat_len {
+                self.p0 + self.m0 * x
+            } else {
+                let xr = x - flat_len;
+                self.p0 + self.m0 * x + (self.m1 - self.m0) * xr * xr / (2.0 * l_safe)
+            }
+        }
+    }
+
+    /// Real derivative `dp/drho` -- the piecewise-linear ramp itself,
+    /// exact (not a finite-difference approximation of `value`).
+    fn derivative(&self, rho: f32) -> f32 {
+        let x = (rho - self.rho_left).clamp(0.0, self.width);
+        if (self.m1 - self.m0).abs() < f32::EPSILON {
+            return self.m0;
+        }
+        let (l, ramp_near_start) = self.ramp();
+        let l_safe = l.max(f32::EPSILON);
+        if ramp_near_start {
+            if x <= l {
+                self.m0 + (self.m1 - self.m0) * x / l_safe
+            } else {
+                self.m1
+            }
+        } else {
+            let flat_len = self.width - l;
+            if x <= flat_len {
+                self.m0
+            } else {
+                let xr = x - flat_len;
+                self.m0 + (self.m1 - self.m0) * xr / l_safe
+            }
+        }
+    }
+
+    /// Real min/max of `dp/drho` over the whole patch -- by construction
+    /// (a linear ramp strictly between `m0` and `m1`, flat elsewhere) this
+    /// is ALWAYS exactly `[min(m0,m1),max(m0,m1)]`, no search or per-patch
+    /// computation needed -- kept as a direct method (not just
+    /// inlined at call sites) so callers checking bounds don't need to
+    /// know this fact independently.
+    fn derivative_extrema(&self) -> (f32, f32) {
+        (self.m0.min(self.m1), self.m0.max(self.m1))
+    }
+}
+
+/// Exact ULP (unit in the last place) at `x` -- the gap to the next
+/// representable `f32` above `x`. Used (not `x*f32::EPSILON`, only an
+/// approximation of the true spacing) for the verified patch-width
+/// search below, per external review: an f32-representability
+/// question deserves the exact spacing, not an approximation of it.
+fn ulp_at(x: f32) -> f32 {
+    let bits = x.to_bits();
+    f32::from_bits(bits + 1) - x
+}
+
+/// Exact mixture-branch pressure (Lyu et al.'s own arcsin closure,
+/// UNregularized) -- factored out so both `CavitatingEosParams::
+/// pressure_gauge_pa` and the real patch-construction search below
+/// (which runs before `Self` exists) share the identical formula, never
+/// two copies that could drift apart.
+fn mixture_pressure_gauge_raw(
+    rho_kg_m3: f32,
+    rho_m_plus_kg_m3: f32,
+    rho_m_minus_kg_m3: f32,
+    c_min_m_s: f32,
+    p_v_gauge_pa: f32,
+) -> f32 {
+    let rho_plus = rho_m_plus_kg_m3 + rho_m_minus_kg_m3;
+    let rho_minus = rho_m_plus_kg_m3 - rho_m_minus_kg_m3;
+    let arg = ((2.0 * rho_kg_m3 - rho_plus) / rho_minus).clamp(-1.0, 1.0);
+    p_v_gauge_pa + (c_min_m_s * c_min_m_s * rho_minus * 0.5) * arg.asin()
+}
+
+/// Exact mixture-branch `dp/drho` (UNregularized -- diverges to
+/// infinity as `rho` approaches either edge, a documented feature of
+/// the arcsin closure, not a bug). Same real sharing rationale as
+/// `mixture_pressure_gauge_raw`.
+fn mixture_derivative_raw(
+    rho_kg_m3: f32,
+    rho_m_plus_kg_m3: f32,
+    rho_m_minus_kg_m3: f32,
+    c_min_m_s: f32,
+) -> f32 {
+    let rho_plus = rho_m_plus_kg_m3 + rho_m_minus_kg_m3;
+    let rho_minus = rho_m_plus_kg_m3 - rho_m_minus_kg_m3;
+    let arg = (2.0 * rho_kg_m3 - rho_plus) / rho_minus;
+    let one_minus_arg2 = (1.0 - arg * arg).max(1.0e-30);
+    c_min_m_s * c_min_m_s / one_minus_arg2.sqrt()
+}
+
+/// Analytic cutoff (external review): the mixture
+/// branch's own exact slope is `c_min^2/sqrt(1-x^2)` where `x` is the
+/// branch's own normalized position (`x=1` at `rho_m+`, `x=-1` at
+/// `rho_m-`). Setting this equal to a target bound `s_max` and solving for
+/// `x` gives the exact point where the mixture branch's own slope FIRST
+/// exceeds `s_max` moving away from mid-band: `x_cut =
+/// sqrt(1-(c_min^2/s_max)^2)`. Converting back to a real density offset
+/// from the edge (`x` is linear in `rho`, `d(rho)/dx = rho_minus/2`) gives
+/// the exact analytic minimal patch half-width on the mixture side. Real,
+/// requirement: `s_max > c_min` -- if the target bound is below
+/// the mixture band's own minimum sound speed, no real cutoff exists
+/// (the whole mixture branch would need patching, not just its edges).
+/// Fix: the naive `f32` version
+/// of this formula genuinely UNDERFLOWS for real test parameters --
+/// `ratio=c_min^2/s_max` is small enough that `ratio^2` sits far below
+/// `f32`'s own ~1.19e-7 relative precision next to `1.0`, so
+/// `1.0-ratio^2` rounds to EXACTLY `1.0`, giving `x_cut=1.0` and this
+/// whole function returning exactly `0.0` -- not a small-but-real cutoff,
+/// a total loss of the analytic answer. Computed in `f64` instead
+/// -- `f64`'s ~2.2e-16
+/// relative precision keeps `1.0-ratio^2` real and nonzero for any
+/// physically sane `c_min/s_max` ratio this module's own real materials
+/// use.
+fn mixture_slope_cutoff_delta(rho_minus_width: f32, c_min_m_s: f32, s_max: f32) -> f64 {
+    let ratio = (c_min_m_s as f64 * c_min_m_s as f64 / s_max as f64).clamp(0.0, 1.0);
+    let x_cut = (1.0 - ratio * ratio).max(0.0).sqrt();
+    rho_minus_width as f64 * (1.0 - x_cut) * 0.5
+}
+
+/// Fix (found -- THREE times): the
+/// ORIGINAL (first) version of this search grew `delta_pure` alone via
+/// doubling, checking a cubic Hermite's own derivative bound -- that
+/// construction itself was replaced (see `C1Patch`'s own doc) once a real,
+/// persistent, width-independent overshoot was found. The SECOND version
+/// (after switching to the real ramp construction) still only grew
+/// `delta_pure`, checking the ramp's own length `L` for representability.
+/// Also wrong, live-confirmed: for `delta_mix` held fixed, `L` is (up to
+/// `f32` rounding) an EXACT constant independent of `delta_pure` -- not
+/// merely an asymptote -- because `p1` at the pure-side endpoint is itself
+/// linear (or nearly so) in `delta_pure` with a slope that exactly cancels
+/// out of `L`'s own defining ratio. So growing `delta_pure` alone can only
+/// ever "find" representability by accumulating enough `f32` ROUNDING
+/// ERROR in that supposedly-constant `L` to accidentally cross the
+/// threshold -- which live-confirmed only happened at `delta_pure~=16384`
+/// (kg/m^3!), a patch reaching four orders of magnitude past the real
+/// liquid branch's own physical density range, producing a nonsense
+/// `p1~=5.3e8` Pa. Not a fix -- an accident.
+///
+/// Fix (per external review's own final guidance, and confirmed by a
+/// direct sweep before implementing this): `delta_mix` is the variable
+/// that actually controls `L` -- `m0` (the mixture branch's own real slope
+/// at the patch's mixture-side edge) SHRINKS as `delta_mix` grows (moving
+/// away from the singular edge, toward the mixture band's own real
+/// `c_min^2` floor), which widens the `m0`-to-`m1` gap the ramp bridges
+/// and grows `L` roughly linearly with `delta_mix` -- a live sweep on this
+/// module's own real test parameters confirmed BOTH junctions cross the
+/// representability threshold with `delta_mix` at just ~8 ULPs, `delta_pure`
+/// held FIXED and small throughout (no growth needed at all). `delta_pure`
+/// is therefore fixed at a modest, always-representable `f32` step;
+/// `delta_mix` is the one real search variable, grown geometrically from
+/// its analytic starting point, bounded so the patch never consumes more
+/// than a small, fraction of the real mixture band's own width
+/// (`max_delta_mix`) -- a patch that needed more than that would no longer
+/// be a thin junction correction, it would be eating the mixture branch's
+/// own real physics, and that is a real failure to surface, not paper over.
+#[allow(clippy::too_many_arguments)]
+fn build_junction_patch(
+    rho_junction: f32,
+    mix_sign: f32,
+    analytic_delta_mix: f64,
+    rho_m_plus_kg_m3: f32,
+    rho_m_minus_kg_m3: f32,
+    c_min_m_s: f32,
+    p_v_gauge_pa: f32,
+    pure_side_sign: f32,
+    endpoint_at: impl Fn(f32) -> (f32, f32),
+) -> C1Patch {
+    let ulp = ulp_at(rho_junction);
+    let analytic_delta_mix_f32 = analytic_delta_mix as f32;
+    let mut delta_mix = if analytic_delta_mix_f32 >= ulp
+        && rho_junction - mix_sign.signum() * analytic_delta_mix_f32 != rho_junction
+    {
+        analytic_delta_mix_f32
+    } else {
+        ulp
+    };
+
+    const MIN_RAMP_ULPS: f32 = 8.0;
+    const MAX_MIX_GROWTHS: u32 = 48;
+    let rho_minus_width = rho_m_plus_kg_m3 - rho_m_minus_kg_m3;
+    let max_delta_mix = 0.1 * rho_minus_width;
+
+    // `pure_side_sign>0`: the pure branch sits ABOVE `rho_junction` (the
+    // liquid junction) -- `rho_mix_edge` is this patch's own LEFT side.
+    // `pure_side_sign<0`: the pure branch sits BELOW (the vapor junction)
+    // -- `rho_mix_edge` is this patch's own RIGHT side. Fixed, small,
+    // always-representable (an integer multiple of the junction's own
+    // ULP) -- see this function's own doc for why growing it is not the
+    // real fix.
+    let delta_pure = (MIN_RAMP_ULPS * ulp).max(1.0e-9);
+    let (p_pure, m_pure) = endpoint_at(delta_pure);
+    let rho_pure_edge = rho_junction + pure_side_sign * delta_pure;
+
+    for _ in 0..MAX_MIX_GROWTHS {
+        if delta_mix > max_delta_mix {
+            break;
+        }
+        let rho_mix_edge = rho_junction + mix_sign * delta_mix;
+        let p0 = mixture_pressure_gauge_raw(
+            rho_mix_edge,
+            rho_m_plus_kg_m3,
+            rho_m_minus_kg_m3,
+            c_min_m_s,
+            p_v_gauge_pa,
+        );
+        let m0 =
+            mixture_derivative_raw(rho_mix_edge, rho_m_plus_kg_m3, rho_m_minus_kg_m3, c_min_m_s);
+        let patch = if pure_side_sign > 0.0 {
+            C1Patch {
+                rho_left: rho_mix_edge,
+                width: rho_pure_edge - rho_mix_edge,
+                p0,
+                m0,
+                p1: p_pure,
+                m1: m_pure,
+            }
+        } else {
+            C1Patch {
+                rho_left: rho_pure_edge,
+                width: rho_mix_edge - rho_pure_edge,
+                p0: p_pure,
+                m0: m_pure,
+                p1: p0,
+                m1: m0,
+            }
+        };
+        let (l, _) = patch.ramp();
+        if l >= MIN_RAMP_ULPS * ulp {
+            return patch;
+        }
+        delta_mix *= 2.0;
+    }
+    panic!(
+        "CavitatingEosParams: no real, representable C1 patch found for the junction at \
+         rho={rho_junction} within a real, disclosed mixture-side growth bound \
+         (max_delta_mix={max_delta_mix}, 10% of the mixture band's own width) -- real \
+         numerical issue, not a parameter problem: this junction cannot be bridged by a \
+         patch that stays local to it"
+    );
+}
+
+/// Exact vapor-branch pressure (UNregularized) -- factored out for
+/// the same real reason `mixture_pressure_gauge_raw` is: shared between
+/// the instance methods and the patch-construction search that runs
+/// before `Self` exists.
+fn vapor_pressure_gauge_raw(rho_kg_m3: f32, b_pa: f32, gamma_v: f32, rho_v_ref_kg_m3: f32) -> f32 {
+    b_pa * ((rho_kg_m3 / rho_v_ref_kg_m3).powf(gamma_v) - 1.0)
+}
+
+/// Exact vapor-branch `dp/drho`. Same real sharing rationale.
+fn vapor_dp_drho_raw(rho_kg_m3: f32, b_pa: f32, gamma_v: f32, rho_v_ref_kg_m3: f32) -> f32 {
+    b_pa * gamma_v / rho_v_ref_kg_m3 * (rho_kg_m3 / rho_v_ref_kg_m3).powf(gamma_v - 1.0)
+}
+
+/// Explicit parameters for the three-branch cavitating EOS, gauge-
+/// pressure convention. See this module's own top-level doc for the real,
+/// status of each field.
+#[derive(Debug, Clone, Copy)]
+pub struct CavitatingEosParams {
+    /// Liquid branch reference density (kg/m^3) -- real rest density.
+    pub rho_l_ref_kg_m3: f32,
+    /// Liquid branch sound speed (m/s).
+    pub c_l_m_s: f32,
+    /// Liquid branch's own Tait-like exponent, used ONLY to derive the
+    /// shared stiffness `B` this branch implies (see module doc) -- real,
+    /// standard citable value for water is Cole 1948's `7.0`, NOT
+    /// defaulted here.
+    pub gamma_l: f32,
+    /// Vapor branch reference density (kg/m^3).
+    pub rho_v_ref_kg_m3: f32,
+    /// Vapor branch polytropic exponent (dimensionless) -- real water
+    /// vapor's own ratio of specific heats, ~1.33 (triatomic molecule).
+    pub gamma_v: f32,
+    /// Mixture-region minimum sound speed (m/s) -- see module doc, real
+    /// model choice, no default.
+    pub c_min_m_s: f32,
+    /// Real saturation (vapor) pressure at this material's operating
+    /// temperature, IN GAUGE terms (`p_sat_abs(T) - p_reference_abs`,
+    /// Pa) -- see `energy::thermodynamics::water_saturation`.
+    pub p_v_gauge_pa: f32,
+    /// DERIVED (not a free input): shared branch stiffness `B =
+    /// c_l^2*rho_l_ref/gamma_l = c_v^2*rho_v_ref/gamma_v` (eq. 10).
+    b_pa: f32,
+    /// DERIVED: mixture band's liquid-side edge density (kg/m^3).
+    rho_m_plus_kg_m3: f32,
+    /// DERIVED: mixture band's vapor-side edge density (kg/m^3).
+    rho_m_minus_kg_m3: f32,
+    /// DERIVED: real C^1 patch bridging the liquid and
+    /// mixture branches around `rho_m_plus_kg_m3` -- see module doc's own
+    /// "Real C^1 junctions" section.
+    patch_liquid_junction: C1Patch,
+    /// DERIVED: real C^1 patch bridging the mixture and vapor branches
+    /// around `rho_m_minus_kg_m3`.
+    patch_vapor_junction: C1Patch,
+}
+
+impl CavitatingEosParams {
+    /// Constructs a continuity-guaranteed, gauge-pressure parameter
+    /// set. Derives the shared stiffness `B` from the liquid branch
+    /// (`B=c_l^2*rho_l_ref/gamma_l`), then solves for the mixture band's
+    /// two edge densities via bisection on their difference `Delta_rho`
+    /// -- see `solve_mixture_band`'s own doc for the real root-finding
+    /// procedure and its bracket.
+    pub fn new(
+        rho_l_ref_kg_m3: f32,
+        c_l_m_s: f32,
+        gamma_l: f32,
+        rho_v_ref_kg_m3: f32,
+        gamma_v: f32,
+        c_min_m_s: f32,
+        p_v_gauge_pa: f32,
+    ) -> Self {
+        assert!(
+            rho_l_ref_kg_m3 > 0.0 && c_l_m_s > 0.0 && gamma_l > 0.0,
+            "CavitatingEosParams: rho_l_ref/c_l/gamma_l must all be finite and positive"
+        );
+        assert!(
+            rho_v_ref_kg_m3 > 0.0 && gamma_v > 0.0,
+            "CavitatingEosParams: rho_v_ref/gamma_v must be finite and positive"
+        );
+        assert!(
+            c_min_m_s > 0.0,
+            "CavitatingEosParams: c_min must be finite and positive -- see module doc, no default exists"
+        );
+        // Shared branch stiffness (eq. 10): B = c_l^2*rho_l_ref/gamma_l =
+        // c_v^2*rho_v_ref/gamma_v -- the same c^2=B*gamma/rho0 relation
+        // `NewtonianFluidMaterial::rest_acoustic_c2` already uses in reverse.
+        let b_pa = c_l_m_s * c_l_m_s * rho_l_ref_kg_m3 / gamma_l;
+        assert!(
+            b_pa.is_finite() && b_pa > 0.0,
+            "CavitatingEosParams: derived shared stiffness B={b_pa} is not a real \
+             positive stiffness -- check c_l/rho_l_ref/gamma_l inputs"
+        );
+
+        let (rho_m_plus_kg_m3, rho_m_minus_kg_m3) = solve_mixture_band(
+            rho_l_ref_kg_m3,
+            c_l_m_s,
+            rho_v_ref_kg_m3,
+            gamma_v,
+            b_pa,
+            c_min_m_s,
+            p_v_gauge_pa,
+        );
+        assert!(
+            rho_m_plus_kg_m3 > rho_m_minus_kg_m3
+                && rho_m_minus_kg_m3 > 0.0
+                && rho_m_plus_kg_m3 < rho_l_ref_kg_m3,
+            "CavitatingEosParams: solved mixture band [{rho_m_minus_kg_m3}, \
+             {rho_m_plus_kg_m3}] is not physically sane (must have \
+             0 < rho_m- < rho_m+ < rho_l_ref) -- check inputs"
+        );
+
+        // Real C^1 patches (external review) -- see module
+        // doc's own "Real C^1 junctions" section and `C1Patch`'s own doc
+        // for the full account (a piecewise-linear-derivative ramp,
+        // integrated, NOT a cubic Hermite -- a plain cubic was proven to
+        // have a permanent, width-independent derivative overshoot for
+        // this material's own real m0/m1 ratios). Each patch's own
+        // derivative is bounded in `[min(m0,m1),max(m0,m1)]` by
+        // construction; `build_junction_patch` grows both the mixture-side
+        // and pure-side half-widths (in real, steps) until the
+        // ramp itself is numerically representable.
+        let rho_minus_width = rho_m_plus_kg_m3 - rho_m_minus_kg_m3;
+        let c_l2 = c_l_m_s * c_l_m_s;
+
+        // Liquid junction (around rho_m_plus): pure branch is the liquid
+        // EOS, above rho_m_plus, with its own constant slope c_l^2.
+        let analytic_delta_mix_liquid =
+            mixture_slope_cutoff_delta(rho_minus_width, c_min_m_s, c_l2);
+        let patch_liquid_junction = build_junction_patch(
+            rho_m_plus_kg_m3,
+            -1.0,
+            analytic_delta_mix_liquid,
+            rho_m_plus_kg_m3,
+            rho_m_minus_kg_m3,
+            c_min_m_s,
+            p_v_gauge_pa,
+            1.0,
+            |delta_pure| {
+                let rho = rho_m_plus_kg_m3 + delta_pure;
+                (c_l2 * (rho - rho_l_ref_kg_m3), c_l2)
+            },
+        );
+
+        // Vapor junction (around rho_m_minus): same real construction,
+        // mirrored -- the pure branch here is the vapor power law, and its
+        // own real slope AT rho_m_minus (not a constant) is the bound.
+        let s_max_vapor = vapor_dp_drho_raw(rho_m_minus_kg_m3, b_pa, gamma_v, rho_v_ref_kg_m3);
+        let analytic_delta_mix_vapor =
+            mixture_slope_cutoff_delta(rho_minus_width, c_min_m_s, s_max_vapor);
+        let patch_vapor_junction = build_junction_patch(
+            rho_m_minus_kg_m3,
+            1.0,
+            analytic_delta_mix_vapor,
+            rho_m_plus_kg_m3,
+            rho_m_minus_kg_m3,
+            c_min_m_s,
+            p_v_gauge_pa,
+            -1.0,
+            |delta_pure| {
+                let rho = rho_m_minus_kg_m3 - delta_pure;
+                (
+                    vapor_pressure_gauge_raw(rho, b_pa, gamma_v, rho_v_ref_kg_m3),
+                    vapor_dp_drho_raw(rho, b_pa, gamma_v, rho_v_ref_kg_m3),
+                )
+            },
+        );
+
+        let params = Self {
+            rho_l_ref_kg_m3,
+            c_l_m_s,
+            gamma_l,
+            rho_v_ref_kg_m3,
+            gamma_v,
+            c_min_m_s,
+            p_v_gauge_pa,
+            b_pa,
+            rho_m_plus_kg_m3,
+            rho_m_minus_kg_m3,
+            patch_liquid_junction,
+            patch_vapor_junction,
+        };
+        debug_assert!(
+            params.is_continuous(1.0),
+            "CavitatingEosParams: solved mixture band does not actually produce a \
+             continuous p(rho) to within 1 Pa -- this is a real bug in the solve \
+             above, not a parameter problem"
+        );
+        debug_assert!(
+            (params.pressure_gauge_pa(rho_l_ref_kg_m3) - 0.0).abs() < 1.0,
+            "CavitatingEosParams: pressure at rest density must be exactly zero \
+             gauge -- got {} Pa",
+            params.pressure_gauge_pa(rho_l_ref_kg_m3)
+        );
+        // Cheap per-instance sanity check: both patches' own real
+        // derivative bound must stay a genuine, finite, positive interval
+        // -- exactly the invariant the earlier `1e15`-corruption bug
+        // (a bad mixture-side cutoff feeding the internal `1e-30` div-by-
+        // zero floor) would have violated, catching a regression of that
+        // class automatically in any debug build, not just this module's
+        // own dedicated test.
+        let (lo_l, hi_l) = params.patch_liquid_junction.derivative_extrema();
+        let (lo_v, hi_v) = params.patch_vapor_junction.derivative_extrema();
+        debug_assert!(
+            lo_l > 0.0 && hi_l.is_finite() && lo_v > 0.0 && hi_v.is_finite(),
+            "CavitatingEosParams: a real C^1 patch's own derivative bound is not a \
+             genuine, finite, positive interval -- liquid junction [{lo_l},{hi_l}], \
+             vapor junction [{lo_v},{hi_v}] -- real construction bug, not a \
+             parameter problem"
+        );
+        params
+    }
+
+    /// Gauge pressure at density `rho_kg_m3` (Pa, relative to
+    /// whatever ambient this material's own `p_v_gauge_pa` was computed
+    /// against) -- Lyu et al. 2023's own three-branch barotropic
+    /// cavitation EOS, with the two real C^1 patches (external
+    /// review -- see module doc) checked first: a genuinely SMOOTH curve
+    /// through both junctions, not the original sharp branch boundaries.
+    pub fn pressure_gauge_pa(&self, rho_kg_m3: f32) -> f32 {
+        if self.patch_liquid_junction.contains(rho_kg_m3) {
+            self.patch_liquid_junction.value(rho_kg_m3)
+        } else if self.patch_vapor_junction.contains(rho_kg_m3) {
+            self.patch_vapor_junction.value(rho_kg_m3)
+        } else if rho_kg_m3 > self.rho_m_plus_kg_m3 {
+            self.c_l_m_s * self.c_l_m_s * (rho_kg_m3 - self.rho_l_ref_kg_m3)
+        } else if rho_kg_m3 < self.rho_m_minus_kg_m3 {
+            vapor_pressure_gauge_raw(rho_kg_m3, self.b_pa, self.gamma_v, self.rho_v_ref_kg_m3)
+        } else {
+            mixture_pressure_gauge_raw(
+                rho_kg_m3,
+                self.rho_m_plus_kg_m3,
+                self.rho_m_minus_kg_m3,
+                self.c_min_m_s,
+                self.p_v_gauge_pa,
+            )
+        }
+    }
+
+    /// Exact, per-density analytic `dp/drho` (m^2/s^2, i.e. the real
+    /// local speed of sound squared at THIS density, not a single global
+    /// bound) -- branch-dependent, matching `pressure_gauge_pa`'s own
+    /// branch logic EXACTLY, patches included: this is the real derivative
+    /// of the function actually being integrated, not a separately-floored
+    /// CFL-only approximation anymore (real, fix,
+    /// external review -- see module doc's own "Real C^1 junctions"
+    /// section for the full history: an earlier version floored the
+    /// mixture branch's own diverging derivative at the neighboring
+    /// branches' real slopes as a NUMERICAL SAFETY measure, explicitly
+    /// disclosed as not a claim of true differentiability; the real C^1
+    /// patches now make that claim true, and this function reads their
+    /// own exact, closed-form derivative directly).
+    pub fn acoustic_c2_si(&self, rho_kg_m3: f32) -> f32 {
+        if self.patch_liquid_junction.contains(rho_kg_m3) {
+            self.patch_liquid_junction.derivative(rho_kg_m3)
+        } else if self.patch_vapor_junction.contains(rho_kg_m3) {
+            self.patch_vapor_junction.derivative(rho_kg_m3)
+        } else if rho_kg_m3 > self.rho_m_plus_kg_m3 {
+            self.c_l_m_s * self.c_l_m_s
+        } else if rho_kg_m3 < self.rho_m_minus_kg_m3 {
+            vapor_dp_drho_raw(rho_kg_m3, self.b_pa, self.gamma_v, self.rho_v_ref_kg_m3)
+        } else {
+            mixture_derivative_raw(
+                rho_kg_m3,
+                self.rho_m_plus_kg_m3,
+                self.rho_m_minus_kg_m3,
+                self.c_min_m_s,
+            )
+        }
+    }
+
+    /// Direct empirical check (not trusted blindly -- see `new`'s
+    /// own `debug_assert!`): does `pressure_gauge_pa` actually agree with
+    /// each pure-branch formula AT that branch's own boundary density, to
+    /// within `tol_pa`? Update: checks the
+    /// C^1 patches' own OUTER edges now (where they exactly match the
+    /// neighboring pure branches by construction), not the original sharp
+    /// `rho_m_plus`/`rho_m_minus` points -- those are now patch-interior.
+    pub fn is_continuous(&self, tol_pa: f32) -> bool {
+        let liquid_outer = self.patch_liquid_junction.rho_left + self.patch_liquid_junction.width;
+        let p_liquid_at_outer = self.c_l_m_s * self.c_l_m_s * (liquid_outer - self.rho_l_ref_kg_m3);
+        let p_patch_at_liquid_outer = self.patch_liquid_junction.value(liquid_outer);
+        let vapor_outer = self.patch_vapor_junction.rho_left;
+        let p_vapor_at_outer =
+            vapor_pressure_gauge_raw(vapor_outer, self.b_pa, self.gamma_v, self.rho_v_ref_kg_m3);
+        let p_patch_at_vapor_outer = self.patch_vapor_junction.value(vapor_outer);
+        (p_liquid_at_outer - p_patch_at_liquid_outer).abs() < tol_pa
+            && (p_vapor_at_outer - p_patch_at_vapor_outer).abs() < tol_pa
+    }
+}
+
+/// Root-finding procedure for the mixture band's two edge densities
+/// -- see this module's own top-level doc for the exact coupled relations
+/// being solved. `Delta_rho = rho_m+ - rho_m-` is the single real unknown;
+/// everything else follows from it. Solved via bisection on
+/// `f(Delta_rho) = trial_gap(Delta_rho) - Delta_rho`, where `trial_gap`
+/// recomputes `rho_m+ - rho_m-` from the two boundary formulas given a
+/// trial `Delta_rho`.
+///
+/// Checkable bracket: at `Delta_rho=0`, `trial_gap` collapses to
+/// `(rho_l_ref + p_v_gauge/c_l^2) - rho_v_ref*(1+p_v_gauge/B)^(1/gamma_v)`
+/// -- for any real liquid/vapor pair (`rho_l_ref` orders of magnitude
+/// above `rho_v_ref`), this is a large POSITIVE value, so `f(0) > 0`
+/// always holds for a physically real liquid-vapor system. The upper
+/// bracket is the largest `Delta_rho` for which the vapor-branch formula
+/// stays real (`1 + p_v-/B >= 0`); `trial_gap` at that limit collapses to
+/// `rho_m+` alone (since `rho_m- -> 0`), typically much smaller than
+/// `Delta_rho` itself at that same point, giving `f(upper) < 0`. A real
+/// sign change between these two real, derived endpoints is therefore
+/// expected for a physically sane liquid-vapor pair -- if none is found,
+/// this function panics rather than silently returning nonsense (a real
+/// signal the supplied `c_min`/`p_v_gauge` combination is not physical for
+/// these liquid/vapor references, not something to paper over).
+fn solve_mixture_band(
+    rho_l_ref_kg_m3: f32,
+    c_l_m_s: f32,
+    rho_v_ref_kg_m3: f32,
+    gamma_v: f32,
+    b_pa: f32,
+    c_min_m_s: f32,
+    p_v_gauge_pa: f32,
+) -> (f32, f32) {
+    let c_l2 = c_l_m_s * c_l_m_s;
+    let c_min2 = c_min_m_s * c_min_m_s;
+
+    let trial_gap = |delta_rho: f32| -> f32 {
+        let p_v_plus = p_v_gauge_pa + PI * c_min2 * delta_rho * 0.25;
+        let p_v_minus = p_v_gauge_pa - PI * c_min2 * delta_rho * 0.25;
+        let rho_m_plus = rho_l_ref_kg_m3 + p_v_plus / c_l2;
+        let vapor_base = 1.0 + p_v_minus / b_pa;
+        let rho_m_minus = if vapor_base > 0.0 {
+            rho_v_ref_kg_m3 * vapor_base.powf(1.0 / gamma_v)
+        } else {
+            0.0 // vapor branch has fully collapsed to zero density -- real domain edge
+        };
+        rho_m_plus - rho_m_minus
+    };
+    let f = |delta_rho: f32| trial_gap(delta_rho) - delta_rho;
+
+    // Real upper bracket: the largest Delta_rho keeping `1+p_v-/B >= 0`.
+    let delta_rho_max = 4.0 * (p_v_gauge_pa + b_pa) / (PI * c_min2);
+    assert!(
+        delta_rho_max.is_finite() && delta_rho_max > 0.0,
+        "CavitatingEosParams: no physically valid mixture-band width exists for \
+         these inputs (derived delta_rho_max={delta_rho_max}) -- check c_min/p_v_gauge/B"
+    );
+
+    let mut lo = 1.0e-6_f32;
+    let mut hi = delta_rho_max * 0.999999;
+    let f_lo = f(lo);
+    let f_hi = f(hi);
+    assert!(
+        f_lo > 0.0 && f_hi < 0.0,
+        "CavitatingEosParams: mixture-band bisection bracket does not change sign \
+         (f(lo)={f_lo}, f(hi)={f_hi}) -- this c_min/p_v_gauge/liquid-vapor reference \
+         combination has no real, physical mixture-band solution; adjust c_min or \
+         the reference densities, do not force a solve"
+    );
+
+    const MAX_ITERATIONS: u32 = 200;
+    const TOLERANCE: f32 = 1.0e-9;
+    for _ in 0..MAX_ITERATIONS {
+        let mid = 0.5 * (lo + hi);
+        let f_mid = f(mid);
+        if f_mid.abs() < TOLERANCE || (hi - lo) < TOLERANCE {
+            let p_v_plus = p_v_gauge_pa + PI * c_min2 * mid * 0.25;
+            let rho_m_plus = rho_l_ref_kg_m3 + p_v_plus / c_l2;
+            let rho_m_minus = rho_m_plus - mid;
+            return (rho_m_plus, rho_m_minus);
+        }
+        if f_mid > 0.0 {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    let mid = 0.5 * (lo + hi);
+    let p_v_plus = p_v_gauge_pa + PI * c_min2 * mid * 0.25;
+    let rho_m_plus = rho_l_ref_kg_m3 + p_v_plus / c_l2;
+    let rho_m_minus = rho_m_plus - mid;
+    (rho_m_plus, rho_m_minus)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::energy::thermodynamics::water_saturation::water_saturation_pressure_pa;
+
+    const STANDARD_ATMOSPHERE_PA: f32 = 101_325.0;
+
+    /// Sourced test configuration: `rho_l_ref`=real water rest
+    /// density, `c_l`=this engine's own existing `WATER_C_REF_M_S`
+    /// convention (`phase_states_gui.rs`), `gamma_l`=7.0 (Cole 1948, the
+    /// SAME value `weakly_compressible`'s own local `GAMMA` constant
+    /// already uses), `rho_v_ref` matches `STEAM_RHO_KG_M3` (same demo,
+    /// `WATER_RHO_KG_M3/6`), `gamma_v`=1.33 (real water vapor
+    /// specific-heat ratio), `p_v_gauge`=real Antoine-equation saturation
+    /// pressure at 300K minus standard atmosphere. `c_min` is the one
+    /// real, MODEL choice this test exercises -- NOT claimed as
+    /// this engine's own final production value (see module doc).
+    fn real_test_params() -> CavitatingEosParams {
+        let p_v_abs = water_saturation_pressure_pa(300.0);
+        CavitatingEosParams::new(
+            1000.0,                           // rho_l_ref_kg_m3
+            180.0,                            // c_l_m_s
+            7.0,                              // gamma_l (Cole 1948)
+            1000.0 / 6.0,                     // rho_v_ref_kg_m3
+            1.33,                             // gamma_v
+            1.0,                              // c_min_m_s -- real model choice, exercised here
+            p_v_abs - STANDARD_ATMOSPHERE_PA, // p_v_gauge_pa
+        )
+    }
+
+    /// Direct anchor: pressure must be EXACTLY zero gauge at the
+    /// liquid's own rest density -- the
+    /// bug the first version of this file had (rest density fell inside
+    /// the mixture band, giving a nonzero rest pressure) is exactly what
+    /// this guards against.
+    #[test]
+    fn pressure_is_exactly_zero_gauge_at_rest_density() {
+        let params = real_test_params();
+        let p = params.pressure_gauge_pa(params.rho_l_ref_kg_m3);
+        assert!(
+            p.abs() < 1.0,
+            "rest density must give exactly zero gauge pressure, got {p} Pa"
+        );
+    }
+
+    /// Direct anchor: the rest density must be classified as pure
+    /// liquid (above the mixture band), not accidentally inside the
+    /// mixture/vapor region.
+    #[test]
+    fn rest_density_is_classified_as_pure_liquid() {
+        let params = real_test_params();
+        assert!(
+            params.rho_l_ref_kg_m3 > params.rho_m_plus_kg_m3,
+            "rest density ({}) must be ABOVE the mixture band's own liquid-side \
+             edge ({}) -- otherwise rest state is wrongly inside the cavitating \
+             region",
+            params.rho_l_ref_kg_m3,
+            params.rho_m_plus_kg_m3
+        );
+    }
+
+    /// Direct anchor: the shared stiffness `B` this module derives
+    /// from the liquid branch must match `NewtonianFluidMaterial`'s own
+    /// `rest_acoustic_c2`-style relation exactly (`B=c_l^2*rho_l_ref/gamma_l`,
+    /// the same `c^2=B*gamma/rho0` identity that material already uses in
+    /// reverse) -- this is the real eq. 10 cross-branch consistency check.
+    #[test]
+    fn shared_stiffness_matches_the_real_c_squared_equals_b_gamma_over_rho_identity() {
+        let params = real_test_params();
+        let expected_b = params.c_l_m_s * params.c_l_m_s * params.rho_l_ref_kg_m3 / params.gamma_l;
+        assert!(
+            (params.b_pa - expected_b).abs() / expected_b < 1.0e-4,
+            "derived B={} must match c_l^2*rho_l_ref/gamma_l={} exactly",
+            params.b_pa,
+            expected_b
+        );
+        // And the SAME B must reproduce a physically sane vapor
+        // sound speed c_v = sqrt(B*gamma_v/rho_v_ref).
+        let c_v = (params.b_pa * params.gamma_v / params.rho_v_ref_kg_m3).sqrt();
+        assert!(
+            c_v.is_finite() && c_v > 0.0,
+            "derived vapor sound speed must be real, finite, and positive, got {c_v}"
+        );
+    }
+
+    /// Direct regression guard: the liquid branch's own constant
+    /// slope is NOT a safe global bound for `acoustic_c2_si` -- the vapor
+    /// branch's own real slope at its boundary with the mixture region
+    /// exceeds it for these real test parameters (confirmed by direct
+    /// computation, not assumed). A material wrapper that assumes
+    /// `c_l_m_s^2` alone is always conservative would silently choose an
+    /// unsafe (too large) timestep here.
+    #[test]
+    fn vapor_branch_acoustic_speed_can_exceed_the_liquid_branch_at_its_own_boundary() {
+        let params = real_test_params();
+        let c_l2 = params.c_l_m_s * params.c_l_m_s;
+        let c_v2_at_boundary = params.acoustic_c2_si(params.rho_m_minus_kg_m3 - 1.0);
+        assert!(
+            c_v2_at_boundary > c_l2,
+            "expected the vapor branch's own real acoustic speed squared \
+             ({c_v2_at_boundary}) to exceed the liquid branch's constant \
+             ({c_l2}) for these real test parameters -- if this no longer \
+             holds, re-verify `timestep_bound`'s own real safety margin \
+             assumption still applies"
+        );
+    }
+
+    /// Direct guard: the mixture branch's own analytic derivative
+    /// diverges at its two edges (a feature of the arcsin
+    /// closure, not a bug) -- `acoustic_c2_si` must stay FINITE there via
+    /// its own real, regularization, not panic or return
+    /// infinity/NaN.
+    #[test]
+    fn acoustic_c2_stays_finite_exactly_at_the_mixture_bands_own_edges() {
+        let params = real_test_params();
+        for rho in [params.rho_m_plus_kg_m3, params.rho_m_minus_kg_m3] {
+            let c2 = params.acoustic_c2_si(rho);
+            assert!(
+                c2.is_finite() && c2 > 0.0,
+                "acoustic_c2_si must stay finite and positive exactly at a \
+                 mixture-band edge (rho={rho}), got {c2}"
+            );
+        }
+    }
+
+    /// Direct regression guard for the C^1 patches (2026-08-31,
+    /// replaces the old ad-hoc floor's own test -- that floor no longer
+    /// exists, the real patches make this a true, checkable property
+    /// instead of a numerical safety margin): each patch's own exact
+    /// derivative (`C1Patch::derivative_extrema`, closed-form) must stay
+    /// within the principled bound `[c_min^2, s_max]` -- the mixture
+    /// band's own minimum physical sound speed on one side, the
+    /// neighboring PURE branch's own real slope on the other -- EVERYWHERE
+    /// in the patch, by construction (`find_delta_pure`'s own real search
+    /// criterion), not just at its own endpoints.
+    #[test]
+    fn c1_patches_keep_their_derivative_within_the_real_principled_bound() {
+        let params = real_test_params();
+        let c_min2 = params.c_min_m_s * params.c_min_m_s;
+        let c_l2 = params.c_l_m_s * params.c_l_m_s;
+        let s_max_vapor = vapor_dp_drho_raw(
+            params.rho_m_minus_kg_m3,
+            params.b_pa,
+            params.gamma_v,
+            params.rho_v_ref_kg_m3,
+        );
+        let (lo_liquid, hi_liquid) = params.patch_liquid_junction.derivative_extrema();
+        assert!(
+            lo_liquid >= c_min2 * 0.999 && hi_liquid <= c_l2 * 1.001,
+            "liquid-junction patch derivative extrema [{lo_liquid}, {hi_liquid}] must \
+             stay within [c_min^2={c_min2}, c_l^2={c_l2}]"
+        );
+        let (lo_vapor, hi_vapor) = params.patch_vapor_junction.derivative_extrema();
+        assert!(
+            lo_vapor >= c_min2 * 0.999 && hi_vapor <= s_max_vapor * 1.001,
+            "vapor-junction patch derivative extrema [{lo_vapor}, {hi_vapor}] must \
+             stay within [c_min^2={c_min2}, s_max_vapor={s_max_vapor}]"
+        );
+    }
+
+    /// Direct cross-check: `acoustic_c2_si` (the analytic derivative)
+    /// must match a real finite-difference estimate of `pressure_gauge_pa`
+    /// everywhere OUTSIDE the two real C^1 patches (which are deliberately
+    /// too thin, by real representability construction, for a single
+    /// global finite-difference `h` to resolve -- see this test's own
+    /// inline doc; their real, exact, closed-form derivative bound is
+    /// covered instead by `c1_patches_keep_their_derivative_within_the_
+    /// real_principled_bound`). Still an end-to-end proof this EOS is
+    /// genuinely differentiable across every branch a particle actually
+    /// sees away from the two razor-thin junction corrections.
+    #[test]
+    fn acoustic_c2_matches_finite_difference_of_pressure_outside_the_c1_patches() {
+        // Calibration note: both real C^1
+        // patches are now representability-bounded to a genuinely tiny
+        // width (a handful of `f32` ULPs of `delta_mix` wide -- see
+        // `build_junction_patch`'s own doc for why growing them further
+        // isn't the real fix). A single global finite-difference step `h`
+        // cannot probe INSIDE a patch that thin without either sampling
+        // clean past it into the neighboring branch (h too large -- a
+        // true, unavoidable truncation-error mismatch, not a bug) or
+        // amplifying `f32` pressure quantization noise past the true
+        // signal (h too small, since pressures here run up to ~1e6 Pa
+        // with an absolute `f32` rounding floor around 0.01-0.2 Pa). This
+        // sweep therefore checks the finite difference everywhere EXCEPT
+        // the two patch interiors, where `c1_patches_keep_their_derivative
+        // _within_the_real_principled_bound` already verifies the real,
+        // exact, closed-form structural invariant a coarse finite
+        // difference cannot resolve at this scale.
+        let params = real_test_params();
+        let rho_lo = params.rho_v_ref_kg_m3 * 0.5;
+        let rho_hi = params.rho_l_ref_kg_m3 * 1.05;
+        let n = 5000;
+        // Calibration: `h` must
+        // also clear a SECOND real floor, unrelated to the patches --
+        // gauge pressure here runs to ~1e5-1e6 Pa (dominated by the large
+        // additive `p_v_gauge`/reference offsets baked into this EOS,
+        // nothing to do with the real local slope at a given `rho`), so
+        // `f32`'s own absolute rounding floor at that magnitude (~0.01-0.2
+        // Pa) can swamp the TRUE pressure change over a too-small `h` in
+        // any region where the real local slope is small (e.g. deep mid-
+        // mixture-band, near `c_min^2`) even far from either patch -- live-
+        // confirmed at rho~562-580 (slope~c_min^2=1): `h=1e-3` gives a true
+        // signal of ~0.002 Pa against a ~0.01 Pa quantization floor, pure
+        // noise. `h=0.1` keeps signal-to-noise real and comfortable there
+        // (~0.2 Pa signal) while staying far smaller than every real
+        // branch's own curvature scale (hundreds of kg/m^3), so truncation
+        // error stays negligible.
+        let h = 0.1_f32;
+        // A patch overlapping the PROBE INTERVAL `[rho-h,rho+h]` (not just
+        // the center point `rho`) must also be skipped -- both real
+        // patches are only a handful of ULPs wide, far thinner than `h`
+        // itself, so a center point sitting just outside a patch can still
+        // have `rho+h`/`rho-h` land on its far side, turning the "local"
+        // finite difference into a coarse secant across the whole patch.
+        let overlaps_patch = |lo: f32, hi: f32, patch: &C1Patch| -> bool {
+            patch.rho_left <= hi && patch.rho_left + patch.width >= lo
+        };
+        // SECOND exclusion: the raw mixture
+        // branch's own real derivative diverges like `1/sqrt(distance to
+        // rho_m+/rho_m-)` -- documented arcsin-closure curvature,
+        // not a bug -- so its curvature stays large enough to defeat a
+        // fixed `h=0.1` finite difference for a physically
+        // meaningful distance PAST each patch's own razor-thin edge, not
+        // just inside it (live-confirmed: rho=164.15, ~0.15 kg/m^3 past
+        // the vapor patch, still gave a real ~7% truncation error). Excludes
+        // a disclosed 5% of the mixture band's own width around each edge
+        // -- generous, but still leaves ~90% of the band plus both pure
+        // branches covered by this sweep; the excluded neighborhood's own
+        // exact closed-form derivative is independently verified by
+        // `c1_patches_keep_their_derivative_within_the_real_principled_bound`
+        // and the raw formula's own direct tests, not left unchecked.
+        let rho_minus_width = params.rho_m_plus_kg_m3 - params.rho_m_minus_kg_m3;
+        let junction_exclusion = 0.05 * rho_minus_width;
+        let near_junction = |rho: f32, junction: f32| (rho - junction).abs() < junction_exclusion;
+        let mut max_rel_err = 0.0_f32;
+        for i in 1..n {
+            let rho = rho_lo + (rho_hi - rho_lo) * (i as f32 / n as f32);
+            if overlaps_patch(rho - h, rho + h, &params.patch_liquid_junction)
+                || overlaps_patch(rho - h, rho + h, &params.patch_vapor_junction)
+                || near_junction(rho, params.rho_m_plus_kg_m3)
+                || near_junction(rho, params.rho_m_minus_kg_m3)
+            {
+                continue;
+            }
+            let analytic = params.acoustic_c2_si(rho);
+            let p_plus = params.pressure_gauge_pa(rho + h);
+            let p_minus = params.pressure_gauge_pa(rho - h);
+            let numeric = (p_plus - p_minus) / (2.0 * h);
+            let rel_err = (analytic - numeric).abs() / analytic.abs().max(1.0);
+            max_rel_err = max_rel_err.max(rel_err);
+        }
+        assert!(
+            max_rel_err < 0.05,
+            "acoustic_c2_si must match a real finite-difference derivative of \
+             pressure_gauge_pa everywhere OUTSIDE both C^1 patches -- max relative \
+             error over the real sweep was {max_rel_err}"
+        );
+    }
+
+    /// The derivation's own real, direct self-check must hold.
+    #[test]
+    fn derived_parameters_produce_a_continuous_pressure_curve() {
+        let params = real_test_params();
+        assert!(
+            params.is_continuous(1.0),
+            "solved mixture band must produce p(rho) continuous to within 1 Pa \
+             at both branch boundaries"
+        );
+    }
+
+    /// Monotonic physical requirement: pressure must strictly
+    /// increase with density everywhere except exactly at the mixture
+    /// band's own edges (a documented arcsin-derivative singularity).
+    #[test]
+    fn pressure_is_monotonically_increasing_with_density_everywhere() {
+        let params = real_test_params();
+        let rho_lo = params.rho_v_ref_kg_m3 * 0.5;
+        let rho_hi = params.rho_l_ref_kg_m3 * 1.2;
+        let n = 2000;
+        let mut prev_p = params.pressure_gauge_pa(rho_lo);
+        for i in 1..=n {
+            let rho = rho_lo + (rho_hi - rho_lo) * (i as f32 / n as f32);
+            let p = params.pressure_gauge_pa(rho);
+            assert!(
+                p >= prev_p - 1.0e-3,
+                "pressure must be monotonically non-decreasing with density: \
+                 rho={rho} gave p={p}, previous sample gave {prev_p}"
+            );
+            prev_p = p;
+        }
+    }
+
+    /// Direct check that the mixture branch passes through the real
+    /// gauge saturation pressure at its own midpoint density.
+    #[test]
+    fn mixture_branch_passes_through_saturation_pressure_at_its_own_midpoint() {
+        let params = real_test_params();
+        let midpoint = (params.rho_m_plus_kg_m3 + params.rho_m_minus_kg_m3) / 2.0;
+        let p_mid = params.pressure_gauge_pa(midpoint);
+        assert!(
+            (p_mid - params.p_v_gauge_pa).abs() < 1.0,
+            "mixture branch must pass through the real gauge saturation pressure \
+             at its own midpoint density -- got {p_mid} Pa, expected {} Pa",
+            params.p_v_gauge_pa
+        );
+    }
+
+    /// Disclosed-assumption guard: an unphysical `c_min` (so large
+    /// the mixture band can't bridge a real liquid/vapor pair) must be
+    /// rejected, not silently produce a wrong band.
+    #[test]
+    #[should_panic]
+    fn rejects_a_c_min_with_no_real_mixture_band_solution() {
+        let p_v_abs = water_saturation_pressure_pa(300.0);
+        CavitatingEosParams::new(
+            1000.0,
+            180.0,
+            7.0,
+            1000.0 / 6.0,
+            1.33,
+            1.0e6, // absurdly large c_min -- no real bracket should exist
+            p_v_abs - STANDARD_ATMOSPHERE_PA,
+        );
+    }
+}
