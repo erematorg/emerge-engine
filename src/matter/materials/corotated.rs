@@ -70,7 +70,12 @@ impl CorotatedMaterial {
         }
     }
 
-    /// Construct from Young's modulus E and Poisson's ratio ν.
+    /// Construct from Young's modulus E and Poisson's ratio ν -- **grid
+    /// units, NOT real Pascals** (real disclosure added, same
+    /// finding as `NeoHookeanMaterial::from_young_modulus`'s own doc): calls
+    /// [`lame_from_young`] directly, never touches `dx_meters`/density.
+    /// For a correctly SI-to-grid-converted material use
+    /// [`Self::from_physical`] (needs a `&SimConfig` and real `rho_kg_m3`).
     pub fn from_young_modulus(young_modulus: f32, poisson_ratio: f32) -> Self {
         let (lambda, mu) = lame_from_young(young_modulus, poisson_ratio);
         Self::new(lambda, mu)

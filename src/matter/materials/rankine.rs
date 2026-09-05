@@ -178,6 +178,11 @@ impl RankineMaterial {
         }
     }
 
+    /// **Grid units, NOT real Pascals** (real disclosure added,
+    /// same finding as `NeoHookeanMaterial::from_young_modulus`'s own doc):
+    /// calls [`lame_from_young`] directly, never touches `dx_meters`/
+    /// density. For a correctly SI-to-grid-converted material use
+    /// [`Self::from_physical`] (needs a `&SimConfig` and real `rho_kg_m3`).
     pub fn from_young_modulus(
         young_modulus: f32,
         poisson_ratio: f32,
