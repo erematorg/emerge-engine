@@ -32,6 +32,15 @@ const ELASTIC_ID: u32 = 0;
 const SAND_ID: u32 = 1;
 const FLUID_ID: u32 = 2;
 const SPACING: f32 = 0.7;
+
+// Fix: was `DruckerPragerMaterial::new(400.0, 200.0)`, an
+// unsourced grid-unit guess -- same citation as `basic_showcase.rs`'s CPU
+// twin and `basic_sand.rs` (Haeri & Skonieczny 2022 Table 1, Excavation
+// case: E=15 MPa, nu=0.3, rho=1600 kg/m3), through the dt^2-free
+// `lame_from_si_physical_cfg`.
+const SAND_YOUNG_MODULUS_PA: f32 = 15.0e6;
+const SAND_POISSON_RATIO: f32 = 0.3;
+const SAND_DENSITY_KG_M3: f32 = 1600.0;
 const LABELS: &[(u32, &str)] = &[
     (ELASTIC_ID, "elastic"),
     (SAND_ID, "sand"),
@@ -71,7 +80,13 @@ struct State {
 fn make_sim(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimulation {
     let config = SimConfig {
         min_dt: 0.005,
-        max_substeps_per_step: 16,
+        // Fix: the real E=15 MPa sand above needs real
+        // substep headroom under CFL -- same value already empirically
+        // verified for the identical citation/grid/dx in basic_sand.rs and
+        // basic_showcase.rs's own CPU twin
+        // (`tests/scratch_basic_showcase_probe.rs`: confirmed zero dropped
+        // simulated time, non_finite=0, over a 30s run at this cap).
+        max_substeps_per_step: 3000,
         recompute_density_each_step: true,
         // Deliberately weak, NOT real IRL gravity (real g_grid ~= 981 via
         // SimConfig::earth) -- tuned down for a calmer, more legible demo at
@@ -81,6 +96,7 @@ fn make_sim(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimulation
         gravity: Vec2::new(0.0, -0.3),
         ..SimConfig::earth(GRID, 0.01, DT)
     };
+    let sand_mass = (SAND_DENSITY_KG_M3 / config.reference_density_kg_m3) * SPACING * SPACING;
     let mut p = build_particles(
         &config,
         SpawnRegion {
@@ -89,6 +105,10 @@ fn make_sim(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimulation
             box_center: Vec2::new(19.0, 9.0),
             material_id: SAND_ID,
             precompute_initial_volumes: true,
+            // Same density-consistency fix as basic_sand.rs/basic_showcase.rs:
+            // mass must share the same real SAND_DENSITY_KG_M3 the stiffness
+            // below uses, not `config.grid_density`'s unrelated bare default.
+            mass_override: Some(sand_mass),
             ..SpawnRegion::for_sim(&config)
         },
     );
@@ -120,8 +140,19 @@ fn make_sim(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimulation
             ..SpawnRegion::for_sim(&config)
         },
     ));
+    // NOT migrated to real SI, unlike `sand`/`fluid` below --
+    // deliberate, same reasoning as `basic_showcase.rs`'s CPU twin: this
+    // body is player-driven (arrow keys), and a real E-Pa stiffness would
+    // genuinely change how it responds to the same drive-impulse magnitude.
+    // That needs live interactive verification, not just a headless
+    // stability probe -- real follow-up work, not silently dropped.
     let elastic = NeoHookeanMaterial::new(40.0, 80.0);
-    let sand = DruckerPragerMaterial::new(400.0, 200.0);
+    let (sand_lambda, sand_mu) = config.lame_from_si_physical_cfg(
+        SAND_YOUNG_MODULUS_PA,
+        SAND_POISSON_RATIO,
+        SAND_DENSITY_KG_M3,
+    );
+    let sand = DruckerPragerMaterial::new(sand_lambda, sand_mu);
     // Real water: Cole 1948 Tait exponent (7.0) + real dynamic viscosity, not a
     // hand-picked 0.1/4.0 pair -- see NewtonianFluidMaterial::low_viscosity.
     // rest_density=0.1, NOT the old 4.0 -- real SI fix, see
