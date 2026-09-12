@@ -554,8 +554,12 @@ impl DruckerPragerMaterial {
     /// **Grid units, NOT real Pascals** (real disclosure added,
     /// same finding as `NeoHookeanMaterial::from_young_modulus`'s own doc):
     /// calls [`lame_from_young`] directly, never touches `dx_meters`/
-    /// density. For a correctly SI-to-grid-converted material use
-    /// [`Self::from_physical`] (needs a `&SimConfig` and real `rho_kg_m3`).
+    /// density. For a correctly SI-to-grid-converted material, build
+    /// an [`Elastoplastic`](crate::materials::Elastoplastic) with
+    /// `model: PlasticityModel::Granular { friction_angle_deg, dilatancy_angle_deg }`
+    /// and call its `.material(&config)` (real dispatch, see that method's
+    /// own doc) -- `Self::from_physical` exists but its `GranularProps`
+    /// input type is crate-internal, not constructible from outside.
     pub fn from_young_modulus(young_modulus: f32, poisson_ratio: f32) -> Self {
         let (lambda, mu) = lame_from_young(young_modulus, poisson_ratio);
         Self::new(lambda, mu)
@@ -893,6 +897,14 @@ impl FromSI<GranularProps> for DruckerPragerMaterial {
 impl MaterialModel for DruckerPragerMaterial {
     fn constitutive_model(&self) -> ConstitutiveModel {
         ConstitutiveModel::DruckerPrager
+    }
+
+    fn corotated_lame_params(&self) -> Option<(f32, f32)> {
+        if self.elastic_viscosity == 0.0 {
+            Some((self.lambda, self.mu))
+        } else {
+            None
+        }
     }
 
     /// Corotated elastic Kirchhoff stress: τ = 2µ(F−R)Fᵀ + λ(J−1)J·I
