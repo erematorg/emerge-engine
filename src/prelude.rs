@@ -53,6 +53,10 @@ pub use crate::{
 
     IdealGasMaterial,
     IsothermalCavitatingFluidMaterial,
+    // Kinematically-driven moving obstacle -- see its own doc for
+    // the "no rigid bodies" scope-compliant design and the real two-way
+    // momentum-exchange mechanism.
+    KinematicCircleBoundary,
     // Creature locomotion controller
     Lnn,
     MaterialCountPlugin,
