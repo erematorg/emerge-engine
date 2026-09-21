@@ -234,6 +234,15 @@ name = "bingham_cost_probe"
 path = "examples/cpu/bingham_cost_probe.rs"
 
 [[example]]
+name = "mui_cost_probe"
+path = "examples/cpu/mui_cost_probe.rs"
+
+[[example]]
+name = "basic_mui_rheology"
+path = "examples/cpu/basic_mui_rheology.rs"
+required-features = ["render"]
+
+[[example]]
 name = "basic_bingham"
 path = "examples/cpu/basic_bingham.rs"
 required-features = ["render"]
