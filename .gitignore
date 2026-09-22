@@ -55,3 +55,4 @@ val_err.txt
 # Application save files
 save.json
 
+# Local tool settings, not part of the project
