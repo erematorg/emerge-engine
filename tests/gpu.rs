@@ -80,8 +80,7 @@ mod gpu_tests {
                 .at(center)
                 .disk(5.0)
                 .spacing(0.5)
-                .material(mat)
-                .precompute_volumes(),
+                .material(mat),
         )
     }
 
@@ -227,7 +226,6 @@ mod gpu_tests {
                 box_size: glam::IVec2::new(8, 8),
                 box_center: Vec2::splat(16.0),
                 material_id: 0,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -313,7 +311,6 @@ mod gpu_tests {
                 box_size: glam::IVec2::new(8, 8),
                 box_center: Vec2::splat(16.0),
                 material_id: 0,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -381,7 +378,6 @@ mod gpu_tests {
                 box_size: glam::IVec2::new(8, 8),
                 box_center: Vec2::new(32.0, 16.0),
                 material_id: 0,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -450,7 +446,6 @@ mod gpu_tests {
                 box_size: glam::IVec2::new(8, 8),
                 box_center: Vec2::splat(16.0),
                 material_id: 0,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -522,7 +517,6 @@ mod gpu_tests {
                 box_size: glam::IVec2::new(16, 8),
                 box_center: Vec2::splat(16.0),
                 material_id: 0,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -618,7 +612,6 @@ mod gpu_tests {
                 box_size: glam::IVec2::new(8, 8),
                 box_center: Vec2::splat(16.0),
                 material_id: 0,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -890,7 +883,6 @@ mod gpu_tests {
             spacing: 0.5,
             box_size: glam::IVec2::new(18, 14),
             box_center: Vec2::new(32.0, 40.0),
-            precompute_initial_volumes: true,
             position_jitter: 0.5,
             rng_seed: 11,
             ..SpawnRegion::for_sim(&config)
@@ -965,7 +957,6 @@ mod gpu_tests {
             spacing: 0.5,
             box_size: glam::IVec2::new(8, 16),
             box_center: Vec2::new(BIG_GRID as f32 * 0.5, 2.0 + 8.0),
-            precompute_initial_volumes: true,
             ..SpawnRegion::for_sim(&config)
         };
         let particles = build_particles(&config, spawn);
@@ -1029,7 +1020,6 @@ mod gpu_tests {
             spacing: 0.5,
             box_size: glam::IVec2::new(8, 16),
             box_center: Vec2::new(GRID_RES as f32 * 0.5, 2.0 + 8.0),
-            precompute_initial_volumes: true,
             ..SpawnRegion::for_sim(&config)
         };
         let particles = build_particles(&config, spawn);
@@ -2308,7 +2298,6 @@ mod gpu_tests {
                     spacing: 0.5,
                     box_size: glam::IVec2::splat(side),
                     box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                    precompute_initial_volumes: true,
                     ..SpawnRegion::for_sim(&config)
                 },
             );
@@ -2369,7 +2358,6 @@ mod gpu_tests {
                 spacing: 0.5,
                 box_size: glam::IVec2::splat(side),
                 box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -2434,7 +2422,6 @@ mod gpu_tests {
                     spacing: 0.5,
                     box_size: glam::IVec2::splat(side),
                     box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                    precompute_initial_volumes: true,
                     ..SpawnRegion::for_sim(&config)
                 },
             );
@@ -2497,7 +2484,6 @@ mod gpu_tests {
                     spacing: 0.5,
                     box_size: glam::IVec2::splat(side),
                     box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                    precompute_initial_volumes: true,
                     ..SpawnRegion::for_sim(&config)
                 },
             );
@@ -2566,7 +2552,6 @@ mod gpu_tests {
                         spacing: 0.5,
                         box_size: glam::IVec2::splat(side),
                         box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                        precompute_initial_volumes: true,
                         ..SpawnRegion::for_sim(&config)
                     },
                 );
@@ -2644,7 +2629,6 @@ mod gpu_tests {
                 spacing: 0.5,
                 box_size: glam::IVec2::splat(side),
                 box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -2726,7 +2710,6 @@ mod gpu_tests {
                         spacing: 0.5,
                         box_size: glam::IVec2::splat(side),
                         box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                        precompute_initial_volumes: true,
                         ..SpawnRegion::for_sim(&config)
                     },
                 );
@@ -2806,7 +2789,6 @@ mod gpu_tests {
                 spacing: 0.5,
                 box_size: glam::IVec2::splat(side),
                 box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -2885,7 +2867,6 @@ mod gpu_tests {
                 spacing: 0.5,
                 box_size: glam::IVec2::new(4, 4),
                 box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -2963,7 +2944,6 @@ mod gpu_tests {
                 spacing: 0.5,
                 box_size: glam::IVec2::splat(side),
                 box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -3051,7 +3031,6 @@ mod gpu_tests {
                     spacing: 0.5,
                     box_size: glam::IVec2::splat(side),
                     box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                    precompute_initial_volumes: true,
                     ..SpawnRegion::for_sim(&config)
                 },
             );
@@ -3145,7 +3124,6 @@ mod gpu_tests {
                     spacing: 0.5,
                     box_size: glam::IVec2::splat(side),
                     box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                    precompute_initial_volumes: true,
                     ..SpawnRegion::for_sim(&config)
                 },
             );
@@ -3314,7 +3292,6 @@ mod gpu_tests {
                     spacing: 0.5,
                     box_size: glam::IVec2::splat(side),
                     box_center: Vec2::splat(GRID_RES as f32 * 0.5),
-                    precompute_initial_volumes: true,
                     ..SpawnRegion::for_sim(&config)
                 },
             );
@@ -3389,7 +3366,6 @@ mod gpu_tests {
                 box_size: glam::IVec2::new(GRID_RES as i32 - 20, 40),
                 box_center: Vec2::new(GRID_RES as f32 * 0.5, 30.0),
                 material_id: SAND_ID,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -3400,7 +3376,6 @@ mod gpu_tests {
                 box_size: glam::IVec2::new(60, 30),
                 box_center: Vec2::new(GRID_RES as f32 * 0.3, 90.0),
                 material_id: WATER_ID,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -3411,7 +3386,6 @@ mod gpu_tests {
                 box_size: glam::IVec2::new(40, 40),
                 box_center: Vec2::new(GRID_RES as f32 * 0.7, 100.0),
                 material_id: 0, // default = viscoelastic creature body
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -3580,7 +3554,6 @@ mod gpu_tests {
             spacing: 0.5,
             box_size: glam::IVec2::new(18, 14),
             box_center: Vec2::new(32.0, 40.0),
-            precompute_initial_volumes: true,
             position_jitter: 0.5,
             rng_seed: 11,
             ..SpawnRegion::for_sim(&config)
@@ -3635,8 +3608,7 @@ mod gpu_tests {
                 .at(center)
                 .disk(4.0)
                 .spacing(0.5)
-                .material(0)
-                .precompute_volumes(),
+                .material(0),
         );
         let grip_mass_total: f32 = grip_particles.iter().map(|p| p.mass).sum();
         let grip_count = grip_particles.len();
@@ -3651,8 +3623,7 @@ mod gpu_tests {
                 .at(center + Vec2::new(2.0, 0.0)) // overlapping, not identical, offset
                 .disk(4.0)
                 .spacing(0.5)
-                .material(0)
-                .precompute_volumes(),
+                .material(0),
         );
         assert!(
             !rest_particles.is_empty(),
@@ -3755,8 +3726,7 @@ mod gpu_tests {
                     .at(center)
                     .disk(3.0)
                     .spacing(0.125)
-                    .material(0)
-                    .precompute_volumes(),
+                    .material(0),
             );
             for particle in &mut particles {
                 particle.contact_group = contact_group;
@@ -3889,8 +3859,7 @@ mod gpu_tests {
                 .at(center)
                 .disk(4.0)
                 .spacing(0.5)
-                .material(0)
-                .precompute_volumes(),
+                .material(0),
         );
         for p in &mut grip_particles {
             p.contact_group = 1;
@@ -3901,8 +3870,7 @@ mod gpu_tests {
                 .at(center + Vec2::new(2.0, 0.0))
                 .disk(4.0)
                 .spacing(0.5)
-                .material(0)
-                .precompute_volumes(),
+                .material(0),
         );
         let mut particles = grip_particles;
         particles.extend(rest_particles);
@@ -4004,7 +3972,6 @@ mod gpu_tests {
                     box_size: IVec2::new(6, 6),
                     box_center: Vec2::new(32.0, 11.6),
                     material_id: 0,
-                    precompute_initial_volumes: true,
                     ..SpawnRegion::for_sim(&config)
                 },
             );
@@ -4023,7 +3990,6 @@ mod gpu_tests {
                 box_size: IVec2::new(48, 8),
                 box_center: Vec2::new(32.0, 8.0),
                 material_id: floor_mat_id.id(),
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(solver.config())
             };
             solver.spawn_region(floor_spawn);
@@ -4132,7 +4098,6 @@ mod gpu_tests {
                     box_size: IVec2::new(6, 6),
                     box_center: Vec2::new(32.0, 11.6),
                     material_id: 0,
-                    precompute_initial_volumes: true,
                     ..SpawnRegion::for_sim(&config)
                 },
             );
@@ -4153,7 +4118,6 @@ mod gpu_tests {
                 box_size: IVec2::new(48, 8),
                 box_center: Vec2::new(32.0, 8.0),
                 material_id: floor_mat_id.id(),
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(solver.config())
             };
             solver.spawn_region(floor_spawn);
@@ -4233,7 +4197,6 @@ mod gpu_tests {
                 box_size: IVec2::new(100, 12),
                 box_center: Vec2::new(64.0, 10.0),
                 material_id: 0,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -4249,7 +4212,6 @@ mod gpu_tests {
             box_size: IVec2::new(36, 4),
             box_center: Vec2::new(64.0, 20.0),
             material_id: snake_mat_id.id(),
-            precompute_initial_volumes: true,
             ..SpawnRegion::for_sim(solver.config())
         };
         let snake_range = solver.spawn_region(snake_spawn);
@@ -4366,7 +4328,6 @@ mod gpu_tests {
                 box_size: IVec2::new(100, 12),
                 box_center: Vec2::new(64.0, 10.0),
                 material_id: 0,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -4388,7 +4349,6 @@ mod gpu_tests {
             box_size: IVec2::new(36, 4),
             box_center: BODY_CENTER,
             material_id: snake_mat_id.id(),
-            precompute_initial_volumes: true,
             ..SpawnRegion::for_sim(solver.config())
         };
         let snake_range = solver.spawn_region(snake_spawn);
@@ -4524,7 +4484,6 @@ mod gpu_tests {
                 box_size: IVec2::new(300, 36),
                 box_center: Vec2::new(160.0, 30.0),
                 material_id: 0,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             },
         );
@@ -4540,7 +4499,6 @@ mod gpu_tests {
             box_size: IVec2::new(108, 12),
             box_center: Vec2::new(160.0, 60.0),
             material_id: snake_mat_id.id(),
-            precompute_initial_volumes: true,
             ..SpawnRegion::for_sim(solver.config())
         };
         let snake_range = solver.spawn_region(snake_spawn);
@@ -4975,7 +4933,6 @@ mod gpu_tests {
                 spacing: 0.5,
                 box_size: IVec2::new(side, side),
                 box_center: center,
-                precompute_initial_volumes: true,
                 ..SpawnRegion::for_sim(&config)
             };
             let mut particles = build_particles(&config, spawn);
@@ -5100,7 +5057,6 @@ mod gpu_tests {
             box_size: IVec2::new(16, 16),
             box_center: Vec2::new(cx, 48.0),
             material_id: mat,
-            precompute_initial_volumes: true,
             rng_seed: seed,
             ..SpawnRegion::for_sim(&config)
         };
@@ -5180,7 +5136,6 @@ mod gpu_tests {
             box_size: IVec2::new(18, 14),
             box_center: Vec2::new(17.0, 40.0),
             material_id: 0,
-            precompute_initial_volumes: true,
             rng_seed: 11,
             position_jitter: 0.5,
             ..SpawnRegion::for_sim(&config)
@@ -5261,7 +5216,6 @@ mod gpu_tests {
             box_size: IVec2::new(16, 16),
             box_center: Vec2::new(cx, 48.0),
             material_id: mat,
-            precompute_initial_volumes: true,
             rng_seed: seed,
             ..SpawnRegion::for_sim(&config)
         };
@@ -5355,7 +5309,6 @@ mod gpu_tests {
             box_size: IVec2::new(16, 16),
             box_center: Vec2::new(cx, 48.0),
             material_id: mat,
-            precompute_initial_volumes: true,
             rng_seed: seed,
             ..SpawnRegion::for_sim(&config)
         };
@@ -5485,7 +5438,6 @@ mod gpu_tests {
             box_size: IVec2::new(16, 16),
             box_center: Vec2::new(32.0, 55.0),
             material_id: 0,
-            precompute_initial_volumes: true,
             ..SpawnRegion::for_sim(&config)
         };
         let particles = build_particles(&config, spawn);
@@ -5599,7 +5551,6 @@ mod gpu_tests {
             box_size: IVec2::new(16, 16),
             box_center: Vec2::new(cx, 48.0),
             material_id: mat,
-            precompute_initial_volumes: true,
             rng_seed: seed,
             ..SpawnRegion::for_sim(&config)
         };
@@ -5720,7 +5671,6 @@ mod gpu_tests {
             box_size: IVec2::new(14, 52),
             box_center: Vec2::new(11.0, 30.0),
             material_id: MAT_WATER,
-            precompute_initial_volumes: true,
             mass_override: Some(WATER_MASS),
             ..SpawnRegion::for_sim(&config)
         };
@@ -5729,7 +5679,6 @@ mod gpu_tests {
             box_size: IVec2::new(16, 18),
             box_center: Vec2::new(50.0, 38.0),
             material_id: MAT_MUD,
-            precompute_initial_volumes: true,
             mass_override: Some(MUD_MASS),
             ..SpawnRegion::for_sim(&config)
         };
