@@ -48,7 +48,7 @@ pub struct RodPoints {
     /// `Rod::new`).
     pub ei: Vec<f32>,
     /// Kahan (compensated) summation residual for `x`'s position integration
-    /// in `coupling::gather_grid_to_rod`. Needed because a rod's own
+    /// in `coupling::advance_rod`. Needed because a rod's own
     /// CFL-bound `dt` is extremely small (~1e-6s, set by its axial stiffness)
     /// while `x` sits at an ordinary grid-coordinate magnitude (e.g. 32.0,
     /// offset from the domain origin). Each individual `x[i] += v*dt`
