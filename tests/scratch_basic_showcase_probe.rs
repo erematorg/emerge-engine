@@ -111,7 +111,7 @@ fn basic_showcase_real_sand_stiffness_settles() {
     run_probe("substeps=3000", 3000, 300);
 }
 
-/// How much would a genuinely coarser grid (same real domain size, same real
+/// How much would a coarser grid (same real domain size, same real
 /// sand pile size, fewer/bigger cells) actually buy us? `elastic_wave_dt`'s
 /// dt bound scales linearly with `dx_meters` once lambda/mu come from
 /// `lame_from_si` (which divides by `rho*dx_meters^2`, so the

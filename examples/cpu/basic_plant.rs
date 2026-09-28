@@ -53,7 +53,7 @@ const MAT_STALK: u32 = 0;
 // they don't exist "unstressed" and then sag.
 const STALK_HEIGHT: i32 = 4;
 // Root: pin the bottom portion of the stalk (not a razor-thin single row --
-// see `make_sim`'s own doc for why a knife-edge anchor concentrates the
+// see `make_sim`'s doc for why a knife-edge anchor concentrates the
 // whole bending moment at one point). Matches the exact pin band used in
 // every diagnostic test above (y <= stalk_bottom + 1.0).
 const ROOT_HEIGHT: f32 = 10.0;
@@ -111,8 +111,8 @@ fn make_sim(wind_enabled: bool) -> Simulation {
     // under 2ms). `min_dt=0.0007` against `DT=0.1` forces ~143 substeps
     // EVERY frame regardless of how visually calm the scene is, because the
     // real elastic stiffness (chosen for correct static-equilibrium physics,
-    // see `eta`'s own doc below) drives a genuinely small CFL-safe dt --
-    // the SAME real, stiffness-forces-many-substeps class already
+    // see `eta`'s doc below) drives a small CFL-safe dt --
+    // the SAME stiffness-forces-many-substeps class already
     // found for `basic_sand.rs`/`basic_showcase.rs`, not a render/UI
     // bug (an earlier hypothesis, now corrected). Fix is the same
     // Stage 3 implicit-MPM plasticity work those two need -- not chased
@@ -251,7 +251,7 @@ impl State {
         let logger = FrameLogger::open(&log_path).unwrap();
         println!("per-frame diagnostics log: {}", log_path.display());
 
-        // Same sizing as `fire_spread.rs`'s own bridge buffers (real, verified
+        // Same sizing as `fire_spread.rs`'s own bridge buffers (verified
         // pattern) -- 16 material slots is far more than this single-material
         // scene needs, but matches the shared shader's expected layout exactly.
         const RENDER_MATERIAL_SLOTS: u64 = 16;
@@ -298,7 +298,7 @@ impl State {
     }
 
     /// Rebuilds `grid_bridge_buf`/`material_mass_bridge_buf` from the CPU
-    /// solver's current state -- see those fields' own doc for the real,
+    /// solver's current state -- see those fields' doc for the real,
     /// known cost. Identical technique to `fire_spread.rs`'s own bridge.
     fn upload_grid_volume_bridge(&self) {
         const SLOTS: usize = 16;

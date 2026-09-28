@@ -150,7 +150,7 @@ fn make_grains_mode_sim_sized(
 fn real_shipped_grains_mode_substep_count_and_cost() {
     let mut solver = make_grains_mode_sim();
     // sim_speed=12 real solver.step() calls per rendered frame, the demo's
-    // own real, currently-shipped pacing (see that file's own `sim_speed`
+    // own currently-shipped pacing (see that file's own `sim_speed`
     // field doc) -- warm up a few frames first (initial settling transient),
     // then measure.
     for _ in 0..12 * 3 {
@@ -189,7 +189,7 @@ fn real_shipped_grains_mode_substep_count_and_cost() {
 #[ignore = "perf diagnostic, run explicitly with --release --ignored --nocapture"]
 fn real_grain_count_scaling_substep_and_fps_sweep() {
     // (r0, h0, grid_res, terrain_half_width_cells) -- grid_res/terrain held
-    // COMPLETELY FIXED across every case (real, deliberate control): an
+    // COMPLETELY FIXED across every case (deliberate control): an
     // earlier version of this sweep scaled the domain up alongside grain
     // count, which also grows the terrain's own MPM particle count
     // (1920->4800) -- a real confound caught before trusting the result,

@@ -4,7 +4,7 @@ extern crate emerge_engine as emerge;
 mod gui_common;
 
 /// GPU Drucker-Prager sand, with all three real rendering paths this engine
-/// offers (see `RenderMode`'s own doc): per-particle, the solver's own P2G
+/// offers (see `RenderMode`'s doc): per-particle, the solver's own P2G
 /// mass field (`Renderer::render_grid_volume` -- already-shipped
 /// MPM-native technique), and real
 /// curvature-flow surface reconstruction (`Renderer::
@@ -194,7 +194,7 @@ impl State {
         let (mut sim, grid_reference_cell_mass) = make_sim_data(Arc::new(device), Arc::new(queue));
         // Real per-cell material tracking, needed by the grid-volume path to
         // pick each cell's dominant material (loose vs dense) -- see
-        // grid_volume.wgsl's own doc.
+        // grid_volume.wgsl's doc.
         sim.attach_grid_material_render_gpu();
         let mut renderer = Renderer::new(sim.device(), sim.particle_count(), fmt);
         renderer.set_camera(sim.queue(), GRID as u32, size.width, size.height, 0.6, true);
@@ -202,7 +202,7 @@ impl State {
         renderer.set_optical_params(sim.queue(), MAT_LOOSE as usize, SIGMA_SAND);
         renderer.set_optical_params(sim.queue(), MAT_DENSE as usize, SIGMA_SAND);
         // Bug, same one `basic_fluids.rs`/`basic_fluids_gpu.rs` already hit and
-        // fixed once (see those files' own comments): `grid_reference_cell_mass`
+        // fixed once (see those files' comments): `grid_reference_cell_mass`
         // defaults to 1.0, an old "cells weigh order 0.5-4" convention. This
         // scene's real full-cell mass sits far below that default, so
         // GridVolume/Surface's mass_floor (a FRACTION of this value) was being
@@ -213,7 +213,7 @@ impl State {
         renderer.set_grid_reference_cell_mass(grid_reference_cell_mass);
         // TRIED live, REVERTED: `Renderer::set_particle_spacing_cells`
         // (widens the splat kernel to hit a target effective-neighbor count --
-        // see that fn's own doc) was meant to fix grain/flicker/depop on sparse
+        // see that fn's doc) was meant to fix grain/flicker/depop on sparse
         // particles, matching the exact symptom `basic_fluids.rs` also hit once.
         // Live result here was worse, not better: this scene ALSO has real
         // velocity-based anisotropic stretch active (every material gets it,
@@ -221,13 +221,13 @@ impl State {
         // extension" doc), and the two compose multiplicatively on splat
         // radius (`radius = BSPLINE_OUTER_LIMIT * scale * max_stretch *
         // splat_w` in `splat_density_main`) -- widening `splat_w` on top of an
-        // already motion-elongated kernel merged genuinely separate, isolated
+        // already motion-elongated kernel merged separate, isolated
         // particles into a single wrong blob/streak (live-confirmed via
         // screenshot: Particles mode showed correctly scattered dots; Surface
         // mode showed one blob plus a comet-tailed smear) AND cost measurably
         // more per frame, worse at higher push/pull speed (bigger
         // `max_stretch`). Exactly the same "don't stack independently-
-        // justified changes blind" lesson `basic_fluids.rs`'s own comment
+        // justified changes blind" lesson `basic_fluids.rs`'s comment
         // already recorded for a different pair of changes. Reverted pending
         // a real fix that accounts for the composition (e.g. capping combined
         // radius growth, or making the two share one budget) rather than
@@ -361,7 +361,7 @@ impl State {
         let steps = self.stepper.steps_for_frame(frame_delta);
         self.max_steps_seen = self.max_steps_seen.max(steps);
         // Real GPU render-interpolation snapshot ("Fix Your Timestep", Gaffer
-        // 2004 -- see `Renderer::snapshot_particle_positions`'s own doc). Taken
+        // 2004 -- see `Renderer::snapshot_particle_positions`'s doc). Taken
         // ONCE per batch, before any step in it runs, so `render_gpu`'s later
         // blend is against the state from BEFORE this frame's physics, not a
         // partially-advanced one. Skipped when `steps==0` (most frames at a
@@ -424,7 +424,7 @@ impl State {
                 // scoped to this render mode only, matching the CPU
                 // `basic_fluids.rs` precedent -- `GridVolume`/`Surface` build
                 // their own independent P2G/reconstruction bridge buffers, a
-                // real, disclosed, separate follow-up, not done here.
+                // separate follow-up, not done here.
                 self.renderer.render_gpu(
                     self.sim.device(),
                     self.sim.queue(),
@@ -455,7 +455,7 @@ impl State {
             }
         }
 
-        // --- egui panel: real, live gravity control (see `real_gravity`/
+        // --- egui panel: live gravity control (see `real_gravity`/
         // `gravity_fraction`'s own field doc) ---
         let raw_input = self.egui_state.take_egui_input(window);
         let fps = self.last_fps;

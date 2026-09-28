@@ -47,7 +47,7 @@ const DIG_RADIUS: f32 = 4.0;
 
 // Fix: was `StomakhinMaterial::new(1389.0, 2083.0, ..)`,
 // an unsourced grid-unit guess. Real snow -- `StomakhinMaterial::from_
-// young_modulus`'s own doc cites this exact E/nu as "Canonical... matches
+// young_modulus`'s doc cites this exact E/nu as "Canonical... matches
 // MPM2D reference and sparkl snow demos" (Stomakhin et al. 2013 -- the same
 // value real-time MPM snow demos in other engines use, not just a textbook
 // number). Density: real fresh/settled snow order of magnitude (a real
@@ -70,7 +70,7 @@ fn make_sim() -> Simulation {
         // dropped ~54% of each step's simulated time; the solver actually
         // settles around 6590-6600 once given enough headroom, so 8000
         // leaves real margin, confirmed zero time dropped. Disclosed
-        // cost: this is a genuinely heavy substep count for an interactive
+        // cost: this is a heavy substep count for an interactive
         // demo -- whether E=1.4e5 is practical at this resolution for
         // real-time framerate (vs. needing a coarser dx or an implicit
         // solver) is an open question, not resolved here.

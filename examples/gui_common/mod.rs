@@ -26,7 +26,7 @@
 //!
 //! Examples that only need `cursor_to_grid` (not the full `Gfx` bootstrap)
 //! should point `#[path]` at `gui_common/coords.rs` instead of this file --
-//! see that submodule's own doc for why.
+//! see that submodule's doc for why.
 //!
 //! `cursor_force` (push/pull interaction) is likewise NOT re-exported here,
 //! for the same reason: unlike `cursor_to_grid`, not every `Gfx`-using

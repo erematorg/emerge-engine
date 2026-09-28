@@ -11,7 +11,7 @@ mod gui_common;
 /// and a live GRAVITY slider (1.0 = genuine IRL 9.81 m/s², via
 /// `Simulation::set_gravity` -- both already existed in the engine).
 ///
-/// Limit: the renderer's instance buffer is sized with a
+/// Known limit: the renderer's instance buffer is sized with a
 /// fixed extra headroom (`POUR_BUDGET`) at startup (wgpu buffers don't
 /// resize live) -- pouring stops once that budget is spent, not a silent
 /// overflow.
@@ -42,7 +42,7 @@ const DT: f32 = 0.1;
 const MAT_LOOSE: u32 = 0;
 const MAT_DENSE: u32 = 1;
 const SIGMA_SAND: [f32; 3] = [0.180, 0.220, 0.550];
-// Cap on how much new sand pouring can add beyond the
+// Known cap on how much new sand pouring can add beyond the
 // initial ~2016 particles -- the renderer's wgpu instance buffer is
 // allocated once at startup, not resizable live.
 const POUR_BUDGET: usize = 2000;
@@ -83,7 +83,7 @@ fn make_sim() -> Simulation {
         // given enough headroom, so 3000 leaves real margin, confirmed
         // zero time dropped.
         max_substeps_per_step: 3000,
-        // No gravity override here -- `earth()`'s own real, correctly-converted
+        // No gravity override here -- `earth()`'s own correctly-converted
         // IRL gravity (9.81 m/s² / dx_meters) stands, exposed live via the
         // GUI's gravity slider below (see `State::real_gravity`/`gravity_fraction`).
         //
@@ -138,7 +138,7 @@ struct State {
     last_cursor_grid: Vec2,
     // Real IRL gravity (9.81 m/s², converted via `earth()`'s own real
     // dx_meters-based formula) captured once at construction -- the slider
-    // scales THIS real value, so 1.0 always means genuinely real gravity,
+    // scales THIS real value, so 1.0 always means real gravity,
     // not an arbitrary tuned number.
     real_gravity: Vec2,
     gravity_fraction: f32,
@@ -157,7 +157,7 @@ impl State {
         // Real IRL gravity, captured before anything ever overrides it --
         // `earth()`'s own real conversion, not a tuned constant.
         let real_gravity = sim.config().gravity;
-        // Real extra headroom for pouring -- see POUR_BUDGET's own doc.
+        // Real extra headroom for pouring -- see POUR_BUDGET's doc.
         let render_capacity = sim.particles().len() + POUR_BUDGET;
         let mut renderer = Renderer::new(&gfx.device, render_capacity, gfx.format);
         // particle_scale=0.9, not the usual 0.6: particles are seeded at

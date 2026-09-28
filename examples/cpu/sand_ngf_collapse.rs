@@ -8,7 +8,7 @@ use egui_wgpu::ScreenDescriptor;
 /// seconds/meters via `SimConfig::earth`), rendered live instead of measured
 /// headless.
 ///
-/// Two real, cited reference lines are drawn on screen at the Lajeunesse et
+/// Two cited reference lines are drawn on screen at the Lajeunesse et
 /// al. 2004 predicted final spread (`R_inf = r0*(1+2*sqrt(h0/r0))`, the same
 /// formula the headless test uses) -- real dry sand of this aspect ratio
 /// stops there. Watch the pile blow straight past both lines regardless of

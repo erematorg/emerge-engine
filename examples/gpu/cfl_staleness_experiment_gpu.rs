@@ -4,7 +4,7 @@ extern crate emerge_engine as emerge;
 ///
 /// Tests one specific hypothesis about the splash-disintegration bug: the GPU CFL scan (`systems/gpu/
 /// solver/step.rs`) computes ALL of its stability terms -- including the
-/// real, cited Sun/Shinar/Schroeder 2020 single-particle-instability bound
+/// cited Sun/Shinar/Schroeder 2020 single-particle-instability bound
 /// (`single_particle_instability_dt_bound`) -- exactly ONCE per rendered
 /// frame, from the particle state BEFORE any of that frame's substeps run,
 /// then reuses that one dt for up to `max_substeps_per_step` (1000)

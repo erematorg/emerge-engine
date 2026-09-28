@@ -46,7 +46,7 @@ fn polar_decomposition_2d(f: Mat2) -> Mat2 {
     }
 }
 
-/// Real analytic JVP of `polar_decomposition_2d` -- see this file's own doc
+/// Real analytic JVP of `polar_decomposition_2d` -- see this file's doc
 /// for the derivation.
 fn polar_decomposition_2d_jvp(f: Mat2, df: Mat2) -> Mat2 {
     let x = f.x_axis.x + f.y_axis.y;

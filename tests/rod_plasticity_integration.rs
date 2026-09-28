@@ -1,7 +1,6 @@
-//! Real end-to-end check that `rod::plasticity` actually reaches a rod through
-//! the FULL `Simulation::step()` pipeline (both call sites in `step.rs`), not
-//! just the isolated unit-level `apply_bending_plasticity` calls already
-//! covered in `plasticity.rs`'s own tests.
+//! End-to-end check that `rod::plasticity` reaches a rod through the full
+//! `Simulation::step()` pipeline (both call sites in `step.rs`), beyond the
+//! unit-level `apply_bending_plasticity` calls tested in `plasticity.rs`.
 
 extern crate emerge_engine as emerge;
 use emerge::rod::{Rod, RodMaterial, RodPlasticity, build_straight_rod};
@@ -22,7 +21,7 @@ fn config(grid_res: usize) -> SimConfig {
 /// was tried first and checked numerically to keep the per-vertex curvature
 /// far too small to reach any realistic yield moment even for a
 /// large-looking overall tip displacement -- concentrating the whole turn
-/// at one vertex is the correct way to get a genuinely large local
+/// at one vertex is the correct way to get a large local
 /// bending moment. `plasticity` is optional so both scenarios below share
 /// this exact setup, differing only in that one field.
 fn bent_cantilever(dx_meters: f32, plasticity: Option<RodPlasticity>) -> (Rod, Vec2) {
@@ -116,7 +115,7 @@ fn overloaded_rod_stays_bent_substantially_more_than_the_same_rod_without_plasti
     );
 
     // Independent confirmation: at least one interior vertex's own
-    // rest_curvature must be genuinely nonzero -- the actual mechanism, not
+    // rest_curvature must be nonzero -- the actual mechanism, not
     // just a position coincidence.
     assert!(
         plastic_rest_curvature.iter().any(|&k| k.abs() > 1.0e-4),

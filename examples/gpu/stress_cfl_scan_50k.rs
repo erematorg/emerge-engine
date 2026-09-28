@@ -2,7 +2,7 @@ extern crate emerge_engine as emerge;
 
 /// Real-time, vsync-paced verification of the CFL-scan fix at the actual 0.1.0 target scene
 /// (~50k DP-sand particles, grid_res=320, dt=1/60) -- built specifically to check whether the
-/// real, paced interactive case behaves like the synthetic tight-loop headless benchmarks
+/// paced interactive case behaves like the synthetic tight-loop headless benchmarks
 /// (which showed wild 16-919ms per-frame variance, almost certainly a benchmark-pattern
 /// artifact, not a real-use problem). Prints live FPS every 2 seconds.
 ///

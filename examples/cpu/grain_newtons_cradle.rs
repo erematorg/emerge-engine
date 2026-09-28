@@ -24,7 +24,7 @@ mod gui_common;
 /// radial direction instead of a floor's normal. This is position-based
 /// dynamics (Jakobsen 2001), a standard, widely-used rigid-constraint
 /// technique -- not a hidden shortcut. Gravity, mass, and every collision
-/// response between grains are the engine's own real, unmodified physics;
+/// response between grains are the engine's own unmodified physics;
 /// only the "never stretches" string constraint is asserted directly,
 /// exactly like a real cradle's own effectively-inextensible wires.
 ///
@@ -155,7 +155,7 @@ const RESTITUTION: f32 = 0.99;
 /// breaking real momentum-conserving "N-in-N-out matched" physics
 /// (confirmed via a real analytical sequential-collision cross-check;
 /// `contact_iterations` and stiffness sweeps up to 100,000x were both dead
-/// ends -- this genuinely was the root cause, not a resolution/stiffness
+/// ends -- this was the root cause, not a resolution/stiffness
 /// issue). Critically, this is NOT just about the released pair: the
 /// REST of the row starts at zero gap too, and every subsequent re-strike
 /// (the launched ball(s) swinging back) suffers the SAME smearing --
@@ -167,7 +167,7 @@ const RESTITUTION: f32 = 0.99;
 const RELEASE_GAP_FRACTION: f32 = 0.05;
 
 /// Anchor spacing is slightly WIDER than exact touching distance (`2 *
-/// radius`) -- see `RELEASE_GAP_FRACTION`'s own doc for why. Every grain
+/// radius`) -- see `RELEASE_GAP_FRACTION`'s doc for why. Every grain
 /// hangs from its own anchor at the same `STRING_LENGTH`, so this spacing
 /// alone gives every neighbor pair the same small real gap at rest.
 fn anchor(i: usize) -> Vec2 {
@@ -189,10 +189,10 @@ fn pulled_position(i: usize, pull_deg: f32) -> Vec2 {
     anchor(i) + STRING_LENGTH * Vec2::new(-theta.sin(), -theta.cos())
 }
 
-/// Builds the grain population directly (see `RENDER_SPACE`'s own doc for
+/// Builds the grain population directly (see `RENDER_SPACE`'s doc for
 /// why -- this demo drives `GrainPopulation` on its own instead of going
 /// through `Simulation`/the MPM grid). Returns the population and its own
-/// real, contact-law-derived stable timestep.
+/// contact-law-derived stable timestep.
 fn make_population(pull_deg: f32, pull_count: usize) -> (GrainPopulation, f32) {
     let units = units();
     let grains: Vec<Grain> = (0..N_GRAINS)
@@ -211,7 +211,7 @@ fn make_population(pull_deg: f32, pull_count: usize) -> (GrainPopulation, f32) {
     (population, dt)
 }
 
-/// Real rigid distance constraint -- see this file's own module doc for why
+/// Real rigid distance constraint -- see this file's module doc for why
 /// this is a legitimate, standard technique, not a hack. Run once per
 /// physics step, after `GrainPopulation::step()`, directly on each grain's
 /// own state.

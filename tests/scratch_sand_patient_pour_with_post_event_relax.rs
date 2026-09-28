@@ -5,7 +5,7 @@
 //! its own real 30.8deg result found to be a false positive from an
 //! unrelated `SlipBoundary`-defeats-`FrictionBoundary` bug; once fixed, the
 //! SAME recipe gives 69.1deg, and `apic_blend`/boundary `mu` sweeps were
-//! both real, measured, ruled out -- COMBINED with `post_event_relax_
+//! both measured, ruled out -- COMBINED with `post_event_relax_
 //! threshold` (the separately-validated real fix for
 //! column-drop's own "pile never topples" problem), which the patient-pour
 //! test never tried. Direct diagnostic (`diag_lateral_motion_during_real_

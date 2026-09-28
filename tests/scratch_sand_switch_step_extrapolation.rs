@@ -109,7 +109,7 @@ fn switch_step_extrapolation_toward_real_repose_angle() {
 /// (36.6 -> 35.7 -> 30.3 -> 32.8 -> 38.7deg, still moving at the last
 /// checkpoint), which means `switch_step=10000`'s apparent clean plateau
 /// (36.7 -> 36.2 -> 36.2deg) could just as easily be a temporary lull that
-/// resumes drifting given more time, not a genuine stable equilibrium.
+/// resumes drifting given more time, not a stable equilibrium.
 /// Zero randomness in this scene (`position_jitter=0.0` by construction),
 /// so this is a real extension of the SAME deterministic trajectory, not a
 /// repeat of an already-known result.
@@ -165,7 +165,7 @@ fn switch_step_10000_holds_at_a_genuinely_long_horizon() {
 /// switch_step=10000 lands near the real target while its immediate
 /// neighbors look wildly different, that is a sign of fragility/coincidence
 /// (matching this same investigation's own switch_step=20000 finding --
-/// non-monotonic, noisy behavior nearby), not a genuine usable region.
+/// non-monotonic, noisy behavior nearby), not a usable region.
 #[test]
 #[ignore = "real, long-running neighborhood-robustness sweep -- run explicitly with --ignored"]
 fn switch_step_neighborhood_around_10000_is_checked_for_robustness() {

@@ -27,8 +27,8 @@ use egui_wgpu::ScreenDescriptor;
 ///     Combustion -16MJ/kg (real cellulose/paper heat of combustion, range ~15-17MJ/kg).
 ///   - Stone (granite): conductivity 2.5 W/(m*K) (real granite range 2.0-3.5),
 ///     heat_capacity 790 J/(kg*K) (real granite range ~790-800), density 2700 kg/m3
-///     (real granite). Ignition point = f32::INFINITY -- honest, not an arbitrarily
-///     high finite number: rock is genuinely non-combustible, there is no real
+///     (real granite). Ignition point = f32::INFINITY -- not an arbitrarily
+///     high finite number: rock is non-combustible, there is no real
 ///     "ignition temperature" to cite, so the phase-rule condition structurally
 ///     never fires rather than merely being unlikely to.
 ///
@@ -91,7 +91,7 @@ struct FuelProps {
     ignition_k: f32,
     combustion_enthalpy: f32,
     /// Real cited emissivity (Incropera). Scaled by `EMISSIVITY_DEMO_SCALE` for
-    /// actual use in `ThermalConfig` -- see that constant's own doc.
+    /// actual use in `ThermalConfig` -- see that constant's doc.
     emissivity: f32,
     /// Beer-Lambert absorption coefficient sigma_a, NOT a direct RGB target --
     /// rendered color is `exp(-sigma_a)` per channel (higher sigma_a = more
@@ -190,11 +190,11 @@ fn make_sim(fuel_kind: FuelKind) -> Simulation {
     // on first landing; same grid-native stiffness tier as fire_spread.rs (real
     // GPa-scale stiffness is incompatible with this grid's CFL).
     let solid = ViscoelasticMaterial::new(100.0, 50.0, 100.0);
-    // Same grid-native tier as `solid` above -- this demo's real, cited
+    // Same grid-native tier as `solid` above -- this demo's cited
     // constants (module doc) are the THERMAL properties driving spread; ash
     // only needs to behave like loose granular debris post-combustion, not
     // match a specific real ash bulk-density/angle-of-repose measurement.
-    // `low_friction`'s own doc discloses it's grid-unit-only, not real Pa.
+    // `low_friction`'s doc discloses it's grid-unit-only, not real Pa.
     let ash = WithLatentHeat::new(
         DruckerPragerMaterial::low_friction(266.7, 0.333),
         fuel.combustion_enthalpy,

@@ -69,7 +69,7 @@ fn print_depth_stratification(frame: u64, particles: &[Particle], mat: u32) {
 /// compounds that bias multiplicatively every substep (exp(x) > 1+x for
 /// x != 0), which would explain the bulk collapse. Restricts to
 /// "settled" particles (|v| < threshold) so this measures the SPURIOUS
-/// bias, not real motion's own genuine divergence.
+/// bias, not real motion's own divergence.
 fn print_settled_divergence_bias(frame: u64, particles: &[Particle], mat: u32) {
     const SETTLED_SPEED_THRESHOLD: f32 = 0.1;
     let mut div_sum = 0f64;

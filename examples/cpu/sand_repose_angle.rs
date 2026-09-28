@@ -34,7 +34,7 @@ mod gui_common;
 /// `sand_collapse_relaxation_long_horizon_plateau_check`).
 ///
 /// **Grains mode** (added): the same real question, answered by
-/// real, individually-simulated DISCRETE grains (`spacetime::grains`)
+/// individually-simulated DISCRETE grains (`spacetime::grains`)
 /// instead of a continuum material -- each grain has its own position,
 /// velocity, spin, and persistent elastic contact springs (Cundall & Strack
 /// 1979 / Luding 2008 / Ai et al. 2011), coupled to a real sand terrain bed
@@ -48,7 +48,7 @@ mod gui_common;
 /// its own three-way `ndratio`/`sdratio`/`rdratio` split). Independently
 /// verified (`tests/grains_repose_angle.rs`, extended to 200,000 steps
 /// specifically to rule out an early-snapshot false positive -- the same
-/// discipline that caught Cosserat's own false positive): the pile genuinely arrests, flat from step 80,000 to 200,000,
+/// discipline that caught Cosserat's own false positive): the pile arrests, flat from step 80,000 to 200,000,
 /// at a bounded ~1.43x the Lajeunesse-predicted runout -- not the
 /// literal 1.0x target, a real remaining calibration gap, not a
 /// bug.
@@ -90,19 +90,19 @@ const GRID: usize = 128;
 const FLOOR: f32 = 2.0;
 const SIGMA_SAND: [f32; 3] = [0.180, 0.220, 0.550];
 
-// Pre-shaped mode's own real, tested geometry.
+// Pre-shaped mode's own tested geometry.
 const PRESHAPED_DT: f32 = 0.016;
 const TARGET_ANGLE_DEG: f32 = 30.0;
 const PRESHAPED_HEIGHT_CELLS: f32 = 12.0;
 
-// Collapse mode's own real, tested geometry (matches
+// Collapse mode's own tested geometry (matches
 // `sand_angle_of_repose_is_physical`'s column, different DT).
 const COLLAPSE_DT: f32 = 0.1;
 
-// Grains mode: real, individually-simulated discrete-element grains
+// Grains mode: individually-simulated discrete-element grains
 // (`spacetime::grains`) instead of a continuum Drucker-Prager material --
 // the live demonstration of the rolling-torque-sign +
-// rolling_damping fixes (see this file's own module doc, "REAL FIXES,
+// rolling_damping fixes (see this file's module doc, "REAL FIXES,
 //" section below). Real column geometry matches `tests/
 // grains_repose_angle.rs::run_collapse`'s own already-validated 4-wide/
 // 10-tall shape (same real Lajeunesse et al. 2004 comparison convention
@@ -145,7 +145,7 @@ const GRAINS_MARKER_MAT_ID: u32 = 1; // distinct palette slot from the terrain's
 // The first version here had this backwards (high red-absorption, low
 // blue-absorption), which rendered as pale blue-white instead of the
 // intended warm orange -- confirmed by cross-checking against `SIGMA_SAND`'s
-// own real, already-proven tan/beige result (low R/G, high B = warm sandy
+// own already-proven tan/beige result (low R/G, high B = warm sandy
 // tone). Low R, moderate G, high B-absorption here gives a distinct
 // warm terracotta/orange.
 const SIGMA_GRAIN: [f32; 3] = [0.100, 0.300, 0.800];
@@ -158,10 +158,10 @@ const SIGMA_ACCENT: [f32; 3] = [0.900, 0.900, 0.900]; // high absorption in ever
 /// real-SI-calibrated E=1e7 Pa stiffness (`tests/grains_repose_angle.rs`),
 /// which would need a punishingly fine forced substep dt once genuinely
 /// coupled to a real MPM grid and its own adaptive CFL -- same real
-/// "disclosed, non-literal calibration" precedent this whole grain effort
+/// "non-literal calibration" precedent this whole grain effort
 /// already uses (effective grain diameter, coarse-grained mass), not a
 /// different physics model. Carries the real fixes in full: the
-/// rolling-torque sign (`contact_law.rs`'s own module doc) and
+/// rolling-torque sign (`contact_law.rs`'s module doc) and
 /// `rolling_damping` (new field, same role as `normal_damping`/
 /// `tangential_damping`) -- both sign/formula corrections, fully exercised
 /// regardless of the specific stiffness scale chosen.
@@ -175,13 +175,13 @@ fn grain_contact_config() -> ContactLawConfig {
     // already established for the pure-physics validation scene. Found by
     // directly comparing this demo's live per-frame diagnostics log
     // against the validated headless result -- this scene settled at a
-    // real, genuine plateau (~0.58x, confirmed flat across the log, not a
+    // plateau (~0.58x, confirmed flat across the log, not a
     // still-collapsing transient) but at a DIFFERENT number from either
     // the old stale claim (~1.43x) or the validated result (~1.05-1.13x),
     // because only `rolling_friction` had been ported over, not this real
     // damping derivation. Fixed here using the SAME real 60%-critical
     // convention, applied to THIS scene's own (deliberately softer,
-    // real-time-tuned, see this fn's own doc) stiffness scale directly --
+    // real-time-tuned, see this fn's doc) stiffness scale directly --
     // NOT routed through `ContactLawConfig::dry_sand`, which assumes real
     // SI stiffness and would reintroduce the punishingly-fine-dt problem
     // this scene's own softened stiffness exists to avoid.
@@ -199,7 +199,7 @@ fn grain_contact_config() -> ContactLawConfig {
         tangential_damping: critical_damping(tangential_stiffness),
         rolling_damping: critical_damping(rolling_stiffness),
         friction: (35.0_f32).to_radians().tan(), // real, cited dry-sand friction angle, Klar et al. 2016
-        // rolling_friction=0.20: real, calibrated value from the pure-physics
+        // rolling_friction=0.20: calibrated value from the pure-physics
         // validation scene (`tests/grains_repose_angle.rs`'s own
         // `diag_calibrated_rolling_friction_long_horizon_check`,
         // real long-horizon match to Lajeunesse et al. 2004 at this same
@@ -208,7 +208,7 @@ fn grain_contact_config() -> ContactLawConfig {
         // artifact -- see that test file's own `diag_dt_convergence_study`).
         // Dimensionless, not stiffness-scale-dependent like kn/kt/kr above,
         // so it transfers directly -- NOT independently re-verified in THIS
-        // specific softer/grid-coupled scene, a gap if this
+        // specific softer/grid-coupled scene, a known gap if this
         // demo's own long-horizon behavior is ever measured again.
         rolling_friction: 0.20,
     }
@@ -294,7 +294,7 @@ fn measure_angle_deg(xs: &[Vec2]) -> (f32, f32, f32) {
 fn make_sim(mode: Mode) -> Simulation {
     match mode {
         Mode::PreShaped => {
-            // Exact real, tested recipe -- `tests/accuracy.rs::
+            // Exact tested recipe -- `tests/accuracy.rs::
             // unconfined_pile_with_cundall_damping_reaches_real_repose_
             // angle`, reproduced parameter-for-parameter.
             let config = SimConfig {
@@ -360,10 +360,10 @@ fn make_sim(mode: Mode) -> Simulation {
         Mode::Grains => {
             // Individually-simulated discrete grains resting on a
             // real sand terrain bed, both coupled through the SAME shared
-            // MPM grid (`grains::coupling`) -- a genuinely flat
-            // `FrictionBoundary` floor (real, not the giant-circle
+            // MPM grid (`grains::coupling`) -- a flat
+            // `FrictionBoundary` floor (not the giant-circle
             // approximation the pure-physics validation's own standalone
-            // harness needed -- see this file's own module doc for the
+            // harness needed -- see this file's module doc for the
             // real bug that caused, and the real fix that closed, the
             // "still creeping" false alarm).
             // Computed (not guessed) grain-safe substep bound, used as
@@ -371,7 +371,7 @@ fn make_sim(mode: Mode) -> Simulation {
             // doesn't yet know about grain contact stiffness at all (a real,
             // known gap, see `contact_law::critical_timestep`'s own
             // doc), so nothing else would subdivide a coarser frame dt down
-            // for the grains automatically. 20% of critical: real, standard
+            // for the grains automatically. 20% of critical: standard
             // DEM safety margin.
             let cfg = grain_contact_config();
             let m_eff = GRAIN_MASS * 0.5;
@@ -490,7 +490,7 @@ impl State {
         // own dense spacing=0.25 fill), not just the starting mode's count.
         // Grains mode's own extra headroom (TWO marker particles per real
         // grain -- the main body plus the small rolling-indicator accent
-        // dot, see the render loop's own doc) is added on top since those
+        // dot, see the render loop's doc) is added on top since those
         // aren't real `Particles` the solver itself ever reports a length
         // for.
         let collapse_particle_count = make_sim(Mode::Collapse).particles().len();
@@ -548,7 +548,7 @@ impl State {
             // standing 45-60fps floor. 12 measures 61.3fps AND stays at
             // ~1.04x real-time (barely different playback speed from 25's
             // own 1.00x) -- a pure demo-pacing win, zero dt/physics change
-            // (see this field's own doc above: each step is exactly as
+            // (see this field's doc above: each step is exactly as
             // fine as the safety margin demands either way).
             sim_speed: 12,
             pour_rng: SmallRng(0xFEED_1234_5678_u64),
@@ -565,7 +565,7 @@ impl State {
     }
 
     /// Aspect-ratio-correct cursor-to-grid mapping -- see
-    /// `gui_common::cursor_to_grid`'s own doc for the real bug this
+    /// `gui_common::cursor_to_grid`'s doc for the real bug this
     /// centralization exists to stop from recurring per-example.
     fn cursor_grid(&self) -> Vec2 {
         gui_common::cursor_to_grid(
@@ -600,13 +600,13 @@ impl State {
     /// clicking anywhere near the existing pile (the natural place to want
     /// to add sand) planted new material OVERLAPPING it. A DEM contact
     /// spring or MPM cell's stress response to a sudden large initial
-    /// overlap is real, correct physics for that overlap -- both are stiff
+    /// overlap is correct physics for that overlap -- both are stiff
     /// repulsive responses -- so the "explosion" wasn't a broken contact law,
     /// it was creating a severe initial-condition violation every drop.
     /// Fix: use the cursor's x, but scan existing material within a
     /// small x-window and drop from just above its current highest point (or
     /// the cursor's own y, whichever is higher) -- same real "pour from
-    /// above" convention `build_grain_column`'s own doc already establishes,
+    /// above" convention `build_grain_column`'s doc already establishes,
     /// just centered on the cursor instead of a fixed column center.
     ///
     /// Grains adds one real discrete `Grain`; PreShaped/Collapse add a small
@@ -721,7 +721,7 @@ impl State {
                 .apply_radial_impulse(self.cursor_grid(), PUSH_RADIUS_CELLS, mag);
         }
         if !self.paused {
-            // Grains mode's own real, computed grain-safe `dt` (see
+            // Grains mode's own computed grain-safe `dt` (see
             // `make_sim`'s `Mode::Grains` arm) is much finer than the other
             // two modes' -- real settling there needs tens of thousands of
             // substeps, so a single `step()` per rendered frame would take
@@ -759,7 +759,7 @@ impl State {
         // already uses for its own steer input. Grains mode measures the
         // same real quantity (lateral runout vs the real Lajeunesse
         // prediction) off the grains' own physically-simulated positions
-        // instead of particle positions -- `measure_grain_runout`'s own doc.
+        // instead of particle positions -- `measure_grain_runout`'s doc.
         let (height, half_w, angle) = measure_angle_deg(&self.sim.particles().x);
         let (grain_r, grain_r_pred, grain_max_speed, grain_contacts) = if self.mode == Mode::Grains
         {
@@ -817,7 +817,7 @@ impl State {
         // marker carries zero physics of its own, it's a rendering proxy
         // for real state. Isotropic scale (a circle, not an oriented
         // ribbon -- grains have no preferred axis), matching each grain's
-        // own real, individually-polydisperse radius.
+        // own individually-polydisperse radius.
         if self.mode == Mode::Grains {
             let mut all: Vec<Particle> = self.sim.particles().iter().collect();
             for grain in &self.sim.grain_populations()[0].grains {
@@ -836,9 +836,9 @@ impl State {
                 // Visible rolling cue: a small accent dot offset from
                 // the grain's own center by `grain.orientation` (the real,
                 // integrated rotation angle -- see `Grain::orientation`'s
-                // own doc, added specifically because a plain
+                // doc, added specifically because a plain
                 // rotating circle has no visible cue at all). As the grain
-                // genuinely rolls, this dot visibly orbits its parent --
+                // rolls, this dot visibly orbits its parent --
                 // the actual physical rotation the rolling-resistance
                 // fixes are about, made visible for the first time.
                 let mut accent = Particle::zeroed();

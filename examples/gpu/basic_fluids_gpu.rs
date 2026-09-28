@@ -46,7 +46,7 @@ const PLAYBACK_SPEED: f32 = 6.0;
 // SPEED` specifically so exactly ~1 `step_frame()` call happens per
 // render frame at the target fps, regardless of what speed is dialed in.
 const RENDER_FPS_TARGET: f32 = 60.0;
-// Derived, not independently chosen -- see `RENDER_FPS_TARGET`'s own doc.
+// Derived, not independently chosen -- see `RENDER_FPS_TARGET`'s doc.
 // At PLAYBACK_SPEED=6.0 this evaluates to 0.1, the SAME value this demo
 // used before the pacing fix -- not a coincidence: that's
 // exactly the dt size this demo's materials/gravity were tuned against.
@@ -56,7 +56,7 @@ const LABELS: &[(u32, &str)] = &[(MAT_WATER, "water")];
 // Module scope (not local to `make_sim_data`, which only builds the sim, not
 // the renderer): `Renderer::set_grid_reference_cell_mass` needs this same
 // real SI value from `State::new`, a separate `impl` method -- see that call
-// site's own comment.
+// site's comment.
 const WATER_RHO_GRID: f32 = 0.1;
 
 /// Installs the scene's real optical description. There is one path, not a
@@ -121,7 +121,7 @@ struct State {
     /// material_sandbox_gpu, fixed).
     render_mode: RenderMode,
     /// Which spawn geometry is live -- switched with number keys, see
-    /// `Pattern`'s own doc. `reset()` re-spawns using this, not always
+    /// `Pattern`'s doc. `reset()` re-spawns using this, not always
     /// `DamBreak`, so switching pattern and resetting are the same action.
     pattern: Pattern,
     /// Converts real measured elapsed time into the correct number of physics
@@ -146,7 +146,7 @@ struct State {
 /// physics-grid density field (`render_grid_volume`), and the finer,
 /// resolution-independent curvature-flow surface reconstruction
 /// (`render_surface_reconstruction`, shipped -- see that
-/// method's own doc for the real technique).
+/// method's doc for the real technique).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum RenderMode {
     Particles,
@@ -157,7 +157,7 @@ enum RenderMode {
 /// Which real fluid behaviour this scene proves, switched with the number
 /// keys (1-4) -- same material/config/render setup throughout, only the
 /// spawn geometry (and, for `Vortex`, the initial velocity field) changes.
-/// 4 is a reserved slot, not built yet -- see its own doc.
+/// 4 is a reserved slot, not built yet -- see its doc.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Pattern {
     /// Classic dam-break: a tall column collapses sideways under gravity and
@@ -167,7 +167,7 @@ enum Pattern {
     /// A small blob falls into a shallow, wide pool -- crown splash and
     /// ripple propagation, a distinct behaviour from a collapsing
     /// column (Worthington-style droplet impact), proving the same solver
-    /// handles a genuinely different initial geometry, not just a bigger
+    /// handles a different initial geometry, not just a bigger
     /// dam-break.
     DropletImpact,
     /// A resting pool with a real `GravityWellField` "drain" pulling fluid
@@ -206,7 +206,7 @@ fn make_sim_data(
         // shipped) reported most of each frame's time as unadvanced.
         //
         // Raised 60 -> 150, matching `basic_fluids.rs`'s OWN
-        // value for this exact scene (see that file's own doc): GPU's CFL
+        // value for this exact scene (see that file's doc): GPU's CFL
         // scan was missing several real CPU-only terms (deformation-
         // gradient ODE bound, shock-viscosity compression correction,
         // single-particle instability bound, predictive near-wall
@@ -247,7 +247,7 @@ fn make_sim_data(
         // 0.3, not 0.1 -- matches `basic_fluids.rs`'s own
         // change and the standard explicit CFL number range (0.2-0.4;
         // Monaghan 0.25-0.3 for SPH, MLS-MPM commonly 0.3-0.5). See that
-        // demo's own comment for the full reasoning: 0.1 was 3x more
+        // demo's comment for the full reasoning: 0.1 was 3x more
         // conservative than any cited solver, and the failure it was
         // protecting against traced to a too-soft EOS, not to C.
         // 0.4, not 0.3. Two sources for the number: Becker & Teschner
@@ -316,7 +316,7 @@ fn make_sim_data(
     // This calibrates quadrature mass and reference volume; the WC-MPM EOS
     // itself uses rho=rho0/J, never a kernel-density overwrite.
     // rest_density=0.1 for water, NOT the old 4.0 -- real SI fix,
-    // see basic_fluids.rs's own doc for the full derivation (`rho_grid =
+    // see basic_fluids.rs's doc for the full derivation (`rho_grid =
     // rho_kg_m3*dx_meters^2 = 1000*0.01^2 = 0.1` for real water at this
     // scene's scale).
     // 0.5 -- matches `basic_fluids.rs` exactly (4 PPC), was
@@ -326,7 +326,7 @@ fn make_sim_data(
     // case's climb into the hundreds).
     const SPACING: f32 = 0.5;
     // WATER_RHO_GRID itself is module-scope now (renderer setup in `State::new`
-    // needs the same real value) -- see its own doc.
+    // needs the same real value) -- see its doc.
     const WATER_MASS: f32 = WATER_RHO_GRID * SPACING * SPACING;
     let water_region = |box_size: IVec2, box_center: Vec2| SpawnRegion {
         spacing: SPACING,
@@ -337,7 +337,7 @@ fn make_sim_data(
         ..SpawnRegion::for_sim(&config)
     };
     // Non-empty only for Vortex -- registered on `sim` after construction
-    // below, see that call site's own comment.
+    // below, see that call site's comment.
     let mut vortex_fields: Vec<GpuFieldEntry> = Vec::new();
     let particles = match pattern {
         Pattern::DamBreak => {
@@ -395,7 +395,7 @@ fn make_sim_data(
             // rotation (v = omega*r), which gives near-zero angular
             // momentum to particles near the center (L = r*(omega*r) ->0 as
             // r->0), so they fall in radially and get flung out hard on
-            // close approach (real, live-measured N-body slingshot, not a
+            // close approach (live-measured N-body slingshot, not a
             // tuning artifact). Free-vortex gives every particle real
             // angular momentum from the start, avoiding that. Still just an
             // initial condition (real vortices always start from some small
@@ -406,7 +406,7 @@ fn make_sim_data(
             // NO RadialConfinement -- tried, rejected: it pushes anything
             // beyond its radius inward unconditionally, so with a wide pool
             // it forcibly shoved ordinary resting water inward every
-            // substep (real, measured violence, |v| up to 100+). Every
+            // substep (measured violence, |v| up to 100+). Every
             // other pattern here already relies on gravity + floor + the
             // domain's slip boundary alone -- this one does too now.
             //
@@ -438,7 +438,7 @@ fn make_sim_data(
             // way to get more visible margin around the same vortex; not
             // changed.
             //
-            // PERF STATUS (real, unresolved): this pattern live-measured
+            // PERF STATUS (unresolved): this pattern live-measured
             // at 10-15fps steady state vs the other two patterns' 28-38fps.
             // Two real attempts at a fix, BOTH tried and reverted:
             //  1. Weakening DRAIN_EDGE_ACCEL_FRACTION/SEED_EDGE_SPEED
@@ -448,7 +448,7 @@ fn make_sim_data(
             //     constants were tuned as a matched pair, not independent
             //     knobs).
             //  2. Narrowing POOL_BOX (54->44) for more wall clearance --
-            //     did NOT fix it either: the pool's own genuine outward
+            //     did NOT fix it either: the pool's own outward
             //     spread (not just its initial footprint) still reached
             //     both walls.
             // Root driver, real not guessed: the GPU CFL scan here has NO
@@ -461,7 +461,7 @@ fn make_sim_data(
             // substepping (already scoped as its own 5-8 day project) or a
             // fundamentally gentler mechanism -- not a quick constant
             // tweak. REVERTED to the last live-verified-stable values
-            // below; perf remains a disclosed, open problem.
+            // below; perf remains a open problem.
             const POOL_BOX: IVec2 = IVec2::new(54, 48);
             let pool_center = Vec2::new(32.0, 26.0);
             let drain_center = pool_center;
@@ -486,7 +486,7 @@ fn make_sim_data(
             // any reasonable basin radius, by design -- that's the calm
             // sea), it was forcibly shoving ordinary resting water inward
             // every substep, colliding with the undisturbed pool and
-            // producing real, measured violence (|v| up to 100+ within the
+            // producing measured violence (|v| up to 100+ within the
             // first ~20 frames). Every other pattern in this file (dam
             // break, droplet impact) already relies on gravity + the
             // floor + the domain's own slip boundary alone, with no
@@ -520,7 +520,7 @@ fn make_sim_data(
     // hand-picked 0.1/3.0 pair -- see NewtonianFluidMaterial::low_viscosity.
     //
     // eos_stiffness=2.5, NOT 100 -- rest_density=0.1 (the real SI fix, see
-    // basic_fluids.rs's own doc) means `NewtonianFluidMaterial::timestep_bound`'s
+    // basic_fluids.rs's doc) means `NewtonianFluidMaterial::timestep_bound`'s
     // `c2 = eos_stiffness*eos_power*density_ratio^(power-1)/rest_density` is
     // now 40x larger at the OLD eos_stiffness=100 for any given compression --
     // confirmed by basic_fluids.rs's CPU twin actually crashing
@@ -595,7 +595,7 @@ fn make_sim_data(
     // SECOND real bug in the previous version: `NewtonianFluidMaterial::
     // weakly_compressible` hard-codes Cole 1948's gamma=7 internally
     // (`fluid.rs`: `const GAMMA: f32 = 7.0`) -- the EXACT exponent this
-    // file's own comment history (above) already measured as catastrophic on
+    // file's comment history (above) already measured as catastrophic on
     // this scene (c2 up to 6605 from `ratio^6` amplifying a modest J
     // excursion), which is why eos_power=3.0 was deliberately chosen over 7.0
     // in the first place. Calling `weakly_compressible` silently reintroduced
@@ -615,10 +615,10 @@ fn make_sim_data(
     // Must pair with the SAME density-normalized family `pressure_floor`
     // below already uses (`stress_from_si`) -- mixing raw and
     // density-normalized conventions in the same stress tensor is wrong
-    // (see `q_factor_elastic_viscosity_pa_s`'s own doc for a prior
+    // (see `q_factor_elastic_viscosity_pa_s`'s doc for a prior
     // instance of exactly that mistake, ~917x error, a different material).
     // Real effect here: raw 1.0e-3 was ~10x too weak (correct grid value
-    // 0.01) -- disclosed, but NOT the fix for the splash-disintegration
+    // 0.01) -- but NOT the fix for the splash-disintegration
     // instability (verified separately: even 10x more molecular viscosity is
     // far too small to explain or damp the observed C-matrix growth rate).
     const WATER_DYNAMIC_VISCOSITY_PA_S: f32 = 1.0e-3;
@@ -647,7 +647,7 @@ fn make_sim_data(
     // consistent with zero volumetric dissipation. Real value: water's bulk viscosity is
     // ~2.8-3.0x its shear (dynamic) viscosity (Litovitz & Davis; confirmed via
     // arxiv.org/pdf/1002.3029's acoustic-spectroscopy remeasurement, ratio ~3 across
-    // 7-50C) -- applied to the SAME real, now-correctly-SI-converted
+    // 7-50C) -- applied to the SAME now-correctly-SI-converted
     // `water_dynamic_viscosity` above (was `3.0 * 1.0e-3` raw, same unit bug).
     water.bulk_viscosity = 3.0 * water_dynamic_viscosity;
     // This fluid IS water, so it declares water's own measured optical
@@ -680,7 +680,7 @@ fn make_sim_data(
     // REAL FIX -- root cause of the splash disintegrating into
     // permanently scattered droplets, found bisecting directly against a
     // known-good historical build (`b8b13cc`) on request.
-    // Confirmed via an adjacent-commit A/B (both patched with
+    // Confirmed via a adjacent-commit A/B (both patched with
     // the SAME pressure_floor+substep fixes above, isolating this variable
     // alone): `c32d86c` settles cleanly (mean bulk J=[0.92,1.06], 7 self-
     // correcting transient outliers over 900 frames); `f1fea23`, committed
@@ -702,7 +702,7 @@ fn make_sim_data(
     // Cited value, not a tuned constant: water's surface tension at
     // room temperature is gamma=0.0728 N/m (standard, widely-cited figure).
     // `NewtonianFluidMaterial::surface_tension_coeff` adds `gamma_grid*J` to
-    // the Kirchhoff stress directly (see fluid.rs's own doc), i.e. it needs
+    // the Kirchhoff stress directly (see fluid.rs's doc), i.e. it needs
     // PRESSURE units, not force-per-length. Surface tension physically
     // manifests as a pressure jump across a curved interface (Young-Laplace,
     // dp=gamma/R). This discretization cannot resolve any curvature radius
@@ -751,9 +751,9 @@ fn make_sim_data(
     // pattern at the same cited rate (0.1, within that investigation's documented
     // 0.05-0.2 water range).
     sim.add_force_field_gpu(GpuFieldEntry::linear_drag(Vec2::ZERO, 0.1, 1 << MAT_WATER));
-    // Vortex's real drain + basin -- see that match arm's own doc for the
+    // Vortex's real drain + basin -- see that match arm's doc for the
     // full physical account. Registered once here (persists every substep
-    // until cleared, see `add_force_field_gpu`'s own doc) since `sim` only
+    // until cleared, see `add_force_field_gpu`'s doc) since `sim` only
     // exists from this point on.
     for field in vortex_fields {
         sim.add_force_field_gpu(field);
@@ -769,7 +769,7 @@ fn make_sim_data(
     // `grid_cohesion_main_inner` doc for the full story), but DISABLED here.
     // The scene's actual runaway bug was root-caused and fixed elsewhere
     // (`fluid_state::force_stress_volume` -- the P2G force-scatter's own
-    // volume input was unbounded, a genuine stress*volume feedback loop;
+    // volume input was unbounded, a stress*volume feedback loop;
     // confirmed via a clean cohesion-OFF re-baseline that reproduced the
     // exact same runaway, then confirmed fixed the same way). Re-enabling
     // cohesion on top of that fix was tested directly: it reintroduces a
@@ -908,13 +908,13 @@ impl State {
             fps_timer: std::time::Instant::now(),
             fps_frames: 0,
             render_mode: RenderMode::Particles,
-            // Vortex stays real, working code (see its own match-arm doc) --
+            // Vortex stays working code (see its own match-arm doc) --
             // just not reachable via the live Digit3 keypress (2026-08-15,
             // real perf gap: 10-15fps vs 28-38fps for patterns 1/2, not
             // ready for casual demo use). Still constructible for real dev
             // testing via this env var, same convention as
             // `EMERGE_DEBUG_PRESSURE` elsewhere -- keeps the
-            // variant genuinely used (not dead code) without forcing it on
+            // variant used (not dead code) without forcing it on
             // anyone running the demo normally.
             pattern: if std::env::var("EMERGE_VORTEX_DEBUG").is_ok() {
                 Pattern::Vortex
@@ -924,11 +924,11 @@ impl State {
             // NOT `::standard()` (2026-08-07 fix): that hardcodes a 64-step-
             // per-render catch-up cap, sized for cheap physics steps. Once
             // `SimConfig::max_substeps_per_step` needed raising to 150 for a
-            // correctly-stiff EOS (see make_sim_data's own doc), the two caps
+            // correctly-stiff EOS (see make_sim_data's doc), the two caps
             // compound: a slow step_frame() call falls behind real time, the
             // accumulator asks for MORE catch-up steps next render, each one
             // ALSO up to 150 substeps plus its own blocking GPU sync -- a
-            // real, measured scheduling death-spiral (confirmed: fps
+            // measured scheduling death-spiral (confirmed: fps
             // ratchets 4->2->1->0 while GPU usage pins), not physics cost.
             // Capping catch-up at 1 means a slow frame is visually slow
             // motion, never a compounding spiral.
@@ -998,7 +998,7 @@ impl State {
         let steps = self.stepper.steps_for_frame(frame_delta);
         self.max_steps_seen = self.max_steps_seen.max(steps);
         // Real GPU render-interpolation snapshot ("Fix Your Timestep", Gaffer
-        // 2004 -- see `Renderer::snapshot_particle_positions`'s own doc). Same
+        // 2004 -- see `Renderer::snapshot_particle_positions`'s doc). Same
         // fix already ported to `basic_sand_grid_gpu.rs`; this closes the gap
         // on the OTHER side of the exact demo family this feature was first
         // built for -- `basic_fluids.rs` (CPU) got the real fix back on
@@ -1210,7 +1210,7 @@ impl State {
                 // above) -- scoped to this render mode only, matching the CPU
                 // `basic_fluids.rs` precedent: GridVolume/Surface build their
                 // own independent P2G/reconstruction bridge buffers, a real,
-                // disclosed, separate follow-up, not done here.
+                // separate follow-up, not done here.
                 self.renderer.render_gpu(
                     self.sim.device(),
                     self.sim.queue(),

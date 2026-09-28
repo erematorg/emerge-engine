@@ -61,7 +61,7 @@ fn main() {
 
     // Critical damping sized off the trunk's own segment (same convention
     // RodMaterial::critical_damping already uses for a single rod) -- a
-    // real, known simplification since the network has two different
+    // known simplification since the network has two different
     // segment lengths (trunk vs branch); this is the same-order-of-
     // magnitude damping the blade itself uses.
     let trunk_seg_m = trunk_height_m / (n_trunk_points as f32 - 1.0);

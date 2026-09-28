@@ -216,7 +216,7 @@ fn coarse_graining_alpha_2_at_calibrated_rolling_friction() {
 
 /// Direct measurement of the ACTUAL fps/cost win from coarse-graining
 /// at this same alpha=2 ratio -- the other half of the real question (does
-/// this genuinely deliver a real-time benefit, not just "fewer objects").
+/// this deliver a real-time benefit, not just "fewer objects").
 #[test]
 #[ignore = "perf diagnostic, run explicitly with --release --ignored --nocapture"]
 fn coarse_graining_alpha_2_real_wallclock_speedup() {
@@ -254,7 +254,7 @@ fn coarse_graining_alpha_2_real_wallclock_speedup() {
 /// decision, matching this project's own established "n seeds, check
 /// batch-to-batch convergence" discipline (the same discipline the
 /// original 28.55deg figure was built on, which the single-seed run did not reproduce -- this settles whether
-/// that was real seed variance or something else). Report:
+/// that was real seed variance or something else). Honest report:
 /// mean, min, max, and standard deviation across seeds for BOTH fine and
 /// coarse, at the project's own already-calibrated rolling_friction=2.00.
 #[test]
@@ -332,7 +332,7 @@ fn coarse_graining_alpha_2_multi_seed_convergence_check() {
 
 /// Direct recalibration sweep -- the real 20-seed convergence check
 /// found `rolling_friction=2.00` (calibrated for the FINE scale) causes a
-/// real, statistically significant ~6.78deg drop once coarse-grained
+/// statistically significant ~6.78deg drop once coarse-grained
 /// (alpha=2), confirming the cited "repose angle decreases with
 /// particle size at fixed rolling_friction" literature warning. This
 /// sweeps `rolling_friction` AT the coarse scale to find a real,

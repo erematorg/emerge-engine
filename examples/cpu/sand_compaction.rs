@@ -5,10 +5,10 @@ mod gui_common;
 
 use egui_wgpu::ScreenDescriptor;
 /// Live demo of the new `DruckerPragerMaterial::compaction_sensitivity`
-/// mechanic (real, single-phase/dry compaction: denser packing under real
+/// mechanic (single-phase/dry compaction: denser packing under real
 /// load -> higher friction, Bolton 1986's real relative-density-to-friction
 /// relation). Same GUI boilerplate as `basic_sand.rs` -- LMB push, RMB
-/// pull (`apply_radial_impulse`, already real, already existed) are the ONLY
+/// pull (`apply_radial_impulse`, already already existed) are the ONLY
 /// forcing here. No scripted/automatic event of any kind drives this scene --
 /// an earlier version of this file auto-injected a periodic velocity kick to
 /// exercise the mechanic without needing live mouse input, which is exactly
@@ -40,10 +40,10 @@ use winit::window::{Window, WindowId};
 const GRID: usize = 64;
 const DT: f32 = 0.1;
 // Demo-visibility coefficient -- real compaction magnitude in
-// a settling pile is genuinely small (~1e-4 ln(J)) at this timescale, so this
+// a settling pile is small (~1e-4 ln(J)) at this timescale, so this
 // is chosen large enough to see, not a claimed-calibrated real value. See
-// `DruckerPragerMaterial::compaction_sensitivity`'s own doc for the honest
-// scope (real, correctly-directed physics; simplified linear coefficient).
+// `DruckerPragerMaterial::compaction_sensitivity`'s doc for the honest
+// scope (correctly-directed physics; simplified linear coefficient).
 const COMPACTION_SENSITIVITY: f32 = 50.0;
 
 fn make_sim() -> Simulation {

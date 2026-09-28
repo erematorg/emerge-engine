@@ -75,7 +75,7 @@ fn real_fps_settled_pile_explicit_vs_implicit() {
 
     // Fork into two fresh sims from the SAME construction, settle both
     // identically via explicit (so the comparison starts from the same
-    // real, physically-settled state), then measure real wall-clock
+    // physically-settled state), then measure real wall-clock
     // Simulation::step() cost for each path from there.
     let mut explicit = make_sim(false);
     let mut implicit = make_sim(false);

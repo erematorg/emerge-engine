@@ -3,7 +3,7 @@
 //! 1979 / Luding 2008 / Ai et al. 2011 elastic-plastic rolling resistance,
 //! `rolling_friction=2.00` at r0=8/h0=20/radius=0.01m -> 23.87deg,
 //! n=20-seed-converged, `scratch_grain_coarse_graining_check.rs`) hold a
-//! sane, non-degenerate angle of repose when built by real, incremental
+//! sane, non-degenerate angle of repose when built by incremental
 //! POURING (successive small batches dropped from a height) instead of a
 //! single instantaneous column collapse?
 //!
@@ -18,9 +18,9 @@
 //! sidestepping the whole "can we map discrete stress to a continuum
 //! friction angle" question entirely. If pure DEM (already proven to give
 //! a sane, real angle for a COLLAPSING column) also gives a sane angle
-//! when POURED, that is real, direct, decisive evidence that a pure-DEM
+//! when POURED, that is direct, decisive evidence that a pure-DEM
 //! (not hybrid, not continuum) sand mode is the real fix for scenes that
-//! specifically need genuine pouring/repose behavior -- Hybrid Grains'
+//! specifically need pouring/repose behavior -- Hybrid Grains'
 //! own cost-scoping question (keep grain counts bounded) becomes the only
 //! remaining real engineering problem, not "is DEM physics even right,"
 //! which this test answers directly.
@@ -37,7 +37,7 @@ fn make_grain_with_radius(x: Vec2, radius_m: f32) -> Grain {
     Grain::new(x, radius_m, mass)
 }
 
-/// Same real, already-validated recipe as `scratch_grain_coarse_graining_
+/// Same already-validated recipe as `scratch_grain_coarse_graining_
 /// check.rs::config` (rolling_friction is the ONE parameter that file's
 /// own real 20-seed convergence work calibrated for THIS radius/scale).
 fn config(radius_m: f32, rolling_friction: f32) -> ContactLawConfig {

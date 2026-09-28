@@ -100,7 +100,7 @@ fn diag_lateral_motion_during_real_pour() {
         // default hardening params (`friction_residual/hardening_peak` =
         // 10deg/9deg), matching `init_particle`'s own real formula --
         // NOT read off particle 0 (which could itself already have
-        // yielded), an independently-computed reference value.
+        // yielded), a independently-computed reference value.
         const Q_NEUTRAL: f32 = 10.0 / 9.0;
         let n_yielded = q
             .iter()

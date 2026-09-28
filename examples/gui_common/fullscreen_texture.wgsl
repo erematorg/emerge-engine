@@ -1,6 +1,6 @@
 // Minimal fullscreen-triangle texture blit -- the standard way to display
 // any CPU- or compute-rasterized 2D field that isn't already MPM particle
-// or grid data (see basic_energy.rs's own doc for why this scene needs its
+// or grid data (see basic_energy.rs's doc for why this scene needs its
 // own render path instead of reusing render_particles/grid_volume/
 // curvature_flow, all of which are genuinely MPM-specific).
 //

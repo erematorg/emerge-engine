@@ -1,12 +1,10 @@
-//! Real verification for `rod::growth`: the tip segment's
-//! `rest_edge_length` must match the real closed-form logistic solution
-//! (Verhulst 1838), the same equation+test-discipline already used for
-//! `resource_regrowth_matches_logistic_curve` in `tests/accuracy.rs` --
-//! proving genuine sigmoidal growth dynamics, not just "the number goes
-//! up." Second test proves the real mechanical consequence: the actual
-//! rod tip visibly moves further away as growth pulls the elastic
-//! equilibrium outward, through the already-proven internal-force
-//! integrator, not a direct position hack.
+//! Checks for `rod::growth`: the tip segment's `rest_edge_length` must match
+//! the closed-form logistic solution (Verhulst 1838), as
+//! `resource_regrowth_matches_logistic_curve` does in `tests/accuracy.rs`, so
+//! the dynamics are sigmoidal, not just increasing. The second test checks the
+//! mechanical consequence: the rod tip moves further out as growth pulls the
+//! elastic equilibrium outward, through the internal-force integrator, not a
+//! direct position change.
 
 extern crate emerge_engine as emerge;
 use emerge::grid::Grid;
@@ -57,12 +55,10 @@ fn growth_pulls_actual_rod_tip_further_away_through_real_elastic_dynamics() {
     let material = RodMaterial::from_young_modulus_rectangular(1.0e6, 0.02, 0.01, 50.0, 5.0);
     let mut growth = Growth::new(2.0, 1.0); // fast growth rate for a short test
 
-    // Real CFL-safe dt for THIS material/geometry, recomputed each step as
-    // rest_edge_length grows -- step_rod is a standalone integrator with no
-    // built-in stability enforcement of its own, matching `rod_cfl_dt`'s
-    // own doc: the caller is responsible for choosing a stable dt. Growth
-    // and mechanics advance by the SAME real dt each iteration, not two
-    // independently-ticking clocks.
+    // CFL-safe dt for this material and geometry, recomputed each step as
+    // rest_edge_length grows: step_rod is a standalone integrator with no
+    // stability enforcement of its own (see `rod_cfl_dt`: the caller picks a
+    // stable dt). Growth and mechanics advance by the same dt each iteration.
     let grid = Grid::new(16);
     let mut elapsed = 0.0_f32;
     while elapsed < 3.0 {
@@ -81,12 +77,9 @@ fn growth_pulls_actual_rod_tip_further_away_through_real_elastic_dynamics() {
         elapsed += dt;
     }
 
-    // Update: fast+sustained growth like this now
-    // genuinely matures the tip edge and triggers point insertion (see
-    // `growth.rs`'s own "cell division" doc) -- `grown` may end up with MORE
-    // points than it started with, so measure the actual tip (`.last()`),
-    // not a hardcoded index 1, to keep testing the real intent (does growth
-    // measurably stretch the rod) regardless of how many points exist now.
+    // Fast, sustained growth matures the tip edge and triggers point insertion
+    // (see `growth.rs`'s "cell division" doc), so `grown` may have more points
+    // than it started with: measure the actual tip (`.last()`), not index 1.
     let grown_length = (*grown.x.last().unwrap() - grown.x[0]).length();
     let baseline_length = (baseline.x[1] - baseline.x[0]).length();
 

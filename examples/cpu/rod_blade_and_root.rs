@@ -14,7 +14,7 @@ use egui_wgpu::ScreenDescriptor;
 /// sets `rod.push_center` every frame, `push_strength` comes from the egui
 /// slider (0 = off), both read fresh by `advance_rod`
 /// on EVERY substep -- same persistent-forcing contract wind already had
-/// (see `Rod::push_center`'s own doc for the real one-shot-impulse bug this
+/// (see `Rod::push_center`'s doc for the real one-shot-impulse bug this
 /// replaced).
 ///
 /// egui panel (same wgpu-native egui already used by `material_sandbox_gpu`)
@@ -42,7 +42,7 @@ const HEIGHT_M: f32 = 0.10;
 // Blade B's own height, DISTINCT from blade A's:
 // at HEIGHT_M=0.10 with YOUNG_MODULUS_B=5e6, blade B's real Greenhill
 // critical height measures ~0.0965m -- over its own buckling threshold, so
-// "straight" is a genuinely unstable equilibrium and it can never return to
+// "straight" is a unstable equilibrium and it can never return to
 // 0 no matter what (see this file's own gravitropism-gate comment below).
 // Shortened to a clear margin UNDER that threshold so the SAME blade
 // (same stiffness comparison, same everything else) becomes a mechanically
@@ -118,7 +118,7 @@ const SIGMA_YIELD_A_PA: f32 = 4.0e4;
 // overload (gravity, a held push -- this demo's real case, not cyclic
 // loading) eventually shakes down to a stable shape instead of ratcheting
 // forever. `2.0x` the base yield moment per unit accumulated curvature is a
-// real, illustrative starting rate (like `Gravitropism`'s own
+// illustrative starting rate (like `Gravitropism`'s own
 // constants), not yet independently re-verified against a real material's
 // actual hardening curve.
 const HARDENING_MULTIPLE_A: f32 = 2.0;
@@ -126,7 +126,7 @@ const HARDENING_MULTIPLE_A: f32 = 2.0;
 /// Plant-only demo -- terrain/soil interaction is real and valuable but out of
 /// scope here (deferred to a separate "mixed" demo); this scene proves the
 /// PLANT itself: blade + root + gravitropism + gated growth, nothing else
-/// touching the grid. Gravity uses `SimConfig::earth`'s own real, unmodified
+/// touching the grid. Gravity uses `SimConfig::earth`'s own unmodified
 /// value (9.81/dx_meters) -- a -0.3 override elsewhere was specific to a
 /// DruckerPragerMaterial fix that doesn't apply with no sand present.
 fn make_sim() -> Simulation {
@@ -201,7 +201,7 @@ fn make_sim() -> Simulation {
             // below), so once it settles into a real buckled equilibrium under
             // the SAME fraction, it locks down completely with nothing left to
             // keep it visibly alive. Lower fraction (0.05) for blade B lets a
-            // real, slow residual oscillation linger instead.
+            // slow residual oscillation linger instead.
             let (axial_critical, bending_critical) =
                 RodMaterial::modal_critical_damping(&rod_points, ea, ei);
             let axial_damping = axial_critical * damping_fraction;
@@ -235,9 +235,9 @@ fn make_sim() -> Simulation {
             // unstable equilibrium -- measured directly, attaching
             // gravitropism to the over-critical blade B produces a sustained,
             // non-decaying oscillation instead of recovery, invariant across a
-            // 500x gain sweep. Real biology answers genuine structural buckling
+            // 500x gain sweep. Real biology answers structural buckling
             // with secondary growth (a thicker, stiffer stem), not gravitropism;
-            // see `tests/rod_gravitropism_whole_organ.rs`'s own module doc.
+            // see `tests/rod_gravitropism_whole_organ.rs`'s module doc.
             if rod.buckling_warning(9.81).is_none() {
                 // Deliberately SLOW correction rate (tuned
                 // down from an initial 0.05/0.03 that felt mechanically
@@ -275,18 +275,18 @@ fn make_sim() -> Simulation {
             // linear_density_kg_per_m` directly and scales visible width by
             // its real sqrt(area) growth. (1) is addressed the same way
             // every other rate constant in this demo already is: a real,
-            // disclosed, sped-up-for-interactivity magnitude (matches
+            // sped-up-for-interactivity magnitude (matches
             // Gravitropism's own "hours, not seconds" disclosure just above),
-            // not a claim this is species-calibrated. Current
+            // not a claim this is species-calibrated. Honest current
             // status: `HEIGHT_M_B` was separately shortened
             // to sit UNDER blade B's own Greenhill critical
             // height, so under THIS demo's current configuration neither
             // blade is actually over-critical right now -- this is a
             // correctly-gated no-op most of the time, not a broken feature.
-            // It exists, is real, is tested (`secondary_growth.rs`'s own
+            // It exists, is is tested (`secondary_growth.rs`'s own
             // module tests + `mod.rs`'s
             // `sustained_bending_stress_raises_greenhill_height_above_
-            // actual_height`), and fires the moment a rod genuinely needs
+            // actual_height`), and fires the moment a rod needs
             // it.
             rod.secondary_growth = Some(SecondaryGrowth::new(0.02, 0.0, 0.02, 0.0));
             // Implicit (backward Euler) integration -- same physics, zero fidelity
@@ -348,7 +348,7 @@ fn make_sim() -> Simulation {
     let root_ea = 1.0e5 * ROOT_WIDTH_M * ROOT_THICKNESS_M;
     let root_ei = 1.0e5 * ROOT_WIDTH_M.powi(3) * ROOT_THICKNESS_M / 12.0;
     // NOT switched to `modal_critical_damping()` (unlike the blade above) --
-    // real, found regression: for this root's real geometry (4
+    // found regression: for this root's real geometry (4
     // points, 6mm long, l0=2mm), modal_critical_damping's bending value comes
     // out ~73000x the old local reference (vs ~1670x for the 20-point/10cm
     // blade) -- traced with a real per-frame instability trace (max speed
@@ -403,7 +403,7 @@ fn make_sim() -> Simulation {
     // combined with real point insertion, root growth ran completely
     // unbounded over a long unattended session (confirmed: 23cm and off the
     // visible 0.24m world after ~90 real minutes). ROOT_GROWTH_BUDGET_M is a
-    // real, illustrative choice (same calibration status as this
+    // illustrative choice (same calibration status as this
     // file's other rate constants) -- big enough to show several real
     // cell-division events over a normal few-minute session, small enough
     // to never leave the visible world regardless of how long the demo runs
@@ -651,7 +651,7 @@ impl State {
         }
         self.last_nearest_dist = nearest_dist;
 
-        // Temporary A/B toggle sync -- see `use_implicit`'s own doc.
+        // Temporary A/B toggle sync -- see `use_implicit`'s doc.
         for rod in self.sim.rods_mut().iter_mut().take(2) {
             rod.use_implicit_integration = self.use_implicit;
         }
@@ -732,7 +732,7 @@ impl State {
 
         // Build the visual buffer: real sand particles (their own real
         // material_id from the sim) + marker points for both rods, copied
-        // directly from their real, physically-simulated state -- the
+        // directly from their physically-simulated state -- the
         // markers carry zero physics of their own, they are a rendering
         // proxy for real state, not a stand-in simulation. Distinct
         // material_id per rod purely so the palette renders them in
@@ -845,7 +845,7 @@ impl State {
         self.renderer
             .render(&self.device, &self.queue, &marker_particles, &view, true);
 
-        // --- egui panel: real, live push-strength slider ---
+        // --- egui panel: live push-strength slider ---
         let raw_input = self.egui_state.take_egui_input(window);
         let fps = self.last_fps;
         let mut wind_enabled = self.wind_enabled;

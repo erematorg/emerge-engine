@@ -7,7 +7,7 @@ use emerge::matter::materials::rankine::{
 /// phase cycle (ice -> water -> steam -> water -> ice), all three states
 /// driven by ONE mechanism in BOTH directions -- real temperature crossing
 /// real physical thresholds via `add_phase_rule`, evaluated automatically
-/// every substep, genuinely emergent (the rule only ever asks "what is
+/// every substep, emergent (the rule only ever asks "what is
 /// this particle's real temperature right now", never which direction the
 /// scene is currently heating/cooling in). Each transition debits/credits
 /// real thermal energy via `WithLatentHeat`/`WithLatentHeatTable`
@@ -16,19 +16,19 @@ use emerge::matter::materials::rankine::{
 /// condensing/freezing release it back (exothermic), at the real physical
 /// magnitude in both directions. Real materials per phase, not
 /// placeholders: `RankineMaterial::ice()` (real ice -- see
-/// its own doc for why brittle fracture, not `StomakhinMaterial`'s snow-
+/// its doc for why brittle fracture, not `StomakhinMaterial`'s snow-
 /// specific compaction-hardening, is ice's real mechanical identity; real
 /// MPM+ice-fracture precedent exists in the literature, "Material point
 /// method for crushing and spalling ice simulation," Int. J. Fracture
 /// 2025) for the solid, `NewtonianFluidMaterial` (Tait EOS) for the
 /// liquid, `IdealGasMaterial` (isentropic ideal-gas EOS, recovered
 /// from the `contact-based-interaction` branch -- see
-/// `matter::materials::gas`'s own doc for the full recovery story) for
+/// `matter::materials::gas`'s doc for the full recovery story) for
 /// the gas.
 ///
 /// RESOLVED (full cycle) -- this file originally only drove the
 /// heating direction (ice->water->steam) and left the reverse transitions
-/// as real, future work; the engine mechanism (`WithLatentHeatTable`
+/// as future work; the engine mechanism (`WithLatentHeatTable`
 /// on water already declaring its real condensing-in energy) was built
 /// generally enough to support it from the start. This version drives BOTH
 /// directions in the same run: heat past both real thresholds, then
@@ -72,7 +72,7 @@ use emerge::matter::materials::rankine::{
 /// acoustic CFL bound far past what explicit integration can resolve,
 /// regardless of density ratio or substep budget (confirmed: neither
 /// helped even at their most conservative). Fix: switch to DIRECT
-/// heat injection (the same real, "external heat source"
+/// heat injection (the same "external heat source"
 /// technique `examples/material_sandbox_gpu.rs` already uses for its own
 /// live "Heat" tool) instead of relying on passive ambient-driven
 /// diffusion -- this decouples the demo's own pacing from the thermal-
@@ -145,7 +145,7 @@ const FREEZING_LATENT_HEAT_SCALED_J_KG: f32 = -FUSION_LATENT_HEAT_SCALED_J_KG; /
 // instantly satisfy its own reverse condition on the very next substep.
 const PHASE_HYSTERESIS_MARGIN_K: f32 = 40.0;
 
-// Real ice stiffness (RankineMaterial::ice(), see its own doc): E=9.0 GPa,
+// Real ice stiffness (RankineMaterial::ice(), see its doc): E=9.0 GPa,
 // real polycrystalline ice at -10C. Reduction needed here,
 // same "real formula, stylized magnitude" convention as
 // LATENT_HEAT_SCALE_FACTOR below (and Hertzian contact's own
@@ -160,7 +160,7 @@ const PHASE_HYSTERESIS_MARGIN_K: f32 = 40.0;
 // modulus ratio `RankineMaterial::ice` derives from (only the absolute E
 // magnitude changes, the physics relationship stays exact) and lands at
 // ~23.4 m/s -- under 2x this demo's existing baseline, comfortably inside
-// the current substep budget. Still genuinely brittle-fracture ice (not
+// the current substep budget. Still brittle-fracture ice (not
 // snow's compaction model), just not full real-world rigidity.
 const ICE_YOUNG_MODULUS_SCALED_PA: f32 = 5.0e5;
 
@@ -174,7 +174,7 @@ const HEAT_RATE_K_PER_S: f32 = 50.0;
 
 // Real steam properties (see `examples/basic_steam.rs`'s own recovered doc
 // for the full live-measured story of why rest density is scaled rather
-// than the full real ~1700x ratio -- same real, reasoning
+// than the full real ~1700x ratio -- same reasoning
 // reused here, not re-derived).
 const STEAM_ADIABATIC_INDEX: f32 = 1.33; // real, triatomic H2O
 const STEAM_VISCOSITY_PA_S: f32 = 1.26e-5; // real, saturated steam ~100C (NIST)
@@ -204,11 +204,11 @@ fn main() {
 
     let ice = WithLatentHeat::new(
         // Real brittle-fracture ice, not snow's compaction model -- see
-        // ICE_YOUNG_MODULUS_SCALED_PA's own doc for the real E and the
-        // real, reduction needed to keep this demo practical.
+        // ICE_YOUNG_MODULUS_SCALED_PA's doc for the real E and the
+        // reduction needed to keep this demo practical.
         // Real Kelvin-Voigt damping (Bentley & Kohnen 1976 / Peters et al.
         // 2012 cited Q for cold ice -- see `elastic_viscosity`'s and
-        // `q_factor_elastic_viscosity_pa_s`'s own docs): without this,
+        // `q_factor_elastic_viscosity_pa_s`'s docs): without this,
         // ice has NO energy dissipation below its fracture threshold and
         // bounces near-elastically off the ground under real gravity,
         // confirmed in `phase_states_gui.rs`.
@@ -236,12 +236,12 @@ fn main() {
     // scene has zero gravity (no free-fall v_max to derive from, unlike
     // basic_steam.rs's own pool) -- the real velocity scale here instead
     // comes from phase-transition-driven volume change, not gravity, so
-    // 5 m/s is a disclosed, generously-safe engineering choice for
+    // 5 m/s is a generously-safe engineering choice for
     // a "gentle" flow regime rather than a derived value.
     //
     // Per-source latent heat -- water is the destination of TWO
     // physically distinct real transitions with different real energies,
-    // genuinely representable via `WithLatentHeatTable` (see this file's
+    // representable via `WithLatentHeatTable` (see this file's
     // own top-of-file doc, "RESOLVED (structural gap)"). This
     // run drives BOTH real incoming paths for real: melting-in (ICE_ID)
     // during the heating phase, condensing-in (STEAM_ID) during the
@@ -256,7 +256,7 @@ fn main() {
     let steam = WithLatentHeat::new(
         {
             // Real bulk viscosity (see `IdealGasMaterial::
-            // bulk_viscosity`'s own doc, Cramer 2012) -- water vapor's real
+            // bulk_viscosity`'s doc, Cramer 2012) -- water vapor's real
             // dilatational damping, applied here too for the same real
             // physical reason even though this zero-gravity scene doesn't
             // exercise the buoyancy-driven instability that surfaced the
@@ -301,7 +301,7 @@ fn main() {
     // density this scene actually wants, an internal inconsistency
     // confirmed as a real root cause of an earlier "inconsistent J"
     // panic (`IdealGasMaterial::init_particle_from_transition` computing a
-    // real, huge `true_initial_volume = mass/rest_density` off a mass
+    // huge `true_initial_volume = mass/rest_density` off a mass
     // that was never real to begin with -- same real bug class
     // `examples/basic_steam.rs`'s own recovered doc already names).
     const ICE_RHO_KG_M3: f32 = 917.0; // real ice density (less dense than water -- why ice floats)
@@ -327,7 +327,7 @@ fn main() {
         .with_material(STEAM_ID, Box::new(steam))
         .with_thermal(thermal)
         .with_phase_rule(|p| {
-            // Genuinely bidirectional rule -- evaluated every
+            // Bidirectional rule -- evaluated every
             // substep, and it only ever asks "what is this particle's own
             // real temperature right now", never which direction the
             // scene is currently driving. Melting/boiling trigger AT the
@@ -424,7 +424,7 @@ fn main() {
 
     // Step budget -- heating alone reaches full boil in
     // ~300 steps (verified in the earlier forward-only run); this budget
-    // gives real, generous room for the cooling phase to also cross both
+    // gives generous room for the cooling phase to also cross both
     // reverse thresholds PLUS the real hysteresis margin past each one.
     const MAX_STEPS: u64 = 6000;
 

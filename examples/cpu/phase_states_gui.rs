@@ -19,21 +19,21 @@ use egui_wgpu::ScreenDescriptor;
 /// source" technique `phase_states_headless.rs`/`material_sandbox_gpu.rs`
 /// already use, just closed-loop on the slider's own target instead of an
 /// open-loop scripted ramp. Architecture (2026-08-29,
-/// see `water_phase_chain`'s own doc): that rate now drives a real
+/// see `water_phase_chain`'s doc): that rate now drives a real
 /// per-particle ENTHALPY state (Voller & Cross 1981 enthalpy method),
 /// not temperature directly -- material transitions and latent heat are
 /// both derived from that, not from `add_phase_rule`/`WithLatentHeat`
 /// (this demo no longer uses either).
 ///
 /// Real materials: `RankineMaterial::ice()` (real brittle-fracture ice,
-/// scaled stiffness -- see that preset's own doc and
+/// scaled stiffness -- see that preset's doc and
 /// `ICE_YOUNG_MODULUS_SCALED_PA` below for why) for the solid,
 /// `CavitatingFluidMaterial` (Lyu, Sun, Colagrossi & Zhang 2023's real
-/// three-branch cavitation EOS, genuinely temperature-coupled -- see
-/// `cavitating_eos`'s own doc) for the liquid, `BoilingMixtureMaterial`
+/// three-branch cavitation EOS, temperature-coupled -- see
+/// `cavitating_eos`'s doc) for the liquid, `BoilingMixtureMaterial`
 /// (real Homogeneous Equilibrium Model mixture, driven directly by the
 /// enthalpy method's own `boiling_fraction` -- see that material's own
-/// doc) for a particle genuinely mid-boil, `IdealGasMaterial`
+/// doc) for a particle mid-boil, `IdealGasMaterial`
 /// (isentropic ideal-gas EOS) for the gas.
 ///
 /// History: this demo used `NewtonianFluidMaterial` (a
@@ -41,7 +41,7 @@ use egui_wgpu::ScreenDescriptor;
 /// (fixed-reference-temperature cavitation), then the genuinely
 /// temperature-coupled `CavitatingFluidMaterial` for ALL of water
 /// (including the boiling plateau) -- water near freezing and water near
-/// boiling genuinely had different real cavitation onsets, not one fixed
+/// boiling had different real cavitation onsets, not one fixed
 /// reference curve, but live-testing that version surfaced a real,
 /// quantitatively confirmed bug: a particle held at the real boiling
 /// latent-heat plateau let its own MECHANICAL vapor fraction run
@@ -51,7 +51,7 @@ use egui_wgpu::ScreenDescriptor;
 /// closes that: `PhaseState::Boiling` now gets its own real
 /// material whose mechanical equilibrium is driven directly by the SAME
 /// `fraction` the enthalpy method already tracks -- see that material's
-/// own doc for the real citations (Collier & Thome's mixture density,
+/// doc for the real citations (Collier & Thome's mixture density,
 /// Wallis's mixture sound speed). Remaining limitation,
 /// unchanged: the coupling is still one-directional (`x_H -> mechanical
 /// state`) -- a real mechanical deviation from equilibrium doesn't pay
@@ -66,11 +66,11 @@ use egui_wgpu::ScreenDescriptor;
 /// `basic_snow.rs`'s own `gravity_fraction` convention) plus real
 /// Archimedes buoyancy (same formula as `BuoyancyField`) for STEAM ONLY,
 /// applied manually each frame so it stays exactly in sync with the live
-/// gravity slider -- see `update_and_render`'s own comment for why steam
+/// gravity slider -- see `update_and_render`'s comment for why steam
 /// specifically (a bug was found and fixed live: applying
 /// this to every particle gave the starting ice block a net upward nudge
 /// before any water/steam even existed). Ice and water both just fall
-/// under plain gravity; steam genuinely rises once it exists. Spawned as
+/// under plain gravity; steam rises once it exists. Spawned as
 /// a narrow column near the bottom of a tall-ish domain so there's real
 /// room above for steam to actually rise into.
 ///
@@ -106,17 +106,17 @@ const PUSH_STRENGTH_MAX: f32 = 30.0;
 const ICE_ID: u32 = 0;
 const WATER_ID: u32 = 1;
 const STEAM_ID: u32 = 2;
-/// Genuinely mid-boil material (external review's own
+/// Mid-boil material (external review's own
 /// "minimum honest enthalpy->mechanical" fix) -- see
-/// `emerge::BoilingMixtureMaterial`'s own doc for the real bug this
+/// `emerge::BoilingMixtureMaterial`'s doc for the real bug this
 /// closes (mechanical vapor fraction running independent of the
 /// enthalpy method's own thermal vapor fraction) and
-/// `material_id_for_phase_state`'s own doc for how this replaces the old
+/// `material_id_for_phase_state`'s doc for how this replaces the old
 /// majority-vote `WATER_ID`/`STEAM_ID` split.
 const BOILING_ID: u32 = 3;
 
 // Real water phase-change constants -- identical to phase_states_headless.rs,
-// see that file's own doc for the full real-value sourcing.
+// see that file's doc for the full real-value sourcing.
 const MELTING_POINT_K: f32 = 273.15;
 const BOILING_POINT_K: f32 = 373.15;
 const FUSION_LATENT_HEAT_J_KG: f32 = 334_000.0;
@@ -125,7 +125,7 @@ const WATER_HEAT_CAPACITY_J_KG_K: f32 = 4182.0;
 // Fix (first milestone of the real
 // solid<->liquid<->gas cycle plan): the demo used to pay only 1/20th of
 // the real latent heats and jump temperature instantly on transition --
-// real, disclosed, but never a genuine closed thermodynamic cycle. Real
+// but never a closed thermodynamic cycle. Real
 // fix: `energy::thermodynamics::enthalpy::chained_state_from_enthalpy`
 // (Voller & Cross 1981 enthalpy method, extended to two consecutive real
 // transitions) tracks enthalpy as the primary thermal state instead, so
@@ -141,7 +141,7 @@ const STEAM_HEAT_CAPACITY_J_KG_K: f32 = 2080.0; // real, NIST steam tables near 
 // real height of `box_size.y*spacing`=10*0.5=5.0, so it spans
 // y in [11.58, 16.58]. The heating plate covers the bottom 40% of that
 // real span (11.58 + 0.4*5.0 = 13.58) -- enough real ice mass sits
-// directly on it to genuinely start melting and subsiding (exposing more
+// directly on it to start melting and subsiding (exposing more
 // ice to the plate as it does, the same way a real ice block melts from
 // a hot surface underneath it), while still leaving real column ABOVE it
 // with no direct heat source -- the real vertical DeltaT this scene
@@ -160,11 +160,11 @@ fn water_phase_chain() -> emerge::thermodynamics::PhaseChainProperties {
     }
 }
 
-/// Simplification, UNCHANGED for melting: a
+/// Known simplification, UNCHANGED for melting: a
 /// particle mid-MELT still shows whichever real phase holds the MAJORITY
 /// of its own latent-heat band (`fraction < 0.5` keeps the colder
-/// identity, `>= 0.5` switches) -- a genuine mushy-solid mechanical model
-/// (partial-melt stiffness softening) is real, separate, still-unscoped
+/// identity, `>= 0.5` switches) -- a mushy-solid mechanical model
+/// (partial-melt stiffness softening) is separate, still-unscoped
 /// future work, not attempted here. The 0.5 cutoff itself is still a real
 /// coarse-graining choice, not something uniquely derived from physics.
 ///
@@ -173,9 +173,9 @@ fn water_phase_chain() -> emerge::thermodynamics::PhaseChainProperties {
 /// above) is GONE -- it let a particle's own mechanical vapor fraction
 /// (implicit in its density/`J` under whichever pure-phase material held
 /// it) drift completely independent of `fraction` itself, a real,
-/// quantitatively confirmed bug (see `BoilingMixtureMaterial`'s own doc).
+/// quantitatively confirmed bug (see `BoilingMixtureMaterial`'s doc).
 /// Every `PhaseState::Boiling` particle, regardless of `fraction`, now
-/// gets the genuinely mixture-aware `BOILING_ID` -- `fraction`
+/// gets the mixture-aware `BOILING_ID` -- `fraction`
 /// itself still drives that material's own mechanical response directly
 /// (via `Particle::friction_hardening`, written every substep below), so
 /// there is no longer a discrete threshold to cross mid-band at all.
@@ -198,11 +198,11 @@ fn material_id_for_phase_state(state: emerge::thermodynamics::PhaseState) -> u32
 
 // DERIVED ice stiffness -- the previous
 // value (5.0e5 Pa) was carried over VERBATIM from phase_states_headless.rs,
-// whose own doc says it was "verified working there" -- but that scene uses
+// whose doc says it was "verified working there" -- but that scene uses
 // ZERO gravity by explicit design (isolates the thermal cycle from settling
 // dynamics), so it has no real impact/fall velocities to resist at all. THIS
 // scene deliberately adds real gravity for real settling/chimney dynamics
-// (see make_sim's own doc), and never re-derived the stiffness for that.
+// (see make_sim's doc), and never re-derived the stiffness for that.
 // Exact same bug class as the water EOS fix just above/before this: a constant proven fine for a less-demanding sibling scene,
 // silently insufficient for a more demanding one.
 //
@@ -215,7 +215,7 @@ fn material_id_for_phase_state(state: emerge::thermodynamics::PhaseState) -> u32
 // Monaghan 1994's stiffness-margin rule, generalized from fluids to an
 // elastic solid's own wave speed): `E = rho*(10*v_max)^2 = 917*180^2 =
 // 2.971e7 Pa` -- a derived correction (~59x stiffer), still ~303x
-// softer than real ice (E=9.0 GPa, RankineMaterial::ice's own doc), the
+// softer than real ice (E=9.0 GPa, RankineMaterial::ice's doc), the
 // same category of practical/CFL compromise as the ORIGINAL 253x reduction
 // -- just actually re-derived for this scene's real dynamics instead of
 // inherited from one that never had any.
@@ -225,7 +225,7 @@ const ICE_YOUNG_MODULUS_SCALED_PA: f32 = 2.971e7;
 // visibly SQUASHED under its own weight, standing
 // still, no impact involved. `RankineMaterial::ice()` computes tensile
 // strength as a FIXED RATIO of whatever `young_modulus` it's given
-// (`E * 1.1e-4`, see that function's own doc -- a correctly-derived
+// (`E * 1.1e-4`, see that function's doc -- a correctly-derived
 // ratio, but calibrated for the REAL, unscaled E=9.0 GPa, where it lands
 // exactly on the real cited range: 9.0e9*1.1e-4 = 0.99 MPa, matching
 // Petrovic 2003's 0.7-3.1 MPa). Passing the numerically-practical, SCALED
@@ -239,7 +239,7 @@ const ICE_YOUNG_MODULUS_SCALED_PA: f32 = 2.971e7;
 // before any impact. Fix: compute tensile strength from the REAL,
 // UNSCALED E, independent of whatever E is used for the elastic response,
 // and override it via struct-update syntax (the same pattern this
-// preset's own doc already prescribes for `elastic_viscosity`). Verified:
+// preset's doc already prescribes for `elastic_viscosity`). Verified:
 // 990,000 Pa gives a 22x margin over the real self-weight stress.
 const ICE_TENSILE_STRENGTH_REAL_PA: f32 = 9.0e9 * 1.1e-4;
 
@@ -252,14 +252,14 @@ const ICE_RHO_KG_M3: f32 = 917.0;
 /// EFFECTIVE reference (external review's own
 /// correction to an earlier overclaiming doc here) for steam buoyancy once
 /// no real water/boiling-mixture neighbor is left nearby -- see the
-/// buoyancy loop's own doc for why this exists. Honest framing, stated
+/// buoyancy loop's doc for why this exists. Honest framing, stated
 /// plainly rather than implied: this is `~333 kg/m^3`, NOT real ambient
 /// air's own SI density (~1.2 kg/m^3) -- only the well-known,
 /// directly-checkable RATIO between standard ambient air (~1.204 kg/m^3,
 /// sea level, ~20C) and real saturated steam at 100C (~0.598 kg/m^3, air
 /// ~2.01x denser, standard atmospheric reference values e.g. NIST/ISA) is
 /// preserved, applied to THIS demo's own compressed `STEAM_RHO_KG_M3`
-/// scale (see that constant's own doc) rather than real steam's density.
+/// scale (see that constant's doc) rather than real steam's density.
 /// An EFFECTIVE ambient-medium model, not a real one: no actual air exists
 /// in this scene to receive the opposite momentum, entrain, or mix with
 /// the rising steam -- this constant only sets the ONE-SIDED force a steam
@@ -281,7 +281,7 @@ const AMBIENT_AIR_RHO_KG_M3: f32 = STEAM_RHO_KG_M3 * 2.0;
 // resists, and once it finally does, the "spring" has stored far more energy
 // than it should have. Standard weakly-compressible rule (Monaghan 1994;
 // Becker & Teschner 2007, both already cited in `NewtonianFluidMaterial::
-// weakly_compressible`'s own doc): `c_ref = 10 * v_max`, limiting density
+// weakly_compressible`'s doc): `c_ref = 10 * v_max`, limiting density
 // variation to ~1%. `v_max` derived from Torricelli for THIS scene's real
 // geometry (free-fall from the ice column's own top, `box_center.y +
 // box_size.y*spacing*0.5` = 14.08+2.5 = 16.58m above the floor at y=0) --
@@ -293,7 +293,7 @@ const AMBIENT_AIR_RHO_KG_M3: f32 = STEAM_RHO_KG_M3 * 2.0;
 const WATER_C_REF_M_S: f32 = 180.0;
 
 // Model choice: the mixture band's own effective acoustic
-// speed -- see `cavitating_eos`'s own module doc ("parameter honesty")
+// speed -- see `cavitating_eos`'s module doc ("parameter honesty")
 // for why this is NOT a fixed water property, just this demo's own choice
 // (same value `real_test_params()` uses, for the same reason above).
 const WATER_EOS_C_MIN_M_S: f32 = 1.0;
@@ -332,7 +332,7 @@ fn make_sim() -> (
         // non-owning branch), and the only other guard,
         // `assert_owned_deformation_state`, runs once per FRAME (substep 0
         // only) and panics rather than repairs. That's exactly the
-        // documented failure class this flag's own doc names: "many
+        // documented failure class this flag's doc names: "many
         // individually-small, consistently-signed changes... can walk J
         // past the assert's absolute [j_min, j_max] band over the course of
         // a frame's ~150 substeps without any single step ever looking
@@ -340,7 +340,7 @@ fn make_sim() -> (
         // volume_ratio ceiling over exactly that many substeps, fps
         // collapsing in lockstep, ending in a silent crash (NaN reaching
         // the renderer before the next frame's assert could ever catch it).
-        // This is real, general, already-tested machinery (built
+        // This is general, already-tested machinery (built
         //, see `SimConfig::fluid_step_retry_enabled`'s own
         // doc), not a new bandaid -- this demo just never turned it on. The
         // one documented caveat (rollback doesn't restore rods/grains/a
@@ -355,7 +355,7 @@ fn make_sim() -> (
 
     // Real Kelvin-Voigt damping (Bentley & Kohnen 1976 / Peters et al. 2012
     // cited Q for cold ice -- see `RankineMaterial::elastic_viscosity`'s and
-    // `q_factor_elastic_viscosity_pa_s`'s own docs): without this, ice has
+    // `q_factor_elastic_viscosity_pa_s`'s docs): without this, ice has
     // NO energy dissipation below its fracture threshold and bounces near-
     // elastically off the ground under this scene's own real gravity --
     // confirmed, the "bounces and breaks a little" hybrid.
@@ -397,7 +397,7 @@ fn make_sim() -> (
     };
     let water = {
         // Upgrade (external review's own 7-step
-        // production-closure order): water now genuinely responds to its
+        // production-closure order): water now responds to its
         // OWN live temperature instead of one fixed reference -- the real
         // point of the whole T-dependent closure. `MELTING_POINT_K`
         // is the natural `t_min_k`: the coldest real liquid-water
@@ -405,7 +405,7 @@ fn make_sim() -> (
         // its own real `t_max_k` internally (`t_liquid_closure_max`, just
         // below the true boiling point) and picks its own node count by
         // real measured interpolation error -- see `CavitatingEosTable`'s
-        // own doc, nothing here to size by hand.
+        // doc, nothing here to size by hand.
         let table = CavitatingEosTable::build(
             WATER_RHO_KG_M3,
             WATER_C_REF_M_S,
@@ -415,8 +415,8 @@ fn make_sim() -> (
             WATER_EOS_C_MIN_M_S,
             MELTING_POINT_K,
         );
-        // Choice (not an arbitrary flat number -- see
-        // `CavitatingFluidMaterial::volume_ratio_max`'s own doc): full
+        // Known choice (not an arbitrary flat number -- see
+        // `CavitatingFluidMaterial::volume_ratio_max`'s doc): full
         // internal vaporization corresponds to `J~=rho_l_ref/rho_v_ref=6.0`
         // for this scene's own reference densities; this demo's own
         // discrete enthalpy-driven swap to `STEAM_ID` is expected to fire
@@ -424,12 +424,12 @@ fn make_sim() -> (
         // with headroom past it.
         CavitatingFluidMaterial::new(table, config.dx_meters, 1.0e-3, 0.5, 8.0)
     };
-    // Genuinely mid-boil mixture material (external
+    // Mid-boil mixture material (external
     // review's own "minimum honest enthalpy->mechanical" fix) -- built
     // from `water`'s own table, so `BOILING_ID`'s liquid-side reference
-    // matches `WATER_ID`'s exactly (real, guaranteed continuity at the
+    // matches `WATER_ID`'s exactly (guaranteed continuity at the
     // `x=0` handoff, not just intended -- see `BoilingMixtureMaterial::
-    // from_table`'s own doc). Same real `dx_meters`/`volume_ratio_max=8.0`
+    // from_table`'s doc). Same real `dx_meters`/`volume_ratio_max=8.0`
     // as `water` -- full vaporization's own real equilibrium `J` is
     // `rho_l_ref/rho_v_ref=6.0` (WATER_RHO_KG_M3/STEAM_RHO_KG_M3), so the
     // same headroom already sized for `water` covers this material too.
@@ -455,7 +455,7 @@ fn make_sim() -> (
         }
     };
 
-    // Limitation: spatial `ThermalDiffusion`
+    // Known limitation: spatial `ThermalDiffusion`
     // (Fourier conduction between neighboring particles) directly mutates
     // `temperature`, which now conflicts with `enthalpy` being the sole
     // authoritative thermal state -- running both would let spatial
@@ -463,7 +463,7 @@ fn make_sim() -> (
     // plateau the enthalpy state says it should still be on. Disabled here
     // rather than left half-correct; folding spatial conduction INTO the
     // enthalpy update (diffusing `m*h`, not `T`, exactly Voller-Cross's own
-    // real method) is real, separate follow-up work, not silently dropped.
+    // real method) is separate follow-up work, not silently dropped.
 
     // Real "chimney" geometry: narrow column, spawned low in a tall domain --
     // real gravity keeps it from spreading sideways, and there's real room
@@ -495,7 +495,7 @@ fn make_sim() -> (
         // declare this), and only SlipBoundary declares itself compatible
         // with that -- FrictionBoundary's post-G2P particle mutation isn't
         // a declared fluid traction/no-penetration condition (see
-        // BoundaryCondition::is_strict_wc_mpm_fluid_compatible's own doc,
+        // BoundaryCondition::is_strict_wc_mpm_fluid_compatible's doc,
         // conservative default false). Confirmed: FrictionBoundary
         // panicked immediately on startup.
         .with_boundary(Box::new(SlipBoundary::new(config.boundary_thickness)));
@@ -515,9 +515,9 @@ fn make_sim() -> (
     // triggered velocity spike (65+ grid-units/s within ~1s of melting):
     // `mass_override` above (`mass_for`) assumes every ice particle has the
     // SAME nominal volume (`spacing^2`), but the spawn's own volume
-    // measurement (real, correct for a solid with no analytical rest
+    // measurement (correct for a solid with no analytical rest
     // volume -- see
-    // `fluid.rs`'s own doc on why STRICT fluids override this instead)
+    // `fluid.rs`'s doc on why STRICT fluids override this instead)
     // measures each particle's REAL volume via a kernel-density estimate,
     // which is legitimately LARGER for particles near the ice block's own
     // free surface (fewer neighbors within the kernel = a lower local
@@ -533,7 +533,7 @@ fn make_sim() -> (
     // particle. Fix: make mass consistent with the REAL, already-
     // measured volume for every ice particle, not a nominal one -- after
     // this, the same live trace showed J landing at a physically sane
-    // ~1.09 (ice genuinely occupies ~9% more volume than the same mass of
+    // ~1.09 (ice occupies ~9% more volume than the same mass of
     // water, matching 1000/917 exactly) instead of 1.745.
     for i in 0..solver.particles().len() {
         let particles = solver.particles_mut();
@@ -617,7 +617,7 @@ fn read_full_frame_rgba(
 
 /// Capture aid: headless-friendly GIF/frame
 /// export for the funding dossiers, opt-in via `PHASE_STATES_CAPTURE_DIR`
-/// (see `State::new`'s own doc for the full env-var contract) -- zero cost,
+/// (see `State::new`'s doc for the full env-var contract) -- zero cost,
 /// zero behavior change for every normal run. Renders into a SEPARATE,
 /// dedicated offscreen texture (not the live swapchain -- surface textures
 /// aren't guaranteed `COPY_SRC`-capable across backends) with real
@@ -626,7 +626,7 @@ fn read_full_frame_rgba(
 /// (already a present tool on this machine, not bundled here) reads
 /// ONE concatenated stream, not a numbered image sequence (that's the
 /// `image2` demuxer's own convention, a distinction found -- an earlier version of this wrote numbered per-frame files and
-/// `-f rawvideo` genuinely could not read them without a separate manual
+/// `-f rawvideo` could not read them without a separate manual
 /// concatenation step first).
 struct CaptureState {
     file: std::fs::File,
@@ -686,7 +686,7 @@ struct State {
     fps_frames: u64,
     last_fps: f32,
     /// Real per-particle enthalpy state -- see `water_phase_
-    /// chain`'s own doc. The single authoritative thermal state;
+    /// chain`'s doc. The single authoritative thermal state;
     /// `particles.temperature` is DERIVED from this every frame, not the
     /// other way around.
     enthalpy: Vec<f32>,
@@ -696,9 +696,9 @@ struct State {
     steam_material: IdealGasMaterial,
     /// TEMPORARY diagnostic: which water particle held `detF`
     /// max last sample, to check whether the live drift is one persisting
-    /// particle or a rotating cast -- see the tracking block's own doc.
+    /// particle or a rotating cast -- see the tracking block's doc.
     water_jmax_prev_idx: Option<usize>,
-    /// Capture aid -- see `CaptureState`'s own doc. `None`
+    /// Capture aid -- see `CaptureState`'s doc. `None`
     /// (default, every normal run) unless `PHASE_STATES_CAPTURE_DIR` is set.
     capture: Option<CaptureState>,
 }
@@ -751,7 +751,7 @@ impl State {
         // self-terminating, non-interactive capture run, no manual
         // intervention needed. Writes ONE continuous raw RGBA8 stream
         // (`frames.raw`, matching `ffmpeg -f rawvideo`'s own real
-        // single-stream contract, see `CaptureState`'s own doc) plus one
+        // single-stream contract, see `CaptureState`'s doc) plus one
         // `format.txt` sidecar recording the real detected pixel
         // format/size, since the swapchain's own format is picked
         // dynamically (`fmt` above) and ffmpeg needs to be told the exact
@@ -891,7 +891,7 @@ impl State {
             // entirely, not a transient lag. Root cause (confirmed by
             // reading, not guessed): the per-particle heat-exchange loop
             // below only applies to particles with `x.y <=
-            // HEATING_PLATE_TOP_Y` (2026-08-29's own real, fix
+            // HEATING_PLATE_TOP_Y` (2026-08-29's own fix
             // for enabling convection -- a uniform, spatially-blind heat
             // source gives zero vertical DeltaT, hence zero Rayleigh
             // number, hence no real convection possible at all). At real
@@ -909,8 +909,8 @@ impl State {
             // momentum OR heat with) -- a real ambient-medium
             // representation would fix both symptoms at once, not
             // attempted here. Reverted to the original 0.01 default with
-            // this real, measured reason on record -- see
-            // `PHASE_STATES_AUTO_CYCLE_PERIOD_S`'s own doc for how to
+            // this measured reason on record -- see
+            // `PHASE_STATES_AUTO_CYCLE_PERIOD_S`'s doc for how to
             // reproduce this finding directly.
             gravity_fraction: script.as_ref().map_or(0.01, |s| s.gravity(0.01)),
             cursor_pos: [0.0; 2],
@@ -963,7 +963,7 @@ impl State {
         self.sim.set_gravity(live_gravity);
 
         // Simple proportional heater/cooler driving toward the
-        // slider's own target -- see HEAT_GAIN's own doc.
+        // slider's own target -- see HEAT_GAIN's doc.
         // Temporary verification aid: drives the SAME
         // real target-temperature slider programmatically instead of
         // requiring a live human drag, so the gas bulk-viscosity fix can be
@@ -990,7 +990,7 @@ impl State {
         // 80K/s rate cap from frame one either way). This ramps the target
         // itself at a deliberate-but-real human pace instead, to test
         // whether the still-open compression cascade after the (now-fixed)
-        // melt-transition bug is a genuine engine issue or an artifact of
+        // melt-transition bug is a engine issue or an artifact of
         // instant, unrealistic heating.
         if let Ok(rate) = std::env::var("PHASE_STATES_REALISTIC_HEAT_RATE_K_PER_S")
             && let Ok(ramp_rate) = rate.parse::<f32>()
@@ -1014,7 +1014,7 @@ impl State {
         // whether `gravity_fraction=1.0` could become this demo's own
         // default through repeated full phase cycles (ice<->water<->
         // boiling<->steam, both directions) -- measured result: it
-        // FAILS at real gravity (see `gravity_fraction`'s own doc above for
+        // FAILS at real gravity (see `gravity_fraction`'s doc above for
         // the exact mechanism found), so the default stayed at 0.01.
         // Kept as a real reproduction tool for that finding (e.g. combined
         // with `PHASE_STATES_GRAVITY_FRACTION=1.0` to see the freeze
@@ -1052,7 +1052,7 @@ impl State {
         // (`target_temperature`) at a bounded rate -- real thermal
         // inertia, same proportional-controller form as before, just
         // driven off the plate's own state now instead of (wrongly) the
-        // population's global average. See `plate_temperature`'s own doc
+        // population's global average. See `plate_temperature`'s doc
         // for the real bug this fixes (an already-overheated particle
         // used to keep receiving positive heat as long as the GLOBAL
         // average stayed under target).
@@ -1074,7 +1074,7 @@ impl State {
         // controller still targets a K/s rate (the same intuitive slider
         // as before), but now applies it as a real ENERGY rate
         // (`dH = cp*rate*dt`), not a direct temperature increment --
-        // this is what makes a genuine plateau happen at each real
+        // this is what makes a plateau happen at each real
         // transition: the same real energy keeps flowing in during a
         // plateau, it just raises `phase_fraction` instead of `T`, exactly
         // like a real heating element under a pot of already-boiling
@@ -1176,7 +1176,7 @@ impl State {
         }
 
         // Real Archimedes buoyancy (same formula as BuoyancyField, see that
-        // struct's own doc), applied ONLY to steam -- bug
+        // struct's doc), applied ONLY to steam -- bug
         // fix: applying this to every particle
         // unconditionally gave the STARTING ice block (rho=917, slightly
         // less than the water reference 1000) a net upward nudge from
@@ -1198,7 +1198,7 @@ impl State {
             // contrast against an EFFECTIVE reference medium --
             // submerged-body-in-water when real water/boiling-mixture
             // neighbors are still nearby, an effective ambient-air stand-in
-            // once they're not (see `AMBIENT_AIR_RHO_KG_M3`'s own doc for
+            // once they're not (see `AMBIENT_AIR_RHO_KG_M3`'s doc for
             // exactly what that stand-in is and is not). Confirmed-live bug
             // this original gate fixed: applying the WATER-
             // relative formula unconditionally kept targeting a real,
@@ -1213,11 +1213,11 @@ impl State {
             // real headless run, buoyancy gate cutting scene-wide from that
             // frame on) -- structural, not a transient. This closes
             // that specific demo-visible symptom (a fully-vaporized steam
-            // parcel now keeps a genuinely nonzero, much weaker thermal
+            // parcel now keeps a nonzero, much weaker thermal
             // lift instead of freezing in place), but is honestly an
             // EFFECTIVE DEMO CLOSURE, not real simulated ambient air --
             // blocked on a real surrounding-medium representation (see
-            // `AMBIENT_AIR_RHO_KG_M3`'s own doc). Computed via an immutable
+            // `AMBIENT_AIR_RHO_KG_M3`'s doc). Computed via an immutable
             // pass BEFORE acquiring the
             // mutable particle borrow below (`count_near` needs
             // `&Simulation`) -- one entry per particle (0 for anything
@@ -1226,7 +1226,7 @@ impl State {
             const BUOYANCY_NEIGHBOR_RADIUS: f32 = 3.0;
             // Fix: counts BOILING_ID neighbors
             // too, not just WATER_ID -- a steam particle rising directly out
-            // of a genuinely mid-boil mixture (real, common now that
+            // of a mid-boil mixture (common now that
             // `BOILING_ID` exists) is still surrounded by a real condensed
             // medium this gate's own Archimedes formula assumes; counting
             // only pure liquid would undercount right at a real boiling
@@ -1297,7 +1297,7 @@ impl State {
                 if particles.material_id[i] != STEAM_ID {
                     continue;
                 }
-                // Real medium selection -- see this block's own doc above:
+                // Real medium selection -- see this block's doc above:
                 // submerged-in-water Archimedes while real condensed-phase
                 // neighbors remain, ambient-air Archimedes once they don't.
                 // Never zero: a steam particle always has SOME real medium
@@ -1367,7 +1367,7 @@ impl State {
             }
         }
 
-        // Real cursor push/pull -- same real, already-proven mechanism
+        // Real cursor push/pull -- same already-proven mechanism
         // basic_snow.rs/basic_fluids.rs already use (a normal velocity-space
         // impulse, not restricted by any of the strict-WC-MPM-fluid checks
         // above -- those only gate pinning/contact/mixture/sleep/boundary/
@@ -1419,7 +1419,7 @@ impl State {
         // |off-diagonal| of F split by material: fluid/gas materials
         // unconditionally re-diagonalize F to a pure isotropic scale every
         // substep (`update_particle`, confirmed by direct code read), so a
-        // nonzero water/steam value here would be real, hard evidence of an
+        // nonzero water/steam value here would be hard evidence of an
         // engine bug -- a zero value would mean the reported "rotation" is
         // real bulk circulation (gravity+buoyancy+cursor), not a per-
         // particle rendering artifact.
@@ -1460,13 +1460,13 @@ impl State {
             // Diagnostic: direct user correction -- the
             // deformation-gradient offdiag check above (proven zero)
             // only rules out a particle's OWN shape twisting; it says
-            // nothing about the velocity FIELD genuinely swirling as a
+            // nothing about the velocity FIELD swirling as a
             // group, which is a distinct quantity (vorticity, the
             // antisymmetric half of the velocity gradient -- divergence,
             // tracked above via trace(C), is the symmetric half). A rising,
             // expanding parcel creating real vorticity around itself is
             // correct physics in reality too (a real bubble wake), so this
-            // is a genuine open question, not an assumed bug: is what looks
+            // is a open question, not an assumed bug: is what looks
             // like "rotation" at liftoff real fluid vorticity, or the visual
             // signature of several particles being ejected in different
             // directions from the same crowded spot at once (the real
@@ -1587,7 +1587,7 @@ impl State {
             // engaged there; that material (and its floor) is gone from
             // this demo now (see this file's own top doc), so the real
             // question it can still answer is whether this same particle
-            // is genuinely under real tension (`pressure_gauge<0`) --
+            // is under real tension (`pressure_gauge<0`) --
             // exactly the state the cavitation EOS's own mixture/vapor
             // branches exist to handle correctly instead of flooring.
             if let Some((max_idx, max_j)) = particles
@@ -1642,7 +1642,7 @@ impl State {
             // `BoilingMixtureMaterial`'s own core claim -- a genuinely
             // mid-boil particle's mechanical `J` should track the real
             // mass-fraction equilibrium `J_eq(x)=1+(rho_l_ref/rho_v_ref-1)*x`
-            // this material's own doc derives, not run free the way the
+            // this material's doc derives, not run free the way the
             // old bug let it (the live symptom this whole fix answers:
             // `J=5.988` at `x_H<0.5`, i.e. `J` nearly at the FULL-vapor
             // equilibrium while barely a third boiled). `J/J_eq->1` here is
@@ -1766,7 +1766,7 @@ impl State {
             }
             // TEMPORARY diagnostic: direct instrumentation
             // (`EMERGE_CFL_DIAGNOSE=2`, see `cfl::diagnose_worst_particle_
-            // cfl_term`'s own doc) found particle #15 specifically is the
+            // cfl_term`'s doc) found particle #15 specifically is the
             // globally-worst-constrained particle in ~66% of 15123 real
             // samples -- not a diffuse steam-population effect, one
             // particular particle in an escalating runaway. Tracking its
@@ -1791,7 +1791,7 @@ impl State {
         // absolute, inverts the real IAPWS-IF97 Region 4 saturation curve
         // to get that pressure's own saturation temperature
         // (`water_saturation_temperature_from_pressure_k`, see that
-        // function's own doc), and reports `delta_T_sat = T_sat(p_abs) -
+        // function's doc), and reports `delta_T_sat = T_sat(p_abs) -
         // BOILING_POINT_K` as median/p10/p90 AND sign -- never just
         // `max(J)` the way the single-particle trace does, per that
         // review's own explicit instruction. Also bins by depth (shallow/
@@ -1807,7 +1807,7 @@ impl State {
         // /vaporization_latent_heat` -- the vapor-quality change this
         // pressure residual WOULD cause if mechanical and thermal states
         // were coupled, without actually coupling them (this material
-        // stays one-directional; see its own module doc). With this
+        // stays one-directional; see its module doc). With this
         // engine's real constants (`WATER_HEAT_CAPACITY_J_KG_K=4182`,
         // `VAPORIZATION_LATENT_HEAT_J_KG=2_257_000`), `epsilon_x_equiv
         // ~= 0.00185/K` -- 1K of `delta_T_sat` is ~0.185% quality, 10K is
@@ -1971,7 +1971,7 @@ impl State {
         self.renderer
             .render(&self.device, &self.queue, self.sim.particles(), &view, true);
 
-        // Capture aid -- see `CaptureState`'s own doc.
+        // Capture aid -- see `CaptureState`'s doc.
         // Renders a SECOND time into the dedicated offscreen capture
         // texture (not the swapchain view above) so the readback below has
         // a real `COPY_SRC`-capable source. Self-terminates once

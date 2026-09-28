@@ -11,7 +11,7 @@
 //! materials (catches a wrong lambda/mu wiring or an accidental extra term,
 //! which a pure formula re-derivation wouldn't catch).
 //!
-//! **Scope limit, not swept under the rug**: this covers
+//! **Known scope limit, not swept under the rug**: this covers
 //! only the ELASTIC branch (stress as a function of F on its own). The
 //! actual Stage 3 target (DruckerPrager sand's real-time problem) applies a
 //! PLASTIC return-mapping to F first (`update_particle`) -- the derivative

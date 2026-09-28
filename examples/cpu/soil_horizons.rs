@@ -22,7 +22,7 @@ mod gui_common;
 /// not a soil-horizons bug (root-caused and fixed: `eos_power=7` was the
 /// near-incompressible WATER value applied to a 40%-compressible preset, combined
 /// with a hardening-scale floor that let dilation soften the material below its own
-/// baseline stiffness -- a genuine unbounded positive feedback). Verified settling cleanly at this file's own
+/// baseline stiffness -- a unbounded positive feedback). Verified settling cleanly at this file's own
 /// `young_modulus=1200` before switching back -- the temporary `DruckerPragerMaterial
 /// ::cohesionless` substitution is no longer needed.
 ///
@@ -464,7 +464,7 @@ impl State {
         // Real sag/absorption report, printed once right as the foot lifts --
         // compares the settled height AFTER release against both the original
         // baseline and the deepest point reached under load, so "how much
-        // recovered" and "how much stayed sunk" are both real, measured numbers.
+        // recovered" and "how much stayed sunk" are both measured numbers.
         if self.was_pressing && !self.pressing {
             if let Some(baseline) = self.press_baseline_height {
                 let recovered = self.surface_height_near(press_x);
