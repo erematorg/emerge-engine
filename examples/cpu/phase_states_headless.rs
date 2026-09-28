@@ -219,10 +219,8 @@ fn main() {
                 ICE_QUALITY_FACTOR_Q,
                 ICE_Q_REFERENCE_FREQUENCY_HZ,
             );
-            // Fix: raw SI Pa.s assigned
-            // directly, no SimConfig conversion -- see
-            // `q_factor_elastic_viscosity_pa_s`'s own doc for why the old
-            // `visc_from_si_physical` wrapper here was ~917x too weak.
+            // Raw SI Pa.s, unconverted, to match `ice()`'s raw lambda/mu
+            // (see `q_factor_elastic_viscosity_pa_s`).
             RankineMaterial {
                 elastic_viscosity: elastic_viscosity_pa_s,
                 ..RankineMaterial::ice(ICE_YOUNG_MODULUS_SCALED_PA, 0.20)

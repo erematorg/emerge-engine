@@ -610,10 +610,10 @@ fn make_sim_data(
     // now. `fluid.rs`'s own stress law (`stress += eff_viscosity *
     // strain_dev`, strain rate in 1/s grid-time) needs `eff_viscosity` in
     // grid units, and this engine already has the dimensionally-correct
-    // conversion for exactly this (`SimConfig::visc_from_si_physical`,
+    // conversion for exactly this (`SimConfig::visc_from_si`,
     // `eta_SI/(rho*dx^2)`, doc'd against this exact consumption pattern).
     // Must pair with the SAME density-normalized family `pressure_floor`
-    // below already uses (`stress_from_si_physical`) -- mixing raw and
+    // below already uses (`stress_from_si`) -- mixing raw and
     // density-normalized conventions in the same stress tensor is wrong
     // (see `q_factor_elastic_viscosity_pa_s`'s own doc for a prior
     // instance of exactly that mistake, ~917x error, a different material).
@@ -624,7 +624,7 @@ fn make_sim_data(
     const WATER_DYNAMIC_VISCOSITY_PA_S: f32 = 1.0e-3;
     const WATER_RHO_SI_KG_M3_FOR_VISC: f32 = 1000.0;
     let water_dynamic_viscosity =
-        config.visc_from_si_physical(WATER_DYNAMIC_VISCOSITY_PA_S, WATER_RHO_SI_KG_M3_FOR_VISC);
+        config.visc_from_si(WATER_DYNAMIC_VISCOSITY_PA_S, WATER_RHO_SI_KG_M3_FOR_VISC);
     let mut water = NewtonianFluidMaterial::new(
         WATER_RHO_GRID,
         water_dynamic_viscosity,
@@ -663,7 +663,7 @@ fn make_sim_data(
     // just above, which IS properly SI-derived in this same file. Real
     // cavitation onset for water in practice (dissolved-gas nucleation, the
     // standard engineering figure) is ~-0.1 MPa = -100,000 Pa gauge.
-    // Converted through `stress_from_si_physical` (the SAME conversion
+    // Converted through `stress_from_si` (the SAME conversion
     // `eos_stiffness` itself already uses), that lands orders of magnitude
     // more negative than this demo's own derated `eos_stiffness` -- real
     // water, properly scaled, essentially never cavitates from ordinary
@@ -676,8 +676,7 @@ fn make_sim_data(
     // (healthy) at every depth band through a full 2000-frame run.
     const REAL_CAVITATION_PRESSURE_PA: f32 = -100_000.0;
     const WATER_RHO_SI_KG_M3: f32 = 1000.0;
-    water.pressure_floor =
-        config.stress_from_si_physical(REAL_CAVITATION_PRESSURE_PA, WATER_RHO_SI_KG_M3);
+    water.pressure_floor = config.stress_from_si(REAL_CAVITATION_PRESSURE_PA, WATER_RHO_SI_KG_M3);
     // REAL FIX -- root cause of the splash disintegrating into
     // permanently scattered droplets, found bisecting directly against a
     // known-good historical build (`b8b13cc`) on request.
@@ -712,7 +711,7 @@ fn make_sim_data(
     // resolving approximation like this one -- the same "the grid IS the
     // resolution limit" reasoning `fluid_near_wall_cfl_scale` and the
     // pressure_floor fix above both already rely on. Converted through the
-    // SAME `stress_from_si_physical` pipeline as everything else in this
+    // SAME `stress_from_si` pipeline as everything else in this
     // file.
     // TESTED at R=dx_meters (the upper-bound length scale
     // derivation): surface_tension_coeff=72.8 caused J to hit the 2.0 clamp
