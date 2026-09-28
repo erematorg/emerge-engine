@@ -485,6 +485,9 @@ impl MaterialModel for RankineMaterial {
     fn params(&self) -> MaterialParams {
         MaterialParams {
             model: ConstitutiveModel::Rankine as u32,
+            // Contact sizes particles from it (see `MaterialModel::rest_density`);
+            // 0 = unknown. No solid stress branch reads this slot.
+            rest_density: self.rest_density.unwrap_or(0.0),
             lambda: self.lambda,
             mu: self.mu,
             // tensile_strength → hardening_exponent slot (union layout, CPU-only plasticity)
