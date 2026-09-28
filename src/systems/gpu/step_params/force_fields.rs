@@ -1,5 +1,5 @@
 //! GPU force-field entries -- split out of `step_params.rs`, see that module's
-//! own doc comment for the full file map.
+//! doc comment for the full file map.
 
 /// Maximum number of active GPU force-field entries per frame.
 /// Must match `MAX_FORCE_FIELDS` in `force_fields.wgsl`.

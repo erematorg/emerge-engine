@@ -1,8 +1,5 @@
-//! Electromagnetics -- the Energy half of `electromagnetics::`.
-//!
-//! Split into a folder (was one 637-line file) so each real,
-//! physically distinct piece gets its own home instead of growing inside a
-//! single flat file as lightning/dielectric-breakdown work builds out:
+//! Electromagnetics -- the Energy half of `electromagnetics::`, one file per
+//! physically distinct piece:
 //!
 //! - `wave.rs` -- `ElectromagneticWave` (plane-wave E/B fields), optical
 //!   `MaterialProperties` (permittivity, permeability, conductivity,
@@ -14,9 +11,9 @@
 //!   dielectric-breakdown model (lightning-leader growth) built on top of
 //!   `potential_field`
 //!
-//! Point-charge/current force-application math is `forces::electromagnetics`
-//! instead -- see this crate's own domain-taxonomy doc (`energy::` owns
-//! radiative/field energy transfer, `forces::` owns force application).
+//! Point-charge/current force math is `forces::electromagnetics` (`energy::`
+//! owns radiative/field energy transfer, `forces::` owns force
+//! application).
 
 pub mod leader;
 pub mod potential_field;

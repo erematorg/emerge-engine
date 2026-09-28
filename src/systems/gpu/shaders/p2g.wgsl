@@ -52,10 +52,9 @@ struct MaterialParams {
     bulk_viscosity:          f32,
     surface_tension_coeff:   f32,
     cohesion_coeff:          f32,
-    // GPU/CPU parity fix -- see Rust MaterialParams's own doc.
     // 1u = this material derives density/volume analytically from its own
-    // clamped F (matches CPU's `owns_deformation_volume_state()`), 0u =
-    // unused by this material.
+    // clamped F (CPU `owns_deformation_volume_state()`, see the Rust
+    // `MaterialParams`), 0u = unused by this material.
     owns_deformation_volume_state: u32,
     _pad0: u32,
     _pad1: u32,
@@ -84,28 +83,18 @@ const BSPLINE_OUTER_SCALE:  f32 = 0.5;
 const CELL_CENTER_OFFSET:   f32 = 0.5;
 const NUM_FLOOR:            f32 = 1e-6;
 
-// Restored (see the fluid-branch shock-viscosity comment
-// below for the full story): a simple magnitude-based finiteness
-// check -- `abs(NaN) <= X` is false under IEEE754 comparison rules, so this
-// correctly rejects NaN too, not just +-inf.
+// Magnitude-based finiteness check: `abs(NaN) <= X` is false under IEEE 754,
+// so NaN is rejected as well as +-inf.
 fn finite_scalar(value: f32) -> bool {
     return abs(value) <= 3.4e38;
 }
 
-// Mirrors `utils::fast_pow` (Rust, CPU) exactly: for a WHOLE-numbered
-// exponent, exponentiation by squaring (repeated multiplication) instead of
-// WGSL's built-in `pow()`, which always evaluates as `exp2(e*log2(x))` even
-// for integer exponents -- measurably LESS precise than direct
-// multiplication for x near 1.0, a confirmed (not theoretical) GPU
-// numerics gap found by a real CPU/GPU parity test: at
-// eos_power=4.0 (shock-viscosity term needs eos_power-1.0=3.0), plain
-// `pow()` gave a velocity mismatch of 0.042 against a 2e-3 tolerance, an
-// order of magnitude over -- no prior test had ever checked tight CPU/GPU
-// numeric agreement under real compression before this one (the one that
-// would have, `gpu_and_cpu_strict_fluid_match_one_substep`, was already
-// `#[ignore]`d for an unrelated reason). Falls back to `pow()` for
-// non-integer or very large exponents, matching the CPU function's own
-// real fallback rule exactly.
+// Mirrors `utils::fast_pow` (Rust, CPU): for a whole-numbered exponent,
+// exponentiation by squaring instead of WGSL's `pow()`, which evaluates
+// `exp2(e*log2(x))` even for integers and is less precise near x = 1: at
+// eos_power = 4.0 (the shock viscosity takes eos_power - 1.0 = 3.0) `pow()`
+// gave a CPU/GPU velocity mismatch of 0.042 against a 2e-3 tolerance. Falls
+// back to `pow()` for non-integer or very large exponents, as the CPU does.
 fn fast_pow(x: f32, e: f32) -> f32 {
     if abs(fract(e)) > 1.0e-6 || abs(e) >= 32.0 {
         return pow(x, e);
@@ -140,14 +129,12 @@ const MOM_ATOMIC_SCALE:     f32 = 100000.0;
 // 64-material solver cap. material_id >= 16 collides into slot material_id % 16, same
 // convention Renderer::set_optical_params already uses.
 const MAX_RENDER_MATERIAL_SLOTS: u32 = 16u;
-// Multi-field contact (GPU port, first slice) -- must match
-// `step_params::MAX_CONTACT_POINTS_PER_BLOCK` (Rust-side source of truth, sizes the
-// `contact_points` buffer at construction) exactly, same duplicated-constant
-// convention already used for MASS_ATOMIC_SCALE/MOM_ATOMIC_SCALE above. Bucketed per
-// a DEDICATED finer contact-block partition, not per exact node -- see that constant's
-// own doc in step_params.rs for why (a first per-node version OOM'd at high grid_res;
-// a re-partition then split this off from the coarser P2G-sort partition to
-// fix a real scan-to-keep mismatch, see MAX_CONTACT_POINTS_PER_BLOCK's doc).
+// Multi-field contact: must equal `step_params::MAX_CONTACT_POINTS_PER_BLOCK`
+// (the Rust-side value that sizes the `contact_points` buffer), duplicated
+// like MASS_ATOMIC_SCALE/MOM_ATOMIC_SCALE above. Points are bucketed per a
+// dedicated contact-block partition finer than the P2G sort partition, not
+// per node (per node ran out of memory at high grid_res); see that constant's
+// doc in step_params.rs.
 const MAX_POINTS_PER_BLOCK: u32 = 256u;
 // override, not a hardcoded literal -- must match resolve_contact.wgsl's
 // NUM_CONTACT_BLOCKS_PER_DIM exactly, single Rust-side source of truth
@@ -264,24 +251,12 @@ fn kirchhoff(p: Particle, mat: MaterialParams) -> mat2x2<f32> {
 
             // Arrhenius thermal thinning: µ_eff = µ₀·exp(−k·T)
             //
-            // TESTED AND REVERTED: a Smagorinsky (1963) sub-grid
-            // eddy-viscosity addition here (real citation, Lilly 1967's
-            // Cs~0.17-0.2) was tried as a fix for the free-fall velocity-
-            // gradient runaway traced on idx=1994. At the real Cs=0.17 it had
-            // negligible effect (byte-near-identical trajectory). Escalated
-            // diagnostically to Cs=2.0 (real damping effect, still visually
-            // fragmented) then Cs=8.0 -- which caused a SECOND, much worse,
-            // unrelated catastrophic explosion (|v| in the tens of thousands)
-            // even after adding a matching viscous-CFL bound
-            // (`smagorinsky_viscous_dt_bound`, since removed along with this
-            // term -- both were real, correctly-derived code, just didn't
-            // fix the problem): GPU's
-            // CFL scan runs once per FRAME batch (hundreds of substeps share
-            // one dt), so a periodic re-check cannot react fast enough if the
-            // underlying growth compounds within a single batch -- the same
-            // structural latency this whole investigation's growth pattern
-            // exhibits. Real lesson: any fix here needs to act every
-            // substep directly, not depend on a periodic CFL re-scan.
+            // No Smagorinsky (1963) eddy viscosity here: at Lilly 1967's Cs ~
+            // 0.17 it changed nothing, and at Cs = 8.0, even with a matching
+            // viscous CFL bound, it exploded (|v| in the tens of thousands),
+            // because the GPU's CFL scan runs once per frame batch and cannot
+            // react within it. A fix for growth inside a batch has to act every
+            // substep.
             let eff_visc = select(mat.dynamic_viscosity,
                 mat.dynamic_viscosity * exp(-mat.thermal_viscosity_coeff * p.temperature),
                 mat.thermal_viscosity_coeff > 0.0);
@@ -294,15 +269,11 @@ fn kirchhoff(p: Particle, mat: MaterialParams) -> mat2x2<f32> {
                 let dx = dev[0][0]; let dy = dev[1][1]; let dxy = dev[0][1];
                 let shear_rate = sqrt(max(0.5 * (dx*dx + dy*dy + 2.0*dxy*dxy), 0.0));
                 if shear_rate > 1e-4 {
-                    // Regression fix (external review): `dev`
-                    // here is `sym = C+C^T = 2*D`, i.e. already 2*D_dev, same
-                    // as the Newtonian branch below uses directly (`eff_visc *
-                    // dev`) -- the real tensorial Bingham law is
-                    // `2*eta_app*D_dev = eta_app*dev`, not `eta_app*dev*0.5`.
-                    // Pre-fix, this branch gave exactly HALF the real stress,
-                    // and (since the Newtonian branch was always correct)
-                    // produced a real discontinuity right at yield_s -> 0
-                    // instead of converging to it.
+                    // `dev` here is `sym = C+C^T = 2*D`, already 2*D_dev as the
+                    // Newtonian branch below uses it (`eff_visc * dev`): the
+                    // tensorial Bingham law is `2*eta_app*D_dev = eta_app*dev`,
+                    // not `eta_app*dev*0.5` (which halved the stress and broke
+                    // continuity with the Newtonian branch as yield_s -> 0).
                     let eta_app = yield_s / shear_rate + eff_visc;
                     t = t + dev * eta_app;
                 }
@@ -315,29 +286,14 @@ fn kirchhoff(p: Particle, mat: MaterialParams) -> mat2x2<f32> {
                 t = t + mat.bulk_viscosity * (tr_s * 0.5) * I;
             }
 
-            // Sourced (von Neumann & Richtmyer 1950 + Landshoff)
-            // shock-capturing viscosity -- RESTORED. This branch
-            // had it once (weak-shock form, see `finite_scalar`'s own doc
-            // above), but it was silently deleted in commit `7c7991f`
-            // ("consolidate GPU/render backlog") alongside ~480 unrelated
-            // line changes to this same file, never there or
-            // restored since -- every GPU-run fluid scene had zero shock-
-            // capturing viscosity despite `fluid.rs::kirchhoff_stress`'s own
-            // doc still claiming CPU/GPU parity. Ported from the CURRENT,
-            // authoritative CPU formula (`fluid.rs::artificial_bulk_
-            // viscosity` / `utils::von_neumann_richtmyer_q`), NOT the stale
-            // pre-deletion GPU snapshot -- that snapshot still used the
-            // strong-shock Kurapatenko coefficient `(gamma+1)/2`, which the
-            // CPU side has since moved away from after finding it made a
-            // real crash worse (see `fluid.rs`'s own doc: the quadratic
-            // term's contribution must feed into the CFL bound before a
-            // stronger coefficient is safe, real future work).
-            // Gated to compression (div_v<0) only -- real shocks only form
-            // under compression. Uses its OWN `rho = rest_density/J`
-            // (floor-clamped only via `J`'s own definition above), NOT the
-            // ceiling-clamped `rho` this branch's pressure term uses --
-            // matches `von_neumann_richtmyer_q`'s own separate computation
-            // exactly, not an approximation.
+            // Shock-capturing viscosity (von Neumann & Richtmyer 1950 +
+            // Landshoff), ported from the CPU formula
+            // (`fluid.rs::artificial_bulk_viscosity`/
+            // `utils::von_neumann_richtmyer_q`), weak-shock coefficient
+            // `(gamma+1)/4` as there. Gated to compression (div_v < 0). Uses
+            // its own `rho = rest_density/J` (floored only through `J`), not
+            // the ceiling-clamped `rho` of this branch's pressure term, as
+            // `von_neumann_richtmyer_q` does.
             let div_v_true = tr_s * 0.5; // sym = C+Cᵀ = 2D, so div(v) = tr(sym)/2
             if div_v_true < 0.0 {
                 let density_ratio = 1.0 / J;
@@ -364,25 +320,13 @@ fn kirchhoff(p: Particle, mat: MaterialParams) -> mat2x2<f32> {
             return t;
         }
         case 2u: { // NeoHookean -- Simo-Pister vol-dev split
-            // REAL FIX (root-caused via a headless reproduction --
-            // see elastic.rs's `j_min` doc for the full writeup): this used to
-            // hard-zero stress below `NUM_FLOOR` (1e-6), matching CPU's OLD
-            // behavior -- but that defeated the log-barrier's own documented
-            // purpose (diverging restoring stress as J->0) at exactly the
-            // moment it's needed most, letting a body under real (not the
-            // demos' disclosed-weak) gravity compress past that floor and
-            // then NEVER get pushed back out (stress stays permanently zero).
-            // Confirmed: a real NeoHookean body under SimConfig::earth's true
-            // 981-unit gravity collapsed to J=0.000000 and kept compressing
-            // for 190+ more simulated seconds, never recovering -- the long-
-            // standing "gravity too strong" bug. Fix: clamp to `mat.
-            // volume_ratio_min` (real, per-material, same GPU param slot
-            // `ViscoelasticMaterial` already uses for its own `j_min`, default
-            // 0.01 -- NOT the razor-thin NUM_FLOOR) and ALWAYS compute real
-            // stress, never zero -- large-but-finite at the floor, not
-            // exploding (a naive clamp-to-NUM_FLOOR would blow `mu_e/J` up to
-            // `mu_e*1e6`, which is why zero was chosen originally; 0.01 avoids
-            // both failure modes).
+            // J is clamped to `mat.volume_ratio_min` (per material, default
+            // 0.01, the slot `ViscoelasticMaterial` uses for `j_min`) and the
+            // stress is always computed, large but finite at the floor. Zeroing
+            // stress below NUM_FLOOR (1e-6) defeated the log barrier where it is
+            // needed: a NeoHookean body under Earth gravity reached J = 0 and
+            // kept compressing for 190+ s. Clamping at NUM_FLOOR itself would
+            // make `mu_e/J` ~ `mu_e*1e6`. See elastic.rs's `j_min`.
             let j_floor = max(mat.volume_ratio_min, NUM_FLOOR);
             let J2 = max(det2(F), j_floor);
             let t_scale = 1.0 + mat.thermal_expansion * p.temperature;
@@ -397,18 +341,14 @@ fn kirchhoff(p: Particle, mat: MaterialParams) -> mat2x2<f32> {
             let tr_B  = B[0][0] + B[1][1];
             let dev_B = B - (tr_B * 0.5) * I;
             // 2D plane-strain bulk modulus (k = lam_e + mu_e, not the 3D
-            // relation this used to mirror -- see elastic.rs's Rust-side fix
-            // for the full derivation; CPU and GPU must match exactly here).
-            // Volumetric term: k*ln(J), NOT k/2*(J^2-1) (changed,
-            // mirroring elastic.rs's real fix -- the bounded (J^2-1) form has
-            // only a finite compression ceiling and let a sustained driven
-            // load ratchet a creature body into unrecoverable compaction; see
-            // elastic.rs's kirchhoff_stress doc for the full derivation).
+            // relation), and the volumetric term k*ln(J), not k/2*(J^2-1),
+            // whose finite compression ceiling let a sustained load ratchet a
+            // body into compaction. Must match elastic.rs exactly (see its
+            // kirchhoff_stress doc).
             let k     = lam_e + mu_e;
             // Kelvin-Voigt viscous term, same as case 9u's -- opt-in via
-            // dynamic_viscosity (0.0 default, matches elastic.rs's `viscosity`
-            // field added; see that file's timestep_bound for the
-            // matching CFL bound this term needs).
+            // dynamic_viscosity (0.0 default, matching elastic.rs's `viscosity`;
+            // see that file's timestep_bound for the CFL bound it needs).
             let sym   = p.velocity_gradient + transpose(p.velocity_gradient);
             let d     = sym * 0.5;
             let tr_d  = d[0][0] + d[1][1];
@@ -416,18 +356,12 @@ fn kirchhoff(p: Particle, mat: MaterialParams) -> mat2x2<f32> {
             tau = (mu_e / J2) * dev_B + (k * log(J2)) * I + mat.dynamic_viscosity * d_dev;
         }
         case 3u: { // Corotated, used standalone (no upstream plastic clamp)
-            // Split out from the shared 3u-8u group (same real
-            // bug/fix as case 2u's NeoHookean -- see CorotatedMaterial::
-            // j_min's own doc). Snow/DP/VonMises/Rankine/SandMuI (still
-            // sharing the block below) all have their OWN upstream plastic
-            // clamp on F's singular values (in particles_update.wgsl) before
-            // this stress function ever sees it -- Corotated used standalone
-            // (e.g. `basic_jellies_gpu`) has no such clamp, so its OWN
-            // volumetric term's floor is the only thing standing between it
-            // and unbounded compression. Uses ITS OWN `volume_ratio_min` (not
-            // shared with Snow/Sand's real, different reuse of that same
-            // slot for their plastic clamp range -- Corotated doesn't
-            // populate it for anything else, so this is safe).
+            // Its own case, apart from the 3u-8u group: Snow/DP/VonMises/
+            // Rankine/SandMuI clamp F's singular values upstream
+            // (particles_update.wgsl), while a standalone Corotated body (e.g.
+            // `basic_jellies_gpu`) has only this volumetric floor against
+            // unbounded compression (see `CorotatedMaterial::j_min`). Uses its
+            // own `volume_ratio_min`, a slot Corotated fills for nothing else.
             let t_scale = 1.0 + mat.thermal_expansion * p.temperature;
             let R     = polar_r(F);
             let mu_e  = mat.mu * h * t_scale;
@@ -460,17 +394,10 @@ fn kirchhoff(p: Particle, mat: MaterialParams) -> mat2x2<f32> {
             let lam_vol = lam_e * (J - 1.0) * J * I;
             tau = -press * I + dev_c + lam_vol;
 
-            // Real viscous dissipation -- RESTORED. Identical
-            // form to `NewtonianFluidMaterial`'s own (τ += η·dev(D) +
-            // ζ·(∇·v)·I), matching `GranularFluidMaterial::kirchhoff_
-            // stress`'s current CPU formula exactly (real, disclosed
-            // addition -- see `dynamic_viscosity`'s own Rust doc:
-            // a real fix for a "superball bounce" hard-impact failure mode).
-            // Silently deleted from this branch in the same `7c7991f`
-            // consolidation that removed the fluid branch's shock viscosity
-            // above -- every GPU-run granular-fluid (mud) scene has been
-            // missing exactly the damping mechanism added to prevent hard-
-            // impact bouncing, with no disclosure anywhere that it was gone.
+            // Viscous dissipation, τ += η·dev(D) + ζ·(∇·v)·I, the formula of
+            // `GranularFluidMaterial::kirchhoff_stress` (see its
+            // `dynamic_viscosity`: without it a hard impact bounces almost
+            // elastically).
             if mat.dynamic_viscosity > 0.0 || mat.bulk_viscosity > 0.0 {
                 let sym_v = p.velocity_gradient + transpose(p.velocity_gradient);
                 let tr_v  = sym_v[0][0] + sym_v[1][1];
@@ -601,9 +528,8 @@ fn grip_atomic_addf_mom(idx: u32, val: f32) {
 // straddling two distant blocks) fall back to the direct global add.
 const TILE_DIM: i32 = 16;
 const TILE_NODES: u32 = 256u; // TILE_DIM * TILE_DIM
-// Measured and NOT kept: splitting this into two banks by lane parity, to
-// halve how many lanes CAS the same slot at once, changed nothing (168-184us vs
-// 171-188us). The cost is the CAS round trips themselves, not the contention.
+// Not split into two banks by lane parity: it changed nothing (168-184 us vs
+// 171-188 us). The cost is the CAS round trips themselves, not the contention.
 var<workgroup> tile_acc: array<atomic<i32>, 768>; // TILE_NODES * (mom.x, mom.y, mass)
 var<workgroup> tile_origin: array<atomic<i32>, 2>;
 
@@ -676,7 +602,7 @@ fn scatter_particle(p: Particle, base: vec2<i32>, origin: vec2<i32>) {
 
     // Sleeping particles still scatter normally -- their mass+stress is exactly what
     // provides support to anything resting on top of them. Skipping P2G for sleeping
-    // particles (an earlier version of this code did) makes them invisible to the grid:
+    // particles makes them invisible to the grid:
     // an awake neighbor stacked on a sleeping one would suddenly find no support beneath
     // it, generating permanent unresolvable jitter at every awake/asleep boundary -- the
     // pile could never fully settle. Frozen (x, v, F) means the SAME scatter contribution
@@ -741,7 +667,7 @@ fn scatter_particle(p: Particle, base: vec2<i32>, origin: vec2<i32>) {
             // scatter above -- same weights, same stress/APIC contributions -- into the
             // separate grip_grid accumulator. No-op (branch not taken) for every
             // particle with contact_group == 0, matching CPU's zero-cost-when-unused
-            // property (`scatter_particles_to_grid`'s own doc: "a no-op call for every
+            // property (`scatter_particles_to_grid`'s doc: "a no-op call for every
             // particle with contact_group == 0").
             if p.contact_group != 0u {
                 grip_atomic_addf_mom(base4 + 0u, apic_mom.x + stress_mom.x);
@@ -750,7 +676,7 @@ fn scatter_particle(p: Particle, base: vec2<i32>, origin: vec2<i32>) {
             }
 
             // `ColorMode::GridVolume`'s opt-in per-cell per-material mass scatter --
-            // real, gated cost: skipped entirely (branch not taken) when disabled,
+            // gated cost: skipped entirely (branch not taken) when disabled,
             // matching every other opt-in GPU subsystem's zero-cost-when-unused gate.
             if material_mass_params.enabled != 0u {
                 let cell_idx = u32(cy) * res + u32(cx);
@@ -782,20 +708,14 @@ fn gather_contact_points_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let res = step_params.grid_res;
     let label = select(-1.0, 1.0, p.contact_group != 0u);
 
-    // Real gate, not an optimization shortcut: only a particle whose OWN home cell
-    // already has nonzero grip mass this substep is near a genuine contact interface
-    // (matches CPU's `add_contact_point`, which only ever appends to an ALREADY-
-    // existing `contact_cells` entry -- the CPU equivalent of "grip mass already
-    // registered here"). Checking one representative cell (not all 9 stencil cells)
-    // is deliberate: bucketing is per dedicated contact-block now (see
-    // MAX_POINTS_PER_BLOCK's doc), and resolve_contact's gather_local_points scans a
-    // node's own block PLUS its neighbors, so a particle recorded once in its own
-    // block is already visible to every node that could plausibly need it -- recording
-    // once per particle avoids redundantly writing the same particle into the same
-    // block bucket up to 9 times. Note this partition is now finer than P2G's own
-    // block_size (that's the whole point of the re-partition), so a
-    // particle's 3×3 cell stencil CAN span multiple contact blocks -- still correct:
-    // gather_local_points's own 3×3 NEIGHBOR-BLOCK scan is exactly what covers that.
+    // Only a particle whose home cell already has grip mass this substep is
+    // near a contact interface (CPU's `add_contact_point` only appends to an
+    // existing `contact_cells` entry). One cell, not all 9: resolve_contact's
+    // gather_local_points scans a node's own contact block and its
+    // neighbours, so a particle recorded once in its own block is visible to
+    // every node that could need it, instead of up to 9 duplicate writes. A
+    // particle's 3x3 stencil can span several contact blocks (they are finer
+    // than P2G's block_size); that 3x3 neighbour-block scan covers it.
     let home_x = clamp(u32(p.x.x), 0u, res - 1u);
     let home_y = clamp(u32(p.x.y), 0u, res - 1u);
     let home_idx = home_y * res + home_x;
@@ -805,7 +725,7 @@ fn gather_contact_points_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let block = contact_block_index(p.x, res);
     // NOTE for any future reader of `contact_point_counts`: this counter keeps
     // incrementing past MAX_POINTS_PER_BLOCK even though writes beyond it are dropped
-    // below (an overflow signal, not silently capped) -- any consumer must
+    // below (a honest overflow signal, not silently capped) -- any consumer must
     // clamp its own iteration to `min(count, MAX_POINTS_PER_BLOCK)`, never trust the
     // raw count as the number of VALID slots in `contact_points`.
     let slot_in_block = atomicAdd(&contact_point_counts[block], 1u);

@@ -176,11 +176,11 @@ pub fn controller_gradient(
     let n = plan.positions.len();
     // Average the drift over the last `loss_window` states instead of
     // reading only the final one: a final-state-only loss rewards ending
-    // far right by ANY means, and gradient descent found the exploit --
-    // ballistic end-of-rollout hops ("goes flying, not walking", observed). Averaging over a window rewards being consistently
-    // far right through sustained ground contact instead. dL/dx for each
-    // windowed state is -1/(n*K); the position-identity chain in
-    // `backward_substep` accumulates them correctly across steps.
+    // far right by any means, and gradient descent finds ballistic
+    // end-of-rollout hops. Averaging over a window rewards being
+    // consistently far right through sustained ground contact. dL/dx for
+    // each windowed state is -1/(n*K); the position-identity chain in
+    // `backward_substep` accumulates them across steps.
     let window = cfg.loss_window.clamp(1, steps);
     let per_state = -1.0 / (n as f32 * window as f32);
     // Bounce penalty: mean squared vertical velocity over the WHOLE rollout

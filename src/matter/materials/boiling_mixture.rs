@@ -1,202 +1,72 @@
-//! Enthalpy-quality-driven mixture material for a particle genuinely
-//! mid-boil (Voller & Cross 1981's own latent-heat plateau, the same real
-//! method `energy::thermodynamics::enthalpy::chained_state_from_enthalpy`
-//! already tracks as `PhaseState::Boiling { fraction }`) -- external
-//! review's own "minimum honest enthalpy->mechanical" fix.
+//! Mixture material for a particle mid-boil, driven by the enthalpy
+//! quality: Voller & Cross 1981's latent-heat plateau, tracked by
+//! `energy::thermodynamics::enthalpy::chained_state_from_enthalpy` as
+//! `PhaseState::Boiling { fraction }`.
 //!
-//! # The real bug this closes
-//! `CavitatingFluidMaterial` alone let a particle's MECHANICAL vapor
-//! fraction (`x_rho`, implicit in its own density/`J`) run completely
-//! independent of its THERMAL vapor fraction (`x_H`, the enthalpy method's
-//! own `boiling_fraction`) -- live-confirmed, `phase_states_gui.rs`'s own
-//! boiling-plateau repro: a particle held at `J=5.988` (`x_rho=(J-1)/5
-//! ~= 0.998`, nearly fully vaporized MECHANICALLY) while `x_H<0.5` (still
-//! `WATER_ID`, thermally under half boiled) -- two independent vapor
-//! fractions, never coupled. The proximate mechanism: `T` pinned at the
-//! real boiling plateau sits right at `t_liquid_closure_max`'s own real
-//! near-zero-stiffness boundary (see `cavitating_eos`'s own doc) for many
-//! real frames, not an instant -- a predictable consequence of
-//! feeding a plateau-held `T` into a purely `T -> p_sat(T)` mechanical
-//! closure that was never told how much of the particle had actually
-//! boiled.
+//! # Why
+//! With `CavitatingFluidMaterial` alone a particle's mechanical vapour
+//! fraction (implicit in its density/`J`) runs independently of its thermal
+//! one (the enthalpy `boiling_fraction`): in `phase_states_gui.rs` a
+//! particle sat at `J = 5.988` (`x_rho ~ 0.998`) while `x_H < 0.5`. With `T`
+//! pinned at the boiling plateau, next to `t_liquid_closure_max`'s
+//! near-zero-stiffness boundary (see `cavitating_eos`), a pure `T -> p_sat(T)`
+//! closure is never told how much of the particle has boiled.
 //!
-//! # The real fix
-//! This material's own rest state is not one fixed density -- it is the
-//! real Homogeneous Equilibrium Model (HEM) two-phase mixture density for
-//! the particle's OWN CURRENT mass quality `x` (read from
-//! `Particle::friction_hardening`, this material's own real use of that
-//! already-established per-material-reused scratch field -- see
-//! `Particle`'s own doc: "DP q / VonMises kappa / Rankine damage / SandMuI
-//! mu(I)"):
+//! # Model
+//! The rest state is the Homogeneous Equilibrium Model mixture density at
+//! the particle's current mass quality `x` (stored in
+//! `Particle::friction_hardening`, the per-material scratch field):
 //! ```text
 //! rho_eq(x) = 1 / ((1-x)/rho_l_ref + x/rho_v_ref)
 //! ```
-//! the standard two-phase mixture specific-volume rule (e.g. Collier &
-//! Thome, "Convective Boiling and Condensation," 3rd ed., section 2.2 --
-//! mass-fraction-weighted specific volume). The local stiffness around
-//! that moving equilibrium is Wood's/Wallis's real mixture sound-speed
-//! relation (Wallis 1969, "One-Dimensional Two-Phase Flow," eq. 4.36 --
-//! the SAME real relation already cited in `cavitating_eos`'s own module
-//! doc for `c_min`'s own real physical meaning):
+//! the mass-weighted specific volume (Collier & Thome, "Convective Boiling
+//! and Condensation", 3rd ed., section 2.2). The stiffness around it is
+//! Wood's/Wallis's mixture sound speed (Wallis 1969, "One-Dimensional
+//! Two-Phase Flow", eq. 4.36):
 //! ```text
 //! 1 / (rho_eq(x) * c_mix(x)^2) = (1-x)/(rho_l_ref*c_l^2) + x/(rho_v_ref*c_v_ref^2)
 //! ```
-//! Both real relations degenerate EXACTLY to the liquid closure at `x=0`
-//! (`rho_eq=rho_l_ref`, `c_mix=c_l`) and to the vapor reference at `x=1`
-//! (`rho_eq=rho_v_ref`, `c_mix=c_v_ref`) -- continuous with the
-//! neighboring pure-phase materials by construction, not tuned to match.
-//! `c_v_ref^2` is derived from the SAME shared-stiffness relation
-//! `CavitatingEosParams::new` already uses (`B=c_l^2*rho_l_ref/gamma_l`,
-//! `c_v_ref^2=B*gamma_v/rho_v_ref`), recomputed here directly from already-
-//! public constants -- not a second, independently-invented number.
+//! Both reduce exactly to the liquid closure at `x = 0` and the vapour
+//! reference at `x = 1`, so they join the neighbouring pure-phase materials.
+//! `c_v_ref^2 = B*gamma_v/rho_v_ref` with `B = c_l^2*rho_l_ref/gamma_l`, the
+//! shared-stiffness relation of `CavitatingEosParams::new`.
 //!
-//! `x` itself is written every substep by the scene's own enthalpy update,
-//! from the SAME `PhaseState::Boiling { fraction }` that already decides
-//! `material_id` -- so mechanical and thermal vapor fraction are now, by
-//! construction, the SAME NUMBER, not two independent state variables.
+//! The scene's enthalpy update writes `x` every substep from the same
+//! `PhaseState::Boiling { fraction }` that sets `material_id`, so the
+//! mechanical and thermal vapour fractions are one number.
 //!
-//! # What this deliberately does NOT claim
-//! Wood's real mixture sound speed can dip BELOW both pure-phase values
-//! for a wide-impedance-mismatch system (the classic Wood minimum --
-//! this engine's own real water/vapor reference densities here use a
-//! deliberately compressed ~6:1 ratio, not real water/steam's ~1600:1, so
-//! this demo's own live numbers don't hit that regime, but the formula
-//! above does not assume they can't) -- `rest_acoustic_c2` below is a
-//! real, MEASURED minimum over `x in [0,1]` (a dense sweep at
-//! construction), not the smaller of the two endpoints.
+//! Wood's speed can dip below both pure-phase values (the Wood minimum);
+//! `rest_acoustic_c2` is the minimum measured over a dense sweep of `x`, not
+//! the smaller endpoint. (The demo's ~6:1 water/vapour density ratio, not
+//! steam's ~1600:1, does not reach that regime.)
 //!
-//! Disclosed, still-open limitation, same as `CavitatingFluidMaterial`'s
-//! own doc: this is still a ONE-DIRECTIONAL coupling (`x_H -> mechanical
-//! state`) -- a real mechanical deviation away from `rho_eq(x_H)` (e.g.
-//! genuine compression under gravity) does not pay any latent heat back
-//! into `x_H`/enthalpy. The real two-way closure (Saurel, Boivin & Le
-//! Métayer 2016's own mixture-equilibrium relaxation) is the next real
-//! milestone, not attempted here. External review's own call:
-//! NOT worth building yet -- `tau` (Saurel et al.'s own relaxation model)
-//! depends on real interfacial area/nucleation-site density this engine
-//! doesn't resolve, so any relaxation-ODE closure built now would just be
-//! a disguised tuning constant; the physically honest alternative (a
-//! conservative implicit flash solving `p`/`T`/`x` jointly from conserved
-//! `v`/`h`, `g_l(p,T)=g_v(p,T)`) is real but substantially bigger scope,
-//! and would also require real `T_sat(p)` (Clausius-Clapeyron / IAPWS)
-//! since `T` can no longer stay pinned at `BOILING_POINT_K` once pressure
-//! genuinely varies -- deferred as one milestone together, not started.
+//! # Limits
+//! One-way (`x_H -> mechanical state`), like `CavitatingFluidMaterial`: a
+//! deviation from `rho_eq(x_H)` (compression under gravity) pays no latent
+//! heat back. A relaxation closure (Saurel, Boivin & Le Métayer 2016) needs
+//! an interfacial area and nucleation density this engine does not resolve,
+//! so its `tau` would be a tuning constant; the alternative, an implicit
+//! flash solving `p`/`T`/`x` from conserved `v`/`h` with `g_l(p,T) =
+//! g_v(p,T)`, also needs `T_sat(p)`. Deferred as one milestone.
 //!
-//! Verification history of the `J/J_eq`
-//! residual observed under real gravity (0.2%-0.8% in the live demo):
-//! `J/J_eq != 1` is not automatically a bug -- a column under real gravity
-//! genuinely needs real internal pressure to hold its own weight, exactly
-//! what `p=c_mix2(x)*(rho-rho_eq(x))` computes. A first check (comparing
-//! the residual with gravity on vs off in the live demo) found it shrinks
-//! ~7x with gravity removed -- but external review correctly
-//! pointed out this only proves the residual is GRAVITY-SENSITIVE, not
-//! that it's specifically hydrostatic: a gravity-triggered numerical
-//! artifact would shrink the same way, and the metric used (the single
-//! most-expanded particle each step) consistently showed the WRONG sign
-//! for compression (`J>J_eq`, tension) -- a miss, not a
-//! defect in the material itself, tracked in `tests/physics_correctness.rs`'s
-//! own `boiling_mixture_volume_tracking_error_is_gravity_sensitive`
-//! (renamed from its own first, overclaiming name).
+//! Checked by `boiling_mixture_confined_column_matches_analytical_profile_
+//! at_earth_gravity`: a column filling the width between both
+//! `SlipBoundary` walls, pre-set to its analytical hydrostatic profile
+//! `rho(depth) = rho_eq(x)*exp(g*depth/c_mix2(x))` (the exact solution of
+//! `dp/dy = -rho*g` for this linear-in-density EOS at fixed `x`), at Earth
+//! gravity: `e_rho = 0.0036` (asserted < 1%). `e_p = 0.834` stays large by
+//! structure: at `x = 0.5` the stiffness `rho*c_mix^2 ~ 3.6e7 Pa` dwarfs the
+//! hydrostatic scale `rho*g*h ~ 4.5e4 Pa`, amplifying the small `e_rho`.
 //!
-//! A second test, `boiling_mixture_column_shows_real_hydrostatic_
-//! compression_by_depth`, pre-initializes a column to its own real
-//! analytical hydrostatic profile (`rho(depth)=rho_eq(x)*
-//! exp(g*depth/c_mix2(x))`, the exact solution of `dp/dy=-rho*g` against
-//! this material's own linear-in-density EOS at fixed `x`), settles it,
-//! then compares AVERAGE `J` in two bands both safely INTERIOR (away from
-//! the free surface AND the `SlipBoundary` zone, an already-
-//! documented source of its own discretization artifacts in this
-//! codebase). Correctly-signed pass: `avg_j_deep=3.443 <
-//! avg_j_shallow=3.479` at a genuinely settled state (`e_v=0.0023`). Two
-//! real, self-caught mistakes on the way there: (1) a config bug -- fed a
-//! "stress-test" gravity into the analytical target while leaving the
-//! SOLVER's own config at unmodified Earth gravity, so the two disagreed
-//! by construction; (2) mistook a column's real, expected drop-and-bounce
-//! transient (confirmed via direct isolation against the ALREADY-TRUSTED
-//! `IsothermalCavitatingFluidMaterial`, byte-identical scene, identical
-//! curve) for a phantom instability -- the real fix was starting the
-//! column already at its own equilibrium, not chasing it.
-//!
-//! Second-round correction (external review's
-//! own sharper follow-up): that test's own measured `e_rho=0.073`/
-//! `e_p=0.84` (printed, not asserted) reveal it can only support a
-//! QUALITATIVE claim -- the column's free SIDE faces carry real nonzero
-//! pressure under the initial profile with nothing to react against, so
-//! it genuinely spread sideways into a puddle (height 16.0 -> 5.3), not a
-//! laterally-confined 1D column the analytical profile actually describes.
-//! The QUANTITATIVE follow-up is `boiling_mixture_confined_column_
-//! matches_analytical_profile_at_earth_gravity`: a column filling the
-//! domain's own real full interior width between BOTH `SlipBoundary`
-//! walls from frame 0 (no room to spread), real UNMODIFIED Earth gravity
-//! as the PRIMARY check (a `20x` stress-test run follows with a real,
-//! deliberately looser tolerance -- not the primary claim, after `20x`
-//! alone was previously mistaken for decisive). Measured, PASSING
-//! result: `e_rho=0.0036` (0.36% RMS, asserted `<1%`) -- the real,
-//! quantitative confirmation the unconfined test couldn't give.
-//! `e_p=0.834` stays large regardless (asserted only loosely, `<1.0`, to
-//! catch a real blow-up) -- a genuine, structural consequence of this
-//! material's own real stiffness at `x=0.5` (`rho*c_mix^2~3.6e7 Pa`)
-//! being intrinsically large relative to this scene's own modest
-//! hydrostatic pressure scale (`rho*g*h~4.5e4 Pa`), amplifying even the
-//! real, small `e_rho` into a large relative pressure error -- not
-//! something a better test design can fix, and not itself evidence
-//! against the material.
-//!
-//! Closure: the gap the paragraph above used
-//! to leave open -- whether the LIVE DEMO's own `J/J_eq` residual at real
-//! gravity is specifically hydrostatic, not gravity-triggered P2G/boundary
-//! error -- is now answered, not by proving the residual IS hydrostatic
-//! (external review's own point: not even necessary), but by the more
-//! useful question: if converted thermodynamically, would it matter?
-//! `phase_states_gui.rs`'s `[boiling-residual-stats]` block (gated every
-//! 300 frames, covers the WHOLE `BOILING_ID` population, not one
-//! worst-case particle) converts each particle's own gauge pressure to
-//! `T_sat(p_absolute)` (`water_saturation::water_saturation_temperature_
-//! from_pressure_k`, a real bisection inverse of the IAPWS-IF97 Region 4
-//! curve, valid to the real critical point) and reports
-//! `epsilon_x_equiv = cp_liquid*|T_sat(p)-BOILING_POINT_K|/L_v` -- the
-//! vapor-quality change this residual WOULD cause if coupled.
-//!
-//! Live-measured result (240s headless run, `PHASE_STATES_AUTO_HEAT
-//! =420`, `PHASE_STATES_GRAVITY_FRACTION=1.0`, 11 samples before full
-//! vaporization): the large early residual (`delta_T_sat` p10/p90 as wide
-//! as [-31.9,+13.8]K) tracks high `|v|`/`|div(v)|` and decays as the
-//! column settles -- a dynamic/settling transient, not durable
-//! thermodynamic pressure. What survives once genuinely quasi-static
-//! (avg`|v|`<1.2, avg`|div(v)|`<0.03) is small AND depth-coherent (median
-//! `delta_T_sat` +0.6 to +0.8K, by-depth shallow~0K -> deep~+1.3-1.5K,
-//! monotonic -- real evidence a flash would have SOMETHING to correct) but
-//! its thermodynamic impact stays tiny: `epsilon_x_equiv` median
-//! ~0.13-0.15%, p90 ~0.6-0.75% of vapor quality, once settled.
-//!
-//! **Verdict (external review's own call)**: document this
-//! limitation and STOP -- do not build the two-way flash for this demo.
-//! Depth-coherence proves a flash would have something to correct; it does
-//! not prove that correction is worth the complexity, when it would move
-//! well under 1% of the phase fraction for the large majority of the
-//! population. Reopen criterion, stated concretely so this isn't a vague
-//! "revisit someday": a SUSTAINED quasi-static residual (not a transient
-//! spike) exceeding ~1% `epsilon_x_equiv` at the median, or several
-//! percent at p90, under some other real configuration (different
-//! gravity, heat rate, or scene scale) not yet tried. Until then this
-//! material's real, known limitation stands as stated above: an exact
-//! enthalpy-driven transition at a fixed reference pressure, no local
-//! bidirectional flash rebalancing -- and the live buoyancy cutoff after
-//! full vaporization (a separate, already-gate needing an
-//! ambient-medium density reference, see `phase_states_gui.rs`'s own
-//! buoyancy-gate doc) is NOT a symptom this closure would fix either way.
-//!
-//! One real, genuine bug WAS found and fixed along the way, unrelated to
-//! any mistake above: `params()` never set `eos_power`, silently
-//! disabling `cfl.rs`'s own real shock-viscosity CFL safety term for this
-//! material (the exact real failure mode `IsothermalCavitatingFluidMaterial
-//! ::params()`'s own doc already named and fixed for itself) -- fixed on
-//! its own real merits, confirmed NOT the cause of the drop-and-bounce
-//! confusion above (byte-identical results before/after for that specific
-//! scene) -- see `gamma_l`'s own field doc for the full, honest account,
-//! including why the specific value (`gamma_l`) isn't this closure's own
-//! real exponent (it's linear, with none), only a conservative,
-//! CFL-only proxy borrowed from the liquid endpoint's own real Tait EOS.
+//! In the live demo, the pressure residual converted to a vapour-quality
+//! error through `T_sat(p)` (`water_saturation_temperature_from_pressure_k`,
+//! `epsilon_x_equiv = cp_liquid*|T_sat(p)-BOILING_POINT_K|/L_v`, printed as
+//! `[boiling-residual-stats]` in `phase_states_gui.rs`) is large only while
+//! the column settles; once quasi-static it is depth-coherent but small,
+//! median ~0.13-0.15% and p90 ~0.6-0.75% of vapour quality (240 s headless,
+//! Earth gravity). Not worth a two-way flash. Reopen if a sustained
+//! quasi-static median passes ~1% or p90 several percent in another
+//! configuration.
 
 use glam::{Mat2, Vec2};
 
@@ -205,17 +75,11 @@ use crate::materials::utils::advance_log_volume_ratio;
 use crate::materials::{ConstitutiveModel, MaterialModel, MaterialParams};
 use crate::particle::{Particle, ParticleUpdateCtx, Particles};
 
-/// Exact HEM mixture density (kg/m^3) at mass quality `x in [0,1]`.
-/// Precision choice: `x=0`/`x=1` return the reference
-/// density DIRECTLY rather than round-tripping through the general
-/// `1/((1-x)/rho_l+x/rho_v)` formula -- the round-trip is exact in real
-/// arithmetic but loses a measurable `f32` ULP or two at these two
-/// endpoints specifically (confirmed: ~2 Pa residual gauge pressure
-/// at `x=0` through the general formula, amplified by this material's own
-/// real `c_l^2~3e4` slope) -- and these are exactly the two densities a
-/// particle sits at for real, extended time on either side of the
-/// boiling band (just-transitioned-in, about-to-transition-out), so exact
-/// continuity there is worth the two extra branches.
+/// HEM mixture density (kg/m^3) at mass quality `x in [0,1]`. `x = 0` and
+/// `x = 1` return the reference densities directly: the general formula
+/// loses an f32 ULP or two there (~2 Pa of gauge pressure at `x = 0`
+/// through the `c_l^2 ~ 3e4` slope), and particles sit at those two
+/// densities for long stretches on either side of the boiling band.
 fn rho_eq_kg_m3(x: f32, rho_l_ref_kg_m3: f32, rho_v_ref_kg_m3: f32) -> f32 {
     let x = x.clamp(0.0, 1.0);
     if x == 0.0 {
@@ -227,9 +91,8 @@ fn rho_eq_kg_m3(x: f32, rho_l_ref_kg_m3: f32, rho_v_ref_kg_m3: f32) -> f32 {
     }
 }
 
-/// Exact Wood/Wallis mixture sound-speed-squared (m^2/s^2) at mass
-/// quality `x in [0,1]` -- see this module's own top doc for the real
-/// citation and the exact-at-both-endpoints derivation.
+/// Wood/Wallis mixture sound speed squared (m^2/s^2) at mass quality
+/// `x in [0,1]`, exact at both endpoints (see the module doc).
 fn c_mix2_m2_s2(
     x: f32,
     rho_l_ref_kg_m3: f32,
@@ -238,9 +101,8 @@ fn c_mix2_m2_s2(
     c_v_ref2_m2_s2: f32,
 ) -> f32 {
     let x = x.clamp(0.0, 1.0);
-    // Same real, exactness choice as `rho_eq_kg_m3`'s own doc --
-    // returns the pure-phase reference stiffness directly at the two real
-    // endpoints instead of round-tripping through the general formula.
+    // Pure-phase reference stiffness returned directly at the endpoints, as
+    // in `rho_eq_kg_m3`.
     if x == 0.0 {
         return c_l2_m2_s2;
     } else if x == 1.0 {
@@ -257,46 +119,20 @@ pub struct BoilingMixtureMaterial {
     pub rho_l_ref_kg_m3: f32,
     pub c_l_m_s: f32,
     pub rho_v_ref_kg_m3: f32,
-    /// Derived (not free) vapor-side reference sound speed -- see
-    /// this module's own top doc: `c_v_ref^2 = B*gamma_v/rho_v_ref`, the
-    /// same shared-stiffness relation `CavitatingEosParams::new` uses.
+    /// Derived vapour-side reference sound speed: `c_v_ref^2 =
+    /// B*gamma_v/rho_v_ref`, the shared-stiffness relation of
+    /// `CavitatingEosParams::new`.
     pub c_v_ref_m_s: f32,
-    /// Liquid branch's own Tait exponent -- carried from the source
-    /// `CavitatingEosTable`, kept (not consumed and discarded during
-    /// construction) ONLY to feed `params().eos_power`, matching the SAME
-    /// established convention `IsothermalCavitatingFluidMaterial::params()`/
-    /// `CavitatingFluidMaterial::params()` already use for their own
-    /// (also locally-linear) liquid branch. Honesty check
-    /// (external review): this is NOT this material's own
-    /// mixture closure's real exponent -- `p=c_mix2(x)*(rho-rho_eq(x))`
-    /// is linear in density at every fixed `x`, with no polytropic
-    /// exponent of its own at all, and `BoilingMixtureMaterial` applies no
-    /// `von_neumann_richtmyer_q` artificial-viscosity stress term (neither
-    /// does `CavitatingFluidMaterial`, confirmed by grep -- that shared
-    /// stress term is `fluid.rs`/`gas.rs`-only). `gamma_l` is carried over
-    /// as a conservative CFL proxy for the fact that the liquid
-    /// endpoint (`x=0`) genuinely IS derived from a real Tait EOS with
-    /// this exponent (`B=c_l^2*rho_l_ref/gamma_l`, the same shared-B
-    /// relation `CavitatingEosParams::new` uses) -- not a claim that it
-    /// describes the mixture regime's own real nonlinearity, which this
-    /// closure doesn't have. `cfl.rs`'s own tightening from this can only
-    /// ever shrink the chosen substep (never loosen it), so a real,
-    /// disclosed, not-perfectly-derived conservative value here is safe
-    /// even though it isn't rigorously this closure's own parameter.
-    ///
-    /// Self-caught correction to an earlier version of this doc:
-    /// an earlier version of this struct never stored `gamma_l` at all
-    /// (leaving `params().eos_power` at the trait default `0.0`, silently
-    /// disabling this CFL term) -- that earlier doc claimed this was "the
-    /// direct, measured cause" of an apparent instability in a falling-
-    /// column test. Direct A/B (adding this field, re-running the exact
-    /// same scene) showed BYTE-IDENTICAL results before and after -- it
-    /// was NOT the cause (the real cause was a debugging shortcut that
-    /// skipped this material's own real analytical pre-initialization, see
-    /// this module's own top doc's verification history). Fixed here
-    /// anyway, on its own real merits (matching established convention,
-    /// zero cost, only ever more conservative), not because it fixed
-    /// anything that was actually broken.
+    /// The liquid branch's Tait exponent, carried from the source
+    /// `CavitatingEosTable` only to feed `params().eos_power`, as in
+    /// `IsothermalCavitatingFluidMaterial::params()`/
+    /// `CavitatingFluidMaterial::params()`. It is not this closure's own
+    /// exponent: `p = c_mix2(x)*(rho - rho_eq(x))` is linear in density at
+    /// each `x`. It stands in, for the CFL only, because the `x = 0`
+    /// endpoint is derived from a Tait EOS with this exponent (`B =
+    /// c_l^2*rho_l_ref/gamma_l`), and `cfl.rs` can only shrink the substep
+    /// with it. Without it `eos_power` defaulted to `0.0` and disabled that
+    /// CFL term.
     pub gamma_l: f32,
     pub dx_meters: f32,
     pub dynamic_viscosity: f32,
@@ -306,11 +142,9 @@ pub struct BoilingMixtureMaterial {
     /// above only enters the PRESSURE law, never the F/V/rho bookkeeping
     /// -- see this module's own top doc.
     rest_density_grid: f32,
-    /// MEASURED minimum of `c_mix2` over `x in [0,1]` (grid units) --
-    /// see this module's own top doc's "What this deliberately does NOT
-    /// claim" section. Used as the T/x-blind defensive floor
-    /// (`rest_acoustic_c2`/`timestep_bound`), same role
-    /// `CavitatingFluidMaterial::rest_acoustic_c2` already plays there.
+    /// Measured minimum of `c_mix2` over `x in [0,1]` (grid units), the
+    /// quality-blind floor for `rest_acoustic_c2`/`timestep_bound`, as
+    /// `CavitatingFluidMaterial::rest_acoustic_c2`.
     min_c_mix2_grid: f32,
     pub min_density: f32,
     pub min_volume: f32,
@@ -319,11 +153,9 @@ pub struct BoilingMixtureMaterial {
 }
 
 impl BoilingMixtureMaterial {
-    /// Guaranteed-consistent constructor: reads its own liquid/vapor
-    /// reference constants directly from the SAME `CavitatingEosTable`
-    /// `CavitatingFluidMaterial` uses, so the `x=0` continuity claim in
-    /// this module's own doc is mechanically enforced (identical numbers),
-    /// not merely intended.
+    /// Reads the liquid/vapour reference constants from the same
+    /// `CavitatingEosTable` `CavitatingFluidMaterial` uses, so continuity at
+    /// `x = 0` holds with identical numbers.
     pub fn from_table(
         table: &CavitatingEosTable,
         dx_meters: f32,
@@ -357,8 +189,7 @@ impl BoilingMixtureMaterial {
         let c_v_ref_m_s = c_v_ref2.sqrt();
         let c_l2 = c_l_m_s * c_l_m_s;
 
-        // Measured (not assumed) minimum of c_mix2 over the whole
-        // real quality range -- see this struct's own field doc.
+        // Measured minimum of c_mix2 over the quality range (see the field).
         const SWEEP_SAMPLES: u32 = 201;
         let mut min_c_mix2 = f32::INFINITY;
         for k in 0..=SWEEP_SAMPLES {
@@ -395,26 +226,22 @@ impl BoilingMixtureMaterial {
         grid_density / (self.dx_meters * self.dx_meters)
     }
 
-    /// Real per-particle mass quality `x` -- see this module's own top doc
-    /// for why `Particle::friction_hardening` is this material's own real
-    /// use of that reused scratch field.
+    /// Per-particle mass quality `x`, stored in `Particle::friction_hardening`
+    /// (see the module doc).
     #[inline]
     fn quality(&self, particles: &Particles, i: usize) -> f32 {
         particles.friction_hardening[i].clamp(0.0, 1.0)
     }
 
-    /// Public HEM mixture density (kg/m^3) at mass quality `x` -- the
-    /// SAME real formula `kirchhoff_stress` uses internally, exposed so
-    /// callers outside this module (diagnostics, tests) compute the exact
-    /// same number `rho_eq(x)` means here, not a second, independently
-    /// reimplemented copy that could drift out of sync. See this module's
-    /// own top doc for the real citation.
+    /// HEM mixture density (kg/m^3) at mass quality `x`, the formula
+    /// `kirchhoff_stress` uses, exposed so diagnostics and tests compute the
+    /// same `rho_eq(x)`.
     pub fn rho_eq_kg_m3(&self, x: f32) -> f32 {
         rho_eq_kg_m3(x, self.rho_l_ref_kg_m3, self.rho_v_ref_kg_m3)
     }
 
-    /// Public Wood/Wallis mixture sound-speed-squared (m^2/s^2) at
-    /// mass quality `x` -- same real sharing rationale as `rho_eq_kg_m3`.
+    /// Wood/Wallis mixture sound speed squared (m^2/s^2) at mass quality `x`,
+    /// exposed like `rho_eq_kg_m3`.
     pub fn c_mix2_m2_s2(&self, x: f32) -> f32 {
         c_mix2_m2_s2(
             x,
@@ -425,19 +252,16 @@ impl BoilingMixtureMaterial {
         )
     }
 
-    /// Exact equilibrium `J` (`rho_l_ref/rho_eq(x)`) at mass quality
-    /// `x` -- the real mass-fraction mixture line this module's own top doc
-    /// derives (`J_eq(x)=1+(rho_l_ref/rho_v_ref-1)*x`), computed here from
-    /// `rho_eq_kg_m3` directly so it can never drift from that real
-    /// definition.
+    /// Equilibrium `J` (`rho_l_ref/rho_eq(x)`) at mass quality `x`, the
+    /// mixture line `J_eq(x) = 1 + (rho_l_ref/rho_v_ref - 1)*x`, computed from
+    /// `rho_eq_kg_m3`.
     pub fn j_eq(&self, x: f32) -> f32 {
         self.rho_l_ref_kg_m3 / self.rho_eq_kg_m3(x)
     }
 
-    /// Public gauge pressure (Pa) at real SI density `density_si` and
-    /// mass quality `x` -- the SAME real linearized law `kirchhoff_stress`
-    /// evaluates internally, exposed for the same real sharing reason as
-    /// `rho_eq_kg_m3`/`c_mix2_m2_s2` above.
+    /// Gauge pressure (Pa) at SI density `density_si` and mass quality `x`,
+    /// the linearized law `kirchhoff_stress` evaluates, exposed like
+    /// `rho_eq_kg_m3`/`c_mix2_m2_s2`.
     pub fn pressure_gauge_pa(&self, density_si: f32, x: f32) -> f32 {
         self.c_mix2_m2_s2(x) * (density_si - self.rho_eq_kg_m3(x))
     }
@@ -460,7 +284,7 @@ impl MaterialModel for BoilingMixtureMaterial {
     /// A scene that spawns this at a density other than the liquid
     /// reference must set the lattice spacing AND
     /// `SpawnRegion::initial_deformation_gradient` together -- see
-    /// `cavitating_eos`'s own module doc for the measured cost of
+    /// `cavitating_eos`'s module doc for the measured cost of
     /// setting only one of the two.
     fn init_particle(&self, particle: &mut Particle) {
         let j = particle.deformation_gradient.determinant();
@@ -485,12 +309,11 @@ impl MaterialModel for BoilingMixtureMaterial {
         Some(self.min_c_mix2_grid)
     }
 
-    /// Per-particle-quality-aware acoustic bound -- see this
-    /// module's own top doc: `c_mix2` depends on `x`
-    /// (`Particle::friction_hardening`), which neither `acoustic_c2_at`
-    /// (density+temperature only) nor `timestep_bound` (density+
-    /// hardening_scale only) can see, hence this material overrides the
-    /// most general tier of the chain directly.
+    /// Acoustic bound aware of the particle's quality: `c_mix2` depends on
+    /// `x` (`Particle::friction_hardening`), which neither `acoustic_c2_at`
+    /// (density and temperature) nor `timestep_bound` (density and
+    /// hardening_scale) sees, so this material overrides the most general
+    /// tier.
     fn acoustic_c2_at_particle(&self, particles: &Particles, i: usize) -> Option<f32> {
         let x = self.quality(particles, i);
         Some(self.c_mix2_m2_s2(x) / (self.dx_meters * self.dx_meters))
@@ -525,7 +348,7 @@ impl MaterialModel for BoilingMixtureMaterial {
         let div_v = ctx.velocity_gradient.x_axis.x + ctx.velocity_gradient.y_axis.y;
         // The carried logarithm is the real state; reading J back from F
         // and multiplying loses a fraction of every small increment (see
-        // `advance_log_volume_ratio`'s own doc for the measurement).
+        // `advance_log_volume_ratio`'s doc for the measurement).
         let carried = if *ctx.log_volume_strain != 0.0 || old_j == 1.0 {
             *ctx.log_volume_strain
         } else {
@@ -555,13 +378,10 @@ impl MaterialModel for BoilingMixtureMaterial {
         false
     }
 
-    /// Limitation: NOT yet wired for GPU -- same real
-    /// status as `CavitatingFluidMaterial`'s own doc.
+    /// Not wired for the GPU yet, as `CavitatingFluidMaterial`.
     ///
-    /// `eos_power` populated (`self.gamma_l`), matching the same
-    /// established convention `CavitatingFluidMaterial::params()` already
-    /// follows -- see `gamma_l`'s own field doc for the disclosed
-    /// honesty check on what this value does and doesn't claim to be.
+    /// `eos_power` is `self.gamma_l`, as in `CavitatingFluidMaterial::params()`
+    /// (see `gamma_l` for what it does and does not claim).
     fn params(&self) -> MaterialParams {
         MaterialParams {
             model: ConstitutiveModel::Fluid as u32,
@@ -573,12 +393,10 @@ impl MaterialModel for BoilingMixtureMaterial {
         }
     }
 
-    /// Disclosed, x-blind fallback (see `acoustic_c2_at_particle`'s
-    /// own doc for where the live-quality-aware bound actually
-    /// comes from) -- uses the MEASURED minimum `c_mix2` over the
-    /// whole quality range, kept only as a defensive floor for any caller
-    /// invoking `timestep_bound` directly, outside the normal CFL fold
-    /// that always also checks `acoustic_c2_at_particle`.
+    /// Quality-blind fallback (the live bound is `acoustic_c2_at_particle`):
+    /// the measured minimum `c_mix2`, for a caller invoking `timestep_bound`
+    /// directly, outside the CFL fold that also checks
+    /// `acoustic_c2_at_particle`.
     fn timestep_bound(
         &self,
         density: f32,
@@ -644,9 +462,8 @@ mod tests {
         assert!(reason.is_some_and(|r| r.starts_with("BoilingMixtureMaterial")));
     }
 
-    /// Direct anchor: at `x=0`, `J=1` (equilibrium liquid), pressure
-    /// must be exactly zero gauge -- same real rest-state claim
-    /// `CavitatingFluidMaterial`'s own equivalent test makes.
+    /// At `x = 0`, `J = 1` (equilibrium liquid) the gauge pressure is exactly
+    /// zero, as in `CavitatingFluidMaterial`'s equivalent test.
     #[test]
     fn pressure_is_zero_at_x_zero_and_rest_liquid_density() {
         let table = real_table();
@@ -663,9 +480,8 @@ mod tests {
         );
     }
 
-    /// Direct anchor: at `x=1`, the equilibrium `J` is
-    /// `rho_l_ref/rho_v_ref` (real full vaporization ratio) -- pressure
-    /// must be exactly zero gauge there too, the vapor-side rest state.
+    /// At `x = 1` the equilibrium `J` is `rho_l_ref/rho_v_ref` (full
+    /// vaporization), and the gauge pressure there is exactly zero too.
     #[test]
     fn pressure_is_zero_at_x_one_and_rest_vapor_density() {
         let table = real_table();
@@ -683,10 +499,8 @@ mod tests {
         );
     }
 
-    /// Direct anchor: `J_eq(x) = rho_l_ref/rho_eq(x)` must trace the
-    /// exact mass-fraction mixture line -- for this material's own real
-    /// 6:1 density ratio, `J_eq(x) = 1 + 5x` (the same closed form
-    /// external review's own analysis used to prove the original bug).
+    /// `J_eq(x) = rho_l_ref/rho_eq(x)` traces the mass-fraction mixture line:
+    /// for this 6:1 density ratio, `J_eq(x) = 1 + 5x`.
     #[test]
     fn equilibrium_j_matches_the_real_mass_fraction_mixture_line() {
         let table = real_table();
@@ -702,10 +516,8 @@ mod tests {
         }
     }
 
-    /// Direct anchor: `c_mix2` must equal the liquid/vapor reference
-    /// stiffness EXACTLY at the two real endpoints (x=0, x=1) -- the
-    /// continuity-with-the-neighboring-materials claim this module's own
-    /// doc makes, checked directly rather than assumed.
+    /// `c_mix2` equals the liquid/vapour reference stiffness exactly at x = 0
+    /// and x = 1, the continuity with the neighbouring materials.
     #[test]
     fn mixture_stiffness_matches_both_pure_phase_references_at_the_endpoints() {
         let table = real_table();
@@ -736,10 +548,8 @@ mod tests {
         );
     }
 
-    /// Direct anchor: `acoustic_c2_at_particle` must genuinely
-    /// differ with a particle's own `x` (`friction_hardening`), the same
-    /// real per-particle-awareness `CavitatingFluidMaterial`'s own
-    /// temperature test proves for its own live input.
+    /// `acoustic_c2_at_particle` changes with a particle's `x`
+    /// (`friction_hardening`).
     #[test]
     fn acoustic_c2_at_particle_genuinely_differs_with_quality() {
         let table = real_table();
@@ -756,10 +566,8 @@ mod tests {
         );
     }
 
-    /// Direct anchor: the measured `min_c_mix2_grid` must actually be
-    /// a real lower bound -- no sampled `x` on a dense sweep may read
-    /// below it (up to float slop), the real invariant `rest_acoustic_c2`
-    /// depends on to be a genuine floor, not just a plausible one.
+    /// `min_c_mix2_grid` is a lower bound: no `x` on a dense sweep reads
+    /// below it (up to float slop).
     #[test]
     fn measured_minimum_stiffness_is_a_genuine_lower_bound() {
         let table = real_table();

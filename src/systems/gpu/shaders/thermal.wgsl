@@ -6,7 +6,7 @@
 //
 // 4 passes, mirroring CPU's ThermalDiffusion::apply stages exactly, each a
 // separate dispatch because the Laplacian pass needs every cell's NORMALIZED
-// temperature to be settled before it reads any neighbor -- a genuine global
+// temperature to be settled before it reads any neighbor -- a global
 // barrier, not something a single fused pass can satisfy:
 //   1. thermal_clear_main      -- zero thermal_mass + thermal_work
 //   2. thermal_p2g_main        -- one thread per particle, scatter mass-

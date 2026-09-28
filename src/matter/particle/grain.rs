@@ -2,17 +2,11 @@ use glam::{Mat2, Vec2};
 
 use crate::matter::materials::granular::grain_contact_law::GrainContactState;
 
-/// One rigid circular grain -- the discrete-element analog of `Particle`:
-/// pure per-point kinematic state, no dynamics of its own (moved out of
-/// `spacetime::grains::population` to match that exact
-/// precedent -- `Particle` lives here in `matter::particle`, its own P2G/G2P
-/// dynamics live in `spacetime`; `Grain` now follows the same split instead
-/// of bundling state and stepping logic together the way the much smaller,
-/// standalone-first grains subsystem originally did). Real physical
-/// quantities throughout (SI-scaled same as the rest of this engine, not
-/// literal-grain-diameter -- see `DruckerPragerMaterial`'s own
-/// `cosserat_length_scale_m` doc for the established real precedent of
-/// using the SCENE's effective resolution, not literal micro-physics, when
+/// One rigid circular grain, the discrete-element analog of `Particle`:
+/// per-point kinematic state only, with the dynamics in `spacetime`, as for
+/// `Particle`. Physical quantities are SI-scaled like the rest of the
+/// engine, not literal grain diameters (see `DruckerPragerMaterial`'s
+/// `cosserat_length_scale_m` for using the scene's effective resolution when
 /// literal grain scale is intractable).
 #[derive(Clone, Copy, Debug)]
 pub struct Grain {
@@ -24,33 +18,23 @@ pub struct Grain {
     pub spin: f32,
     pub radius: f32,
     pub mass: f32,
-    /// Accumulated planar orientation angle (radians) -- `integral(spin
-    /// dt)`, the actual rotation a real rolling grain undergoes. Purely
-    /// kinematic bookkeeping: no force/contact computation reads this (a
-    /// circular grain's dynamics are rotationally symmetric, `spin` alone is
-    /// what the physics needs), it exists so a RENDERER can show a grain
-    /// actually rolling instead of just sliding -- a visible gap found
-    /// building the first live grain demo (`sand_repose_angle_gui.rs`'s
-    /// Grains mode): grains genuinely roll (that's the entire point of
-    /// the rolling-resistance fixes), but nothing tracked an angle to
-    /// actually draw that rolling with.
+    /// Accumulated planar orientation angle (radians), `integral(spin dt)`.
+    /// Kinematic bookkeeping only: no force or contact computation reads it
+    /// (a circular grain's dynamics are rotationally symmetric, `spin` is
+    /// enough). It lets a renderer show a grain rolling rather than sliding.
     pub orientation: f32,
-    /// Real APIC affine matrix (Jiang, Schroeder, Selle, Teran & Stomakhin
-    /// 2015, "The Affine Particle-In-Cell Method") -- self-consistent grid
-    /// transfer state, NOT a duplicate of `spin`: `c` is reconstructed FRESH
-    /// each substep from the grid's own gathered local velocity field
-    /// (`gather_grid_to_grains`) and consumed by the NEXT scatter
-    /// (`scatter_grains_to_grid`), exactly the closed loop
-    /// `Particle::velocity_gradient` already provides for ordinary MPM
-    /// particles. `spin` stays the independent, `contact_law`-owned
-    /// rigid-body angular velocity (the actual physics grains roll with);
-    /// `c` is purely a transfer-layer device that lets a grain's momentum
-    /// exchange with the shared grid conserve linear AND angular momentum
-    /// without the grid-level dissipation pure PIC has (confirmed real,
-    ///: a grid-coupled grain pile stayed frozen near its initial
-    /// shape under pure PIC, matching the literature's own documented "PIC
-    /// causes sand to clump together" failure mode -- Jiang et al. 2015's
-    /// own granular collision comparison).
+    /// APIC affine matrix (Jiang, Schroeder, Selle, Teran & Stomakhin 2015,
+    /// "The Affine Particle-In-Cell Method"), grid transfer state, not a
+    /// duplicate of `spin`: `c` is rebuilt each substep from the gathered
+    /// local velocity field (`gather_grid_to_grains`) and consumed by the next
+    /// scatter (`scatter_grains_to_grid`), the loop
+    /// `Particle::velocity_gradient` provides for MPM particles. `spin` stays
+    /// the `contact_law`-owned rigid-body angular velocity the grain rolls
+    /// with; `c` lets the grain's exchange with the grid conserve linear and
+    /// angular momentum without pure PIC's grid-level dissipation (under pure
+    /// PIC a grid-coupled grain pile stayed frozen near its initial shape,
+    /// the "PIC causes sand to clump together" failure of Jiang et al.
+    /// 2015's granular collision comparison).
     pub c: Mat2,
 }
 
@@ -67,11 +51,6 @@ impl Grain {
         }
     }
 
-    /// Moment of inertia of a solid, uniform-density disc about its own
-    /// center -- standard formula (elementary rigid-body mechanics),
-    /// same convention `CosseratConfig::micro_inertia`'s own doc already
-    /// used (`I = 0.5 * m * r^2` for a solid disc/sphere's
-    /// mass-specific polar moment in 2D).
     /// A disc of `radius_m` metres and unit depth made of `elastic`, at
     /// `x` in cells: the 2D grain contract. Its mass per unit depth is
     /// `rho pi r^2` in the particles' own mass unit, `(rho / rho_ref) pi
@@ -92,6 +71,8 @@ impl Grain {
         Self::new(x, radius, mass)
     }
 
+    /// Moment of inertia of a solid, uniform-density disc about its centre,
+    /// `I = 0.5 * m * r^2`.
     pub fn moment_of_inertia(&self) -> f32 {
         0.5 * self.mass * self.radius * self.radius
     }

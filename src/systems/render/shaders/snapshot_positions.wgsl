@@ -2,7 +2,7 @@
 // the pre-step snapshot `prep_instances.wgsl` interpolates against for
 // "Fix Your Timestep" (Gaffer 2004) render smoothing. Called once per
 // render-frame's physics-step batch, BEFORE stepping (see
-// `Renderer::snapshot_particle_positions`'s own doc) -- zero CPU readback,
+// `Renderer::snapshot_particle_positions`'s doc) -- zero CPU readback,
 // stays GPU-resident the whole way.
 //
 // Particle struct layout (128 bytes) must match src/matter/particle.rs

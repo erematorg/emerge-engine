@@ -9,51 +9,41 @@ use crate::materials::utils::{
 use crate::materials::{ConstitutiveModel, MaterialModel, MaterialParams};
 use crate::particle::{Particle, ParticleUpdateCtx, Particles};
 
-/// Cited dry-sand grain diameter (medium sand, standard soil-
-/// classification convention) -- matches the value Haeri & Skonieczny 2022
-/// (CMAME, arXiv:2111.01523) calibrate their Excavation nonlocal-granular-
-/// fluidity case against. Used by `scale_contract` to check whether a
-/// scene's `dx_meters` is inside the physically valid continuum
-/// window for this material -- see that module's own doc for the formula.
+/// Dry medium-sand grain diameter (standard soil classification), the value
+/// Haeri & Skonieczny 2022 (CMAME, arXiv:2111.01523) calibrate their
+/// excavation nonlocal-granular-fluidity case against. `scale_contract`
+/// uses it to check that a scene's `dx_meters` lies in this material's
+/// continuum window (see that module for the formula).
 pub const GRAIN_DIAMETER_M: f32 = 0.3e-3;
 
-/// Real surface tension of water at 20 C -- standard physical constant
-/// (CRC Handbook of Chemistry and Physics).
+/// Surface tension of water at 20 C (CRC Handbook of Chemistry and Physics).
 pub const WATER_SURFACE_TENSION_N_M: f32 = 0.072;
 
-/// Real capillary cohesion stress (SI Pa) for wet sand, derived from
-/// grain-scale physics -- NOT a hand-picked magnitude. Replaces a flat
-/// `saturation_cohesion_coeff` constant with a formula: change the grain
-/// diameter or porosity and the cohesion recalculates correctly, instead of
-/// needing to be re-tuned by feel.
+/// Capillary cohesion stress (SI Pa) of wet sand from grain-scale physics,
+/// so it follows grain diameter and porosity instead of a flat
+/// `saturation_cohesion_coeff`.
 ///
-/// Two real, cited mechanisms, chained:
-/// 1. Capillary bridge FORCE between two grains in contact (Lian, Thornton
+/// Two mechanisms, chained:
+/// 1. Capillary bridge force between two grains in contact (Lian, Thornton
 ///    & Adams 1993, "A theoretical study of the liquid bridge forces
 ///    between two rigid spherical bodies," J. Colloid Interface Sci.
 ///    161:138-147): `F_c = 2*pi*R*gamma*cos(theta)`.
-/// 2. Continuum tensile/cohesive stress from that grain-scale force (Rumpf
-///    1962): `sigma_T = (1-porosity)/porosity * F_c / (4*R^2)`, using
-///    Rumpf's own simplifying assumption `porosity * coordination_number
-///    ~= pi` -- eliminates needing an independently measured coordination
-///    number, standard in the granular-cohesion literature this file
-///    already cites (Hornbaker et al. 1997; Halsey & Levine 1998).
+/// 2. Continuum tensile stress from that force (Rumpf 1962):
+///    `sigma_T = (1-porosity)/porosity * F_c / (4*R^2)`, with Rumpf's
+///    `porosity * coordination_number ~= pi`, which removes the need for a
+///    measured coordination number (as in Hornbaker et al. 1997; Halsey &
+///    Levine 1998).
 ///
-/// `porosity`: void fraction `e/(1+e)`, from the SAME cohesionless-soil
-/// void-ratio database `min_volume_jacobian` already uses -- 0.355 (dense,
-/// e_min=0.55) to 0.479 (loose, e_max=0.92). `contact_angle_deg`: water on
-/// clean quartz is close to 0 (fully wetting).
+/// `porosity`: void fraction `e/(1+e)`, from the same cohesionless-soil
+/// void-ratio data `min_volume_jacobian` uses -- 0.355 (dense, e_min=0.55)
+/// to 0.479 (loose, e_max=0.92). `contact_angle_deg`: water on clean quartz
+/// is close to 0 (fully wetting).
 ///
-/// Returns real SI pascals. Must be converted with the SAME convention the
-/// caller's own `lambda`/`mu` used, since `cohesion_bonus_pa` adds this
-/// straight into the same stress space those occupy: raw `lame_from_young`
-/// lambda/mu pairs with this assigned RAW; density-normalized
-/// `SimConfig::lame_from_si` lambda/mu pairs with
-/// `SimConfig::stress_from_si`. `examples/cpu/sand_water_saturation.rs`'s
-/// real call site uses the density-normalized family throughout -- this is
-/// NOT a case needing the raw-passthrough fix; see
-/// `rankine::q_factor_elastic_viscosity_pa_s`'s own doc for which real call
-/// sites actually had the mismatched-pairing bug (ice's, not sand's).
+/// Returns SI pascals. `cohesion_bonus_pa` adds it into the same stress space
+/// as `lambda`/`mu`, so convert it the way they were: raw `lame_from_young`
+/// values take it raw; `SimConfig::lame_from_si` values take
+/// `SimConfig::stress_from_si` (as `examples/cpu/sand_water_saturation.rs`
+/// does throughout).
 pub fn capillary_cohesion_stress_pa(
     grain_diameter_m: f32,
     porosity: f32,
@@ -68,49 +58,30 @@ pub fn capillary_cohesion_stress_pa(
     (1.0 - porosity) / porosity * f_c / (4.0 * r * r)
 }
 
-/// Real small-strain Kelvin-Voigt viscosity (SI Pa.s) for `elastic_viscosity`,
-/// derived from sand's own measured damping behavior -- NOT a hand-picked
-/// magnitude. Two independent sources bracket a small-strain damping ratio
-/// `zeta` of 0.5%-2% for clean sand (Seed & Idriss 1970, "Soil Moduli and
-/// Damping Factors for Dynamic Response Analyses"; Darendeli 2001 PhD
-/// dissertation modulus-reduction/damping curves, `D_min` for clean sand) --
-/// `damping_ratio` must be a value in that cited range, not an arbitrary
-/// tuning knob: measured live that this term's own viscous CFL
-/// bound (`DruckerPragerMaterial::timestep_bound`) roughly doubles substep
-/// count at the range's top (1%, 31->56 substeps/step on the
-/// `sand_water_saturation` scene) -- picking where in the cited range to
-/// sit is a real cost/damping tradeoff, not free, so left to the caller
-/// rather than baked in as a single constant.
+/// Small-strain Kelvin-Voigt viscosity (SI Pa.s) for `elastic_viscosity`,
+/// from sand's measured damping: two sources bracket a small-strain damping
+/// ratio `zeta` of 0.5%-2% for clean sand (Seed & Idriss 1970, "Soil Moduli
+/// and Damping Factors for Dynamic Response Analyses"; Darendeli 2001 PhD
+/// dissertation, `D_min` for clean sand). `damping_ratio` must lie in that
+/// range. Where to sit in it is a cost trade-off: this term's viscous CFL
+/// bound (`DruckerPragerMaterial::timestep_bound`) took the
+/// `sand_water_saturation` scene from 31 to 56 substeps per step at 1%,
+/// measured before the factor 2 below, so expect more now.
 ///
-/// Converted to an equivalent viscous damping coefficient via the standard
-/// geotechnical equivalent-linear relation, at the same 1 Hz reference
-/// frequency (`omega = 2*pi rad/s`) Seed & Idriss's own resonant-column
-/// tests used -- the standard reference frequency for this class of
-/// equivalent-viscous-damping conversion in soil dynamics. Disclosed
-/// fix (same story as `RankineMaterial::q_factor_elastic_
-/// viscosity_pa_s`'s own doc): the textbook `eta=2*zeta*G/omega` relation
-/// assumes a fully-matched `sigma=2G*eps+2*eta*D` tensor form, but this
-/// engine's own `kirchhoff_stress` applies the viscous term as `eta*D_dev`
-/// (no factor of 2 -- a deliberate, already-tested convention, see
-/// `ViscoelasticMaterial`'s own test) -- so the correct relation for THIS
-/// convention is `eta=4*zeta*G/omega` (double the naive textbook form),
-/// confirmed by the same hand derivation + numeric cyclic-oscillation test
-/// used to find and fix this for ice. Cost: since the real
-/// applied damping is now double what it was, the viscous CFL bound
-/// (`DruckerPragerMaterial::timestep_bound`) will bind roughly twice as
-/// hard too -- the measurement (1% damping ratio, 31->56
-/// substeps/step) was made against the UNDER-damped, pre-fix value; expect
-/// a further real increase now that the correct damping is actually
-/// applied.
+/// Equivalent viscous damping at the 1 Hz reference (`omega = 2*pi rad/s`)
+/// of Seed & Idriss's resonant-column tests. The textbook
+/// `eta = 2*zeta*G/omega` assumes `sigma = 2G*eps + 2*eta*D`; this engine's
+/// `kirchhoff_stress` applies `eta*D_dev` without the 2 (see
+/// `ViscoelasticMaterial`'s test), so here `eta = 4*zeta*G/omega`, as for
+/// ice (`RankineMaterial::q_factor_elastic_viscosity_pa_s`, checked by hand
+/// and by a cyclic-oscillation test).
 ///
-/// `shear_modulus_pa`: real SI shear modulus (`E / (2*(1+nu))`), the SAME
-/// material's own elastic stiffness -- not an independent input, so a
-/// stiffer sand automatically gets proportionally more damping, matching
-/// how `zeta` is defined (relative to `G`) in the cited curves.
+/// `shear_modulus_pa`: SI shear modulus (`E / (2*(1+nu))`) of the same
+/// material, so a stiffer sand gets proportionally more damping, as `zeta`
+/// is defined relative to `G`.
 ///
-/// Returns real SI Pa.s -- same pairing rule as `capillary_cohesion_stress_pa`'s
-/// own doc for `saturation_cohesion_coeff`: convert with whichever
-/// convention the caller's `lambda`/`mu` used.
+/// Returns SI Pa.s; convert it the way the caller's `lambda`/`mu` were (see
+/// `capillary_cohesion_stress_pa`).
 pub fn small_strain_elastic_viscosity_pa_s(shear_modulus_pa: f32, damping_ratio: f32) -> f32 {
     debug_assert!(
         (0.005..=0.02).contains(&damping_ratio),
@@ -121,12 +92,8 @@ pub fn small_strain_elastic_viscosity_pa_s(shear_modulus_pa: f32, damping_ratio:
     4.0 * damping_ratio * shear_modulus_pa / REFERENCE_OMEGA
 }
 
-// Test-only diagnostic counters: checking whether the NGF
-// rate-limiter cap (`project()`'s own `gamma.min(gamma_rate_limited)`)
-// actually BINDS in practice during a real collapse, and how severely, since
-// live `g_stats()` data showed `g` fully saturated almost instantly -- if the
-// cap rarely binds, the real 0.47x undershoot isn't the rate limiter at all.
-// `#[cfg(test)]`-gated: zero cost, zero presence in any non-test build.
+// Test-only counters of how often the NGF rate-limiter cap (`project()`'s
+// `gamma.min(gamma_rate_limited)`) binds during a collapse.
 #[cfg(test)]
 static NGF_CAP_TOTAL_COUNT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 #[cfg(test)]
@@ -196,21 +163,21 @@ pub struct DruckerPragerMaterial {
     /// the STORED singular values' product (the actual `deformation_gradient` written
     /// back), applied AFTER the shear-yield projection so friction/cohesion physics
     /// stay unaffected -- only engages when volumetric compression alone would exceed
-    /// sand's own packing limit. `update_particle`'s own comment (at the point of use)
+    /// sand's own packing limit. `update_particle`'s comment (at the point of use)
     /// records that this already goes beyond a naive clamp: the excess velocity along
     /// the compressed axis is zeroed too, a real inelastic (dissipative) event, not an
     /// elastic rebound off the floor. A simplified, single-J-threshold stand-in for
     /// DiMaggio-Sandler's full elliptical (p, q) cap, not a literal transcription --
     /// disclosed as such, matching this file's own convention for the Cosserat term.
     ///
-    /// 0.807 -- NOT 0.6 (Snow's default, previously copied over unsourced). Derived
+    /// 0.807, not Snow's 0.6 (which has no source for sand). Derived
     /// from measured void-ratio limits for cohesionless soils: `(1+e_min)/(1+e_max)`
     /// with the database mean `e_min=0.55, e_max=0.92` gives `1.55/1.92 = 0.8073`, a
-    /// ~19.3% maximum volumetric strain. At the old 0.6 (40% compression), an ordinary
+    /// ~19.3% maximum volumetric strain. At 0.6 (40% compression), an ordinary
     /// push essentially never reached the floor, leaving compression purely elastic --
     /// which is what read as sand "springing back" no matter how hard it's disturbed.
     /// The rescale itself floors each axis individually first -- see
-    /// `update_particle`'s own comment at the point of use for why (a pure
+    /// `update_particle`'s comment at the point of use for why (a pure
     /// product-rescale can't recover an axis already at zero under an extreme impact).
     pub min_volume_jacobian: f32,
     /// Compaction hardening: extra friction angle (radians) per unit of net
@@ -222,7 +189,7 @@ pub struct DruckerPragerMaterial {
     /// (denser packing -> higher friction resistance/interlocking is Bolton 1986's
     /// established relative-density-to-friction-angle relation -- the same paper
     /// already cited for the repose-angle target) -- but this coefficient is
-    /// a disclosed, simplified linear proportionality, NOT a claim of Bolton's own
+    /// a simplified linear proportionality, NOT a claim of Bolton's own
     /// precise empirical dilatancy-index formula. Single-phase (dry) compaction only
     /// -- real wet/saturated consolidation (Terzaghi effective stress, pore-pressure-
     /// gated densification) is a distinct phenomenon needing the mixture-coupling
@@ -233,253 +200,145 @@ pub struct DruckerPragerMaterial {
     /// doc for the cited PDE). `false` (default) = byte-identical to
     /// every existing behavior; every current constructor/preset builds via
     /// `..Self::new(...)`, so this cannot change anything unless explicitly
-    /// set. See `project()`'s own doc for exactly how `g` modulates the
+    /// set. See `project()`'s doc for exactly how `g` modulates the
     /// return mapping when enabled.
     pub ngf_enabled: bool,
     /// Extra friction angle (radians) required to INITIATE yielding while
     /// the material isn't currently straining, on top of `friction_angle`'s
-    /// own q-hardening. 0.0 (default) = byte-identical to every existing
-    /// behavior (every current preset builds via `..Self::new(...)`).
+    /// own q-hardening. 0.0 (default) = off.
     ///
-    /// Cited granular-physics phenomenon this models: an undisturbed
-    /// sand pile is experimentally stable anywhere between the angle of
+    /// An undisturbed sand pile is stable anywhere between the angle of
     /// repose (where flow arrests) and a higher maximum angle of stability
-    /// (where flow onsets) -- not one knife-edge value (Bagnold 1954;
-    /// Jaeger, Nagel & Behringer 1996, "Granular solids, liquids, and
-    /// gases," Rev. Mod. Phys. 68, the standard granular-physics review;
-    /// the same two-angle structure underlies the Bak-Tang-Wiesenfeld 1987
-    /// sandpile cellular-automaton toppling rule). `friction_angle` keeps
-    /// playing exactly the role it already does (the flowing/kinetic
-    /// threshold, used for the actual return-mapping projection, unchanged
-    /// from every existing calibrated value); `friction_angle +
-    /// static_friction_boost` is the higher onset/static threshold, used
-    /// ONLY to decide whether yielding starts at all, and only while the
-    /// material isn't currently straining -- see `rest_rate_scale`'s own
-    /// doc for how "currently straining" is measured. This is the real,
-    /// structural fix for a genuine gap found by direct derivation: this
-    /// material's own hardening law asymptotes `phi(q)` back to
-    /// `friction_angle` for large q regardless of history (no permanent
-    /// peak/residual split), so a marginally-yielded state sits exactly at
-    /// the yield boundary with ZERO safety margin against numerical noise
-    /// -- confirmed as the real mechanism behind dynamically-formed piles
-    /// creeping indefinitely even under heavy damping, while hand-placed
-    /// (never-yielded) piles hold indefinitely at the same angle.
+    /// (where flow starts) (Bagnold 1954; Jaeger, Nagel & Behringer 1996,
+    /// "Granular solids, liquids, and gases," Rev. Mod. Phys. 68; the same
+    /// two angles underlie the Bak-Tang-Wiesenfeld 1987 sandpile toppling
+    /// rule). `friction_angle` stays the flowing threshold used by the
+    /// return mapping; `friction_angle + static_friction_boost` only decides
+    /// whether yielding starts while the material is not straining (see
+    /// `rest_rate_scale`). The hardening law brings `phi(q)` back to
+    /// `friction_angle` for large q whatever the history, so a marginally
+    /// yielded particle sits on the yield surface with no margin against
+    /// noise: dynamically formed piles crept under heavy damping while
+    /// hand-placed ones held at the same angle.
     pub static_friction_boost: f32,
     /// Strain-rate scale (1/time, same units as `velocity_gradient`) over
     /// which `static_friction_boost` decays as the material starts actively
     /// straining: boost is multiplied by `exp(-strain_rate/rest_rate_scale)`,
-    /// so it is essentially fully active at rest and fades out once genuine
-    /// flow (not noise) is underway. Calibration knob (same
-    /// honest precedent as `cohesion`'s own doc) -- not a literature value,
-    /// tuned against this engine's own real substep dynamics. Irrelevant
-    /// when `static_friction_boost == 0.0`.
+    /// so it is fully active at rest and fades once flow is underway. A
+    /// calibration knob tuned against this engine's substep dynamics, not a
+    /// literature value (like `cohesion`). Irrelevant when
+    /// `static_friction_boost == 0.0`.
     pub rest_rate_scale: f32,
-    /// Opt-in stress-relaxation rate (1/time) for a particle's OWN
-    /// STORED deviatoric (shear) log-strain -- the actual elastic state
-    /// encoded in `deformation_gradient`, not a scalar summary. 0.0
-    /// (default) = byte-identical to every existing behavior.
+    /// Opt-in relaxation rate (1/time) of a particle's stored deviatoric
+    /// (shear) log-strain, the elastic state in `deformation_gradient`. 0.0
+    /// (default) = off.
     ///
-    /// Root cause this targets, found by direct tracing of `project()`'s
-    /// own math: return-mapping plasticity leaves a just-yielded particle's
-    /// `dev_norm` sitting EXACTLY on the yield surface (zero margin, by
-    /// construction -- the return-mapping's whole job is to satisfy the
-    /// yield equation with equality). A violently-collapsed pile's
-    /// particles yield constantly during the collapse, so they finish it
-    /// riding the yield surface at whatever local pressure/hardening
-    /// existed at their LAST yield event -- not the genuinely lower-stress
-    /// state their final, settled position would actually need. Any
-    /// nonzero ambient noise in `velocity_gradient` (real APIC/grid-
-    /// transfer chatter, present even at apparent rest) then has a real
-    /// chance of nudging a marginal particle back over the threshold every
-    /// substep, and the return-mapping re-clamps it right back onto the
-    /// surface -- never below it -- so these don't cancel out, they
-    /// compound. A pre-shaped particle never yielded even once: it starts
-    /// at `deformation_gradient = IDENTITY` (dev_norm=0) and only develops
-    /// whatever real shear its own final geometry needs, which for a real
-    /// angle of repose is genuinely BELOW yield with real margin -- same
-    /// noise magnitude, no threshold to cross, never yields again.
+    /// The return mapping leaves a just-yielded particle exactly on the yield
+    /// surface. A violently collapsed pile ends with its particles riding the
+    /// surface at the pressure and hardening of their last yield, not the
+    /// lower stress their settled position needs, so grid-transfer noise in
+    /// `velocity_gradient` keeps nudging them over and the return mapping
+    /// keeps clamping them back, never below. A pre-shaped particle starts at
+    /// `deformation_gradient = IDENTITY` and only builds the shear its
+    /// geometry needs, below yield, and never yields.
     ///
-    /// Grounded in real granular/soil mechanics: granular and clay soils
-    /// show slow stress relaxation / creep under sustained SUB-yield shear
-    /// (secondary consolidation), a genuinely different phenomenon from
-    /// Perzyna/mu(I) rate-dependence (which govern how fast yielding
-    /// ONSETS, not whether already-stored stress decays while inside the
-    /// yield surface). Implemented as the SAME mathematical form this
-    /// engine's own `ViscoelasticMaterial` already uses for Kelvin-Voigt
-    /// relaxation, applied to DP's elastic predictor instead:
-    /// `dev(t+dt) = dev(t) * exp(-elastic_relaxation_rate * rest_factor *
-    /// dt)`, gated by the SAME `rest_factor` (from `rest_rate_scale`)
-    /// `static_friction_boost` uses -- relaxation only applies while
-    /// genuinely at rest, never while actively flowing (active flow needs
-    /// its real elastic support, relaxing it away mid-flow would be
-    /// physically wrong).
+    /// Granular and clay soils relax stress slowly under sustained sub-yield
+    /// shear (secondary consolidation), distinct from Perzyna/mu(I) rate
+    /// dependence (how fast yielding starts). Same form as
+    /// `ViscoelasticMaterial`'s Kelvin-Voigt relaxation, on DP's elastic
+    /// predictor: `dev(t+dt) = dev(t) * exp(-elastic_relaxation_rate *
+    /// rest_factor * dt)`, gated by the `rest_factor` of `rest_rate_scale`,
+    /// so it never relaxes the elastic support of active flow.
     pub elastic_relaxation_rate: f32,
-    /// Opt-in relaxation rate (1/time) for the PLASTIC memory --
-    /// `friction_hardening` (q) and `log_volume_strain` -- toward their own
-    /// neutral/virgin baseline (`friction_residual/hardening_peak` and
-    /// `0.0`, the SAME values `init_particle` sets for a fresh particle).
-    /// 0.0 (default) = byte-identical to every existing behavior.
+    /// Opt-in relaxation rate (1/time) of the plastic memory
+    /// (`friction_hardening` q and `log_volume_strain`) toward the values
+    /// `init_particle` sets (`friction_residual/hardening_peak` and `0.0`).
+    /// 0.0 (default) = off.
     ///
-    /// Directly evidenced (not guessed) as the real target, correcting an
-    /// earlier attempt that relaxed `elastic_relaxation_rate`
-    /// (the elastic STRAIN, not the plastic memory) and measured NO effect:
-    /// a long-horizon measurement of the real un-arrested creep scene
-    /// (`diag_j_and_plastic_memory_drift_long_horizon`) showed the elastic
-    /// volumetric/deviatoric state sitting essentially perfectly at rest
-    /// (|J-1| median/p90 == 0.0) at every checkpoint from step 3000 to
-    /// 25000, while `friction_hardening` sat persistently far from its
-    /// baseline (median |q-baseline| growing 0.696->0.723 over that same
-    /// window) and `log_volume_strain` grew a non-shrinking tail
-    /// (p90 0.017->0.043) -- tracking the shape's own continuing decline.
-    /// The one test that DID achieve a perfect frozen plateau
-    /// (`diag_collapsed_pile_after_full_tensor_state_reset`) reset BOTH q
-    /// and log_volume_strain (alongside F) to exactly this same baseline.
+    /// Targets what a long-horizon run of a creeping pile showed
+    /// (`diag_j_and_plastic_memory_drift_long_horizon`): the elastic state at
+    /// rest (|J-1| median and p90 at 0.0 from step 3000 to 25000) while q
+    /// stayed far from its baseline (median |q-baseline| 0.696 -> 0.723) and
+    /// `log_volume_strain` grew a tail (p90 0.017 -> 0.043). Resetting both
+    /// with F (`diag_collapsed_pile_after_full_tensor_state_reset`) froze the
+    /// pile.
     ///
-    /// **REAL RESULT: CLEANLY FALSIFIED** -- this field does NOT
-    /// arrest creep. `diag_hardening_relaxation_calibration_sweep`
-    /// (`tests/accuracy.rs`), run for the first time after
-    /// sitting untested (the doc here previously, wrongly, called this an
-    /// open question -- it had already been correctly listed as falsified
-    /// over in `post_event_relax_threshold`'s own doc; the two disagreed,
-    /// this was the stale one): baseline (rate=0) creeps 24.8deg -> 16.2deg
-    /// from step 7500 to 26500 (the confirmed problem). EVERY tested
-    /// nonzero rate makes it WORSE, not better -- rate=0.01: 24.0 -> 15.8deg;
-    /// rate=0.1: 22.4 -> 14.8deg. Higher rates just flatten the pile further
-    /// from the very start, without slowing the actual ongoing decline
-    /// between checkpoints -- continuously relaxing the plastic memory
-    /// removes the material's ability to hold ANY elevated hardening state,
-    /// including the legitimate one supporting its own settled shape, same
-    /// real failure mode already documented for the other continuously-
-    /// active mechanisms tried and ruled out (static/kinetic
-    /// hysteresis, `elastic_relaxation_rate`). The working fix for
-    /// this exact problem is `post_event_relax_threshold` (edge-triggered,
-    /// one-time, not continuous) -- see that field's own doc.
-    ///
-    /// Left in place, still real opt-in physics (a material's plastic
-    /// memory fading over time is not an unreasonable phenomenon to model
-    /// in general), 0.0 default = byte-identical to every existing scene --
-    /// just do not reach for this to fix creep. That's proven not to work.
+    /// It does not arrest creep (`diag_hardening_relaxation_calibration_sweep`
+    /// in `tests/accuracy.rs`): the baseline creeps 24.8 -> 16.2 degrees from
+    /// step 7500 to 26500, rate 0.01 gives 24.0 -> 15.8, rate 0.1 gives
+    /// 22.4 -> 14.8. A continuous relaxation removes the hardening that
+    /// supports the settled shape too. For creep use
+    /// `post_event_relax_threshold` (edge-triggered, one time). Kept as opt-in
+    /// physics: plastic memory fading over time is a reasonable thing to
+    /// model elsewhere.
     pub hardening_relaxation_rate: f32,
-    /// Opt-in EDGE-TRIGGERED elastic-strain reset -- fires ONCE when a
-    /// particle's own strain-rate crosses from above this threshold to below
-    /// it (was actively straining, just went quiet), instead of being
-    /// continuously active while some condition holds. 0.0 (default) =
-    /// byte-identical to every existing behavior.
+    /// Opt-in edge-triggered elastic-strain reset: fires once when a
+    /// particle's strain rate falls from above this threshold to below it
+    /// (it was straining, it just went quiet). 0.0 (default) = off.
     ///
-    /// Grounded in an established technique, not invented from
-    /// scratch: Cundall 1982's own "kinetic damping" -- the SAME paper
-    /// already cited for this engine's continuous `cundall_damping` --
-    /// resets state to zero at each DETECTED kinetic-energy PEAK (an edge,
-    /// not a level), repeated for successive peaks, to reach static
-    /// equilibrium from a dynamic simulation. This applies the same
-    /// PRINCIPLE (detect an event, act once, then get out of the way) at
-    /// per-particle granularity (strain-rate falling edge) rather than one
-    /// global kinetic-energy peak -- a deliberate, adaptation:
-    /// different regions of a granular pile go quiet at different times
-    /// (the base settles while the top is still tumbling), so a single
-    /// global trigger would be the wrong granularity for this problem.
-    /// `resetDeformation()` (F -> IDENTITY for all particles) is itself a
-    /// real, named, first-class method in Stomakhin/Jiang's own production
-    /// MPM codebase (`ziran2020`) -- confirming the OPERATION is a
-    /// recognized one, even though neither that codebase nor Cundall's own
-    /// paper wires it to an automatic per-particle trigger the way this
-    /// does.
+    /// The principle of Cundall 1982's kinetic damping (the paper cited for
+    /// `cundall_damping`), which resets state at each detected kinetic-energy
+    /// peak to reach static equilibrium: detect an event, act once. Applied
+    /// per particle, on a strain-rate falling edge, because parts of a pile go
+    /// quiet at different times. `resetDeformation()` (F -> IDENTITY) is a
+    /// method of Stomakhin/Jiang's `ziran2020`; neither it nor Cundall wires
+    /// it to a per-particle trigger.
     ///
-    /// Directly answers the decisive finding: a ONE-TIME
-    /// reset of `deformation_gradient` alone (no scalar reset) reproduces
-    /// the full frozen plateau (29.6deg, `diag_collapsed_pile_after_
-    /// deformation_gradient_only_reset`); THREE continuously-active
-    /// mechanisms tried before this (static/kinetic hysteresis,
-    /// `elastic_relaxation_rate` slow AND fast, `hardening_relaxation_rate`)
-    /// were all cleanly falsified -- a continuous suppression fights the
-    /// material's ability to hold ANY shear stress forever, which is a
-    /// fundamentally different (and wrong) shape from a one-time cleanup.
-    /// This field is the first mechanism built with the
-    /// correct (edge-triggered) shape.
+    /// A one-time reset of `deformation_gradient` alone reproduces the frozen
+    /// plateau (29.6 degrees, `diag_collapsed_pile_after_deformation_gradient_
+    /// only_reset`), while the continuous mechanisms (static/kinetic
+    /// hysteresis, `elastic_relaxation_rate` slow and fast,
+    /// `hardening_relaxation_rate`) all failed: continuous suppression
+    /// removes the ability to hold any shear stress.
     ///
-    /// Uses `Particle::hardening_scale` as edge-detection memory (stores
-    /// `1.0 + previous_substep_strain_rate_norm` -- offset by 1.0 so the
-    /// value stays comfortably positive and never trips
-    /// `projection.rs`'s own `<= 0.0` non-finite/invalid safety net, and
-    /// so the at-rest value, 1.0, matches every other material's own
-    /// "unstressed" convention for this field). Deliberate reuse, not
-    /// a hack: `hardening_scale` is verified unused by `DruckerPragerMaterial`
-    /// anywhere else (its own `timestep_bound` explicitly ignores it via
-    /// `_hardening_scale`) -- the SAME "meaning depends on the active
-    /// material" pattern `friction_hardening`/`log_volume_strain` already
-    /// use, not a new struct field (the 128-byte `Particle` struct has zero
-    /// spare padding left to add one).
+    /// Uses `Particle::hardening_scale` as edge memory (`1.0 +
+    /// previous_substep_strain_rate_norm`, offset by 1.0 so it stays positive
+    /// for `projection.rs`'s `<= 0.0` safety net and reads 1.0 at rest like
+    /// other materials). `DruckerPragerMaterial` does not otherwise use that
+    /// field (its `timestep_bound` ignores `_hardening_scale`), and the
+    /// 128-byte `Particle` has no spare room for a new one.
     pub post_event_relax_threshold: f32,
-    /// Real Cosserat/micropolar grain-scale rolling-resistance coupling
-    /// (de Borst, Sabet & Hageman 2022, "Non-associated Cosserat
-    /// plasticity", IJMS 230:107535, open access) -- the confirmed root
-    /// cause of this material's long-standing self-arrest gap (real
-    /// angle-of-repose literature: repose angle is set by rolling
-    /// friction/grain size/container geometry, NOT damping, E, nu, or
-    /// restitution -- a scalar sliding-friction model has no notion of
-    /// rolling at all). 0.0 (default) = fully disabled, byte-identical to
-    /// every existing preset/scene.
+    /// Cosserat/micropolar grain-scale rolling-resistance coupling (de Borst,
+    /// Sabet & Hageman 2022, "Non-associated Cosserat plasticity", IJMS
+    /// 230:107535, open access). The repose angle is set by rolling friction,
+    /// grain size and container geometry, not damping, E, nu or restitution,
+    /// and a scalar sliding-friction model has no rolling at all. 0.0
+    /// (default) = off.
     ///
-    /// DISCLOSED ADAPTATION, not a literal drop-in of the cited
-    /// paper's formula: their generalized J2 = a1*(sT:s) + a2*(s:s) +
-    /// a3*(mT:m)/l^2 assumes a general (possibly asymmetric) stress
-    /// tensor. This engine's `DruckerPragerMaterial` works in SVD/
-    /// principal-stretch space (`dev`, `dev_norm` below) -- inherently
-    /// symmetric by construction, with no antisymmetric stress
-    /// representation to split a1/a2 across. The couple-stress magnitude
-    /// is instead added as a dimensionally-consistent strengthening
-    /// term on the SAME yield threshold `cohesion` already occupies (a
-    /// stress-like quantity converted to this material's strain-space
-    /// units via the identical `/(2*mu)` conversion `cohesion`'s own doc
-    /// derives) -- real physics (couple-stress genuinely resists yielding),
-    /// real citation for the coupling's EXISTENCE and the elastic relation
-    /// producing `m`, but an adapted integration point for THIS specific
-    /// SVD-based formulation, not the paper's own tensor-split equation.
-    /// Revisit if this material is generalized off SVD-space.
+    /// Adapted, not the paper's formula: their generalized J2 = a1*(sT:s) +
+    /// a2*(s:s) + a3*(mT:m)/l^2 assumes a possibly asymmetric stress, while
+    /// this material works in SVD principal-stretch space (`dev`, `dev_norm`),
+    /// symmetric by construction. The couple-stress magnitude is added as a
+    /// strengthening term on the yield threshold `cohesion` occupies,
+    /// converted to strain-space units by the same `/(2*mu)`. The coupling's
+    /// existence and the elastic relation giving `m` are cited; its
+    /// integration point is this SVD formulation's.
     pub cosserat_modulus_pa: f32,
-    /// Real internal length scale `l` for the coupling above. Real,
-    /// MEASURED finding: using the LITERAL grain diameter
-    /// (`GRAIN_DIAMETER_M`, 0.3mm) makes `l^2` ~9e-8 m^2, crushing the
-    /// couple-stress term to ~1e-8 relative to the yield check's other
-    /// terms (order 1e-2 to 1) regardless of curvature magnitude -- the
-    /// grid cell (`dx_meters`, typically ~1cm) cannot resolve rotation
-    /// gradients at the true sub-millimeter grain scale the cited paper's
-    /// own `l` describes; real shear bands in dry sand are ~10-20 grain
-    /// diameters wide (a few mm), thinner than a typical game-scale MPM cell.
-    /// Same real, ALREADY-PRECEDENTED compromise this file's own NGF
-    /// config already makes (`EFFECTIVE_GRAIN_DIAMETER_M=0.008`, disclosed
-    /// there as "calibrated at THIS SIMULATION's own resolution, not
-    /// literal dry-sand micro-physics"): set this to the scene's own
-    /// `dx_meters` (what the discretization can actually resolve), not the
-    /// literal grain diameter -- an honest, simulation-scale
-    /// calibration, not a claim about real grain size.
+    /// Internal length scale `l` of the coupling above. With the literal
+    /// grain diameter (`GRAIN_DIAMETER_M`, 0.3 mm) `l^2 ~ 9e-8 m^2` crushes the
+    /// couple-stress term to ~1e-8 of the yield check's other terms: a ~1 cm
+    /// cell cannot resolve rotation gradients at grain scale (dry-sand shear
+    /// bands are 10-20 grain diameters, a few mm). Set it to the scene's
+    /// `dx_meters`, what the grid resolves, a simulation-scale calibration
+    /// like the NGF `EFFECTIVE_GRAIN_DIAMETER_M = 0.008`, not a grain size.
     pub cosserat_length_scale_m: f32,
-    /// Real apparent cohesion (Pa-equivalent, same stress units as `cohesion`)
-    /// per unit of a coupled `Particle::scalar_field` value read as saturation
-    /// -- see `cohesion_bonus_pa`'s own doc for the mechanism and citation.
-    /// 0.0 (default) = byte-identical to every existing preset/scene; this
-    /// field is inert unless a scene actually wires a `ScalarDiffusionField`
-    /// to `scalar_field` AND sets this nonzero.
+    /// Apparent cohesion (Pa-equivalent, same units as `cohesion`) per unit
+    /// of a coupled `Particle::scalar_field` read as saturation (see
+    /// `cohesion_bonus_pa`). 0.0 (default) = off; inert unless a scene wires a
+    /// `ScalarDiffusionField` to `scalar_field` and sets this.
     ///
-    /// A DIFFERENT, separately-tracked quantity from `cohesion` above --
-    /// that field is a numerical MPM-resolution-artifact
-    /// compensation, calibrated against the Lajeunesse runout benchmark;
-    /// this one is real, cited apparent cohesion from capillary bridging.
-    /// Conflating the two under one field would corrupt that calibration
-    /// and make neither term honestly interpretable -- kept separate on
-    /// purpose, added together at the yield check the same way
-    /// `couple_stress_term` already sits alongside `cohesion_term` without
-    /// merging into it.
+    /// Separate from `cohesion`, which compensates an MPM resolution artifact
+    /// and is calibrated against the Lajeunesse runout; this one is cited
+    /// capillary cohesion. Merging them would spoil that calibration, so
+    /// they are added side by side at the yield check, like
+    /// `couple_stress_term` next to `cohesion_term`.
     pub saturation_cohesion_coeff: f32,
-    /// Saturation degree (0-1) at which apparent capillary cohesion peaks --
-    /// see `cohesion_bonus_pa`'s own doc. Real granular-physics literature
-    /// (Hornbaker et al. 1997; Halsey & Levine 1998; Scheel et al. 2008,
-    /// "Morphological clues to wet granular pile stability," Nat. Mater.)
-    /// places the real pendular-regime peak in the LOW-saturation range,
-    /// not at full saturation. 0.3 (default) is an estimate
-    /// in that range, not a literal transcription of any one paper's
-    /// measured value -- a tunable calibration knob, same honest-disclosure
-    /// convention as `cosserat_length_scale_m`'s own doc. Irrelevant when
+    /// Saturation degree (0-1) at which apparent capillary cohesion peaks
+    /// (see `cohesion_bonus_pa`). The pendular-regime peak lies at low
+    /// saturation (Hornbaker et al. 1997; Halsey & Levine 1998; Scheel et al.
+    /// 2008, "Morphological clues to wet granular pile stability," Nat.
+    /// Mater.); 0.3 (default) is an estimate in that range, a calibration
+    /// knob like `cosserat_length_scale_m`. Irrelevant when
     /// `saturation_cohesion_coeff == 0.0`.
     pub pendular_regime_ceiling: f32,
     /// Kelvin-Voigt viscous damping on the ELASTIC (sub-yield) response --
@@ -493,61 +352,35 @@ pub struct DruckerPragerMaterial {
     /// grid-level Cundall damping (opposes velocity CHANGE, i.e. force,
     /// including gravity's own) is not.
     ///
-    /// Gap this closes: the Drucker-Prager cone (Klar
-    /// 2016) trims plastic strain only past yield -- below it, this
-    /// material has ZERO built-in dissipation, a perfect elastic spring.
-    /// Measured: a firm push against a settled pile leaves
-    /// kinetic energy ringing for 500+ substeps with no built-in mechanism
-    /// to damp it, because most everyday disturbances never cross the
-    /// yield cone at all. 0.0 (default) = byte-identical to every existing
-    /// preset/scene.
+    /// The Drucker-Prager cone (Klar 2016) only trims plastic strain past
+    /// yield; below it this material is a perfect elastic spring, and a firm
+    /// push on a settled pile rang for 500+ substeps. 0.0 (default) = off.
     pub elastic_viscosity: f32,
-    /// Opt-in volumetric-correction limiter (Tampubolon, Gast, Klar,
-    /// Fu, Teran, Jiang & Museth 2017, SIGGRAPH/ACM TOG 36:4, "Multi-species
-    /// simulation of porous sand and water mixtures" -- the paper's own
-    /// first author, Andre PRADHANA Tampubolon, is who this flag is named
-    /// after; mechanism re-derived against Blatny & Gaume 2025's own real
-    /// adaptation, `matter/src/simulation/plasticity.cpp`, since
-    /// Tampubolon's own original targets an IMPLICIT solve this material
-    /// does not use). `false` (default) = byte-identical to every existing
-    /// preset/scene.
+    /// Opt-in volumetric-correction limiter, after Tampubolon, Gast, Klar, Fu,
+    /// Teran, Jiang & Museth 2017 (SIGGRAPH/ACM TOG 36:4, "Multi-species
+    /// simulation of porous sand and water mixtures"; the flag takes the first
+    /// author's name, Andre Pradhana Tampubolon), re-derived against Blatny &
+    /// Gaume 2025's explicit adaptation (`matter/src/simulation/
+    /// plasticity.cpp`), since the original targets an implicit solve.
+    /// `false` (default) = off.
     ///
-    /// Targets a DIFFERENT, sibling bug from `min_volume_jacobian`'s own cap
-    /// surface: `project`'s own tension-cutoff branch (`dev_norm == 0.0 ||
-    /// trace > 0.0`, NOT the branch this file calls "Case III" -- that name
-    /// refers to the ordinary shear-yield cone projection instead, see its
-    /// own comment) projects a particle's full deformation back to
-    /// `sigma=(1,1)` -- a correct, textbook Drucker-Prager cone-apex
-    /// return (confirmed byte-for-byte identical to `sparkl`'s own real,
-    /// published reference, `sparkl/src_core/dynamics/models/
-    /// plasticity_drucker_prager.rs`, NOT a bug unique to this engine) --
-    /// EVERY time it fires, with no memory of having already done so once
-    /// this compaction cycle. Repeated firings (e.g. successive poured
-    /// batches each briefly overshooting into net expansion on impact) each
-    /// bake in a small one-way volume gain with nothing to cancel it out
-    /// over the long run -- root-caused against this exact symptom in a
-    /// poured pile (`sand_pile_built_by_slow_pour_tracking_real_surface_
-    /// height`'s own real dead end: ~2.25 cells of height added per pour
-    /// batch, regardless of real physical settling).
+    /// `project`'s tension-cutoff branch (`dev_norm == 0.0 || trace > 0.0`;
+    /// "Case III" in this file is the shear-yield cone branch) returns the
+    /// deformation to `sigma = (1,1)`, the textbook cone-apex return (the same
+    /// as `sparkl`'s `plasticity_drucker_prager.rs`), every time it fires,
+    /// with no memory. Repeated firings (poured batches overshooting into
+    /// expansion on impact) each keep a small volume gain: a slowly poured
+    /// pile gained ~2.25 cells of height per batch
+    /// (`sand_pile_built_by_slow_pour_tracking_real_surface_height`).
     ///
-    /// Mechanism (NOT a 1:1 port of Blatny's own richer
-    /// four-branch model, which an earlier version of this field's own doc
-    /// attempted and found does not translate cleanly to this material's
-    /// simpler two-branch structure): a bounded "one real
-    /// give-back per compaction cycle" limiter. The FIRST time this branch
-    /// fires since the particle was last genuinely non-yielding (`project`
-    /// returned `None` or took the shear-yield branch), the correction
-    /// applies exactly as before (full apex return). Every SUBSEQUENT
-    /// firing, until a real non-yielding step resets the flag, is a real
-    /// no-op (`ProjectedBranch::DebtBlocked`, trial state passed through
-    /// unchanged, no volume/hardening update) instead of repeatedly
-    /// re-injecting volume -- the targeted fix for the confirmed
-    /// mechanism (log_volume_strain tracking `ln(prev_det)` on every
-    /// firing, with a physically-plausible systematic bias toward
-    /// expansion-leaning trial states from pour impacts, per this
-    /// investigation's own direct tracing of the update_particle code).
-    /// See `Particles::eps_pl_vol_pradhana`'s own doc for the persistent
-    /// per-particle flag this needs.
+    /// One give-back per compaction cycle (Blatny's four-branch model does
+    /// not map onto this two-branch material): the first firing since the
+    /// particle was last non-yielding (`project` returned `None` or took the
+    /// shear branch) applies the full apex return; later firings, until a
+    /// non-yielding step clears the flag, are no-ops
+    /// (`ProjectedBranch::DebtBlocked`, trial state unchanged, no volume or
+    /// hardening update). The persistent flag is
+    /// `Particles::eps_pl_vol_pradhana`.
     pub use_pradhana: bool,
 }
 
@@ -564,24 +397,19 @@ struct ProjectInputs {
     nonlocal_fluidity: f32,
     strain_rate_norm: f32,
     cosserat_curvature: Vec2,
-    /// Real apparent cohesion (Pa-equivalent) from `cohesion_bonus_pa` --
-    /// see that method's own doc. 0.0 when `saturation_cohesion_coeff == 0.0`.
+    /// Apparent cohesion (Pa-equivalent) from `cohesion_bonus_pa`; 0.0 when
+    /// `saturation_cohesion_coeff == 0.0`.
     cohesion_bonus_pa: f32,
-    /// See `Particles::eps_pl_vol_pradhana`'s own doc. 0.0 when
+    /// See `Particles::eps_pl_vol_pradhana`'s doc. 0.0 when
     /// `use_pradhana == false` (every existing preset/scene).
     eps_pl_vol_pradhana: f32,
 }
 
-/// Real outcome of one `DruckerPragerMaterial::project` call -- needed by
-/// `update_particle` to drive `eps_pl_vol_pradhana`'s own "one real
-/// give-back per compaction cycle" flag (see that field's doc):
-/// `TensionCutoff` sets the flag (a real correction was just applied);
-/// `DebtBlocked` LEAVES the flag set (the correction was suppressed this
-/// time, still "used up" -- not yet a real non-yielding step); an elastic
-/// step OR the ordinary shear-yield branch ("Case III" in this file's own
-/// established naming, see its doc) both CLEAR the flag (real, genuine
-/// non-tension-cutoff behavior -- the compaction cycle is considered done,
-/// a future tension-cutoff firing gets a fresh real correction again).
+/// Outcome of one `DruckerPragerMaterial::project` call, driving
+/// `eps_pl_vol_pradhana`'s one-give-back flag (see `use_pradhana`):
+/// `TensionCutoff` sets it; `DebtBlocked` leaves it set (suppressed, still
+/// used up); an elastic step or the shear-yield branch ("Case III") clears
+/// it, ending the compaction cycle.
 enum ProjectedBranch {
     TensionCutoff,
     /// The tension-cutoff condition fired again, but `eps_pl_vol_pradhana`
@@ -630,15 +458,12 @@ impl DruckerPragerMaterial {
     ///
     /// Matches sparkl/wgsparkl API: `DruckerPragerPlasticity::new(E, nu)`.
     /// Canonical demo value (sparkl basic2): E = 1e5, ν = 0.2.
-    /// **Grid units, NOT real Pascals** (real disclosure added,
-    /// same finding as `NeoHookeanMaterial::from_young_modulus`'s own doc):
-    /// calls [`lame_from_young`] directly, never touches `dx_meters`/
-    /// density. For a correctly SI-to-grid-converted material, build
-    /// an [`Elastoplastic`](crate::materials::Elastoplastic) with
+    /// **Grid units, not pascals**: calls [`lame_from_young`] directly and
+    /// never touches `dx_meters` or density. For an SI material build an
+    /// [`Elastoplastic`](crate::materials::Elastoplastic) with
     /// `model: PlasticityModel::Granular { friction_angle_deg, dilatancy_angle_deg }`
-    /// and call its `.material(&config)` (real dispatch, see that method's
-    /// own doc) -- `Self::from_physical` exists but its `GranularProps`
-    /// input type is crate-internal, not constructible from outside.
+    /// and call its `.material(&config)`; `Self::from_physical` takes a
+    /// crate-internal `GranularProps`.
     pub fn from_young_modulus(young_modulus: f32, poisson_ratio: f32) -> Self {
         let (lambda, mu) = lame_from_young(young_modulus, poisson_ratio);
         Self::new(lambda, mu)
@@ -671,22 +496,13 @@ impl DruckerPragerMaterial {
         }
     }
 
-    /// Gravel: φ=42°, ψ=8° dilatancy. A genuinely different real granular
-    /// material from the same Drucker-Prager framework, not a sand
-    /// variant -- cited range (not guessed, verified):
-    /// gravel's real internal friction angle spans ~30-48°, with dense/
-    /// well-graded gravel exceeding 45° (standard geotechnical range,
-    /// cross-checked against multiple real sources -- ScienceDirect's own
-    /// "Friction Angle" topic overview and Geoengineer.org's "Angle of
-    /// Internal Friction" reference among them). 42° sits in the real
-    /// dense-gravel band, same real "dense, compacted" register as
-    /// `dilatant()`'s own 38° for sand. Standard geotechnical fact
-    /// (not this project's own model-fitting): larger, more angular grains
-    /// interlock more than sand's rounder grains, giving gravel a real,
-    /// somewhat higher dilatancy than sand at a comparable density -- 8°
-    /// here is a disclosed, moderate estimate (between `cohesionless`'s
-    /// implicit 0° and `dilatant`'s own 12°), not independently sourced to
-    /// a gravel-specific dilatancy measurement.
+    /// Gravel: φ=42°, ψ=8° dilatancy. Gravel's internal friction angle spans
+    /// ~30-48°, dense well-graded gravel above 45° (ScienceDirect's "Friction
+    /// Angle" overview, Geoengineer.org's "Angle of Internal Friction");
+    /// 42° is in the dense band, the register of `dilatant()`'s 38° for sand.
+    /// Larger, more angular grains interlock and dilate more than sand; 8° is
+    /// an estimate between `cohesionless` (0°) and `dilatant` (12°), not a
+    /// measured gravel dilatancy.
     pub fn gravel(young_modulus: f32, poisson_ratio: f32) -> Self {
         let (lambda, mu) = lame_from_young(young_modulus, poisson_ratio);
         Self {
@@ -696,22 +512,12 @@ impl DruckerPragerMaterial {
         }
     }
 
-    /// Standard geotechnical relationship for a cohesionless granular
-    /// material (Coulomb 1776; standard modern statement e.g. Lambe &
-    /// Whitman, *Soil Mechanics*, 1969): the theoretical angle of repose of
-    /// a loose, cohesionless pile EQUALS its internal friction angle -- the
-    /// same real quantity this material already carries as `friction_angle`,
-    /// exposed here as a plain, versatile, zero-cost utility (pure
-    /// conversion, never called during simulation) so any consumer (a demo's
-    /// own egui panel, a test assertion, the host application's own material-authoring code)
-    /// can ask "what real repose angle does THIS preset predict" without
-    /// reaching into the struct's own radians-valued field or re-deriving
-    /// the conversion. Only exact for the pure cohesionless case -- a
-    /// nonzero `cohesion` (see that field's own doc: a numerical
-    /// compensation term here, not real physical cohesion) or nonzero
-    /// `dilatancy_angle` shifts the REAL settled angle away from this
-    /// theoretical value; this reports the underlying material constant,
-    /// not a live measurement of any specific pile.
+    /// For a loose cohesionless pile the theoretical angle of repose equals
+    /// the internal friction angle (Coulomb 1776; Lambe & Whitman, *Soil
+    /// Mechanics*, 1969), so this returns `friction_angle` in degrees, for a
+    /// demo panel, a test or the host application's material authoring. Exact only for the pure
+    /// cohesionless case: a nonzero `cohesion` (a numerical compensation
+    /// here) or `dilatancy_angle` moves a real pile's angle away from it.
     pub const fn predicted_repose_angle_deg(&self) -> f32 {
         self.friction_angle.to_degrees()
     }
@@ -724,7 +530,7 @@ impl DruckerPragerMaterial {
     /// `trace_ln_volume_ratio` is `project`'s own `trace` (ln of the current net
     /// volume ratio vs the particle's initial state, instantaneous + accumulated
     /// history combined) at the exact moment of yielding -- see
-    /// `compaction_sensitivity`'s own doc. Zero when the field is at its 0.0
+    /// `compaction_sensitivity`'s doc. Zero when the field is at its 0.0
     /// default, so this is byte-identical to the original q-only formula unless
     /// opted in.
     fn alpha(&self, q: f32, trace_ln_volume_ratio: f32) -> f32 {
@@ -736,7 +542,7 @@ impl DruckerPragerMaterial {
     /// coefficient below, and `current_friction_coefficient` converts into
     /// an ordinary Coulomb wall coefficient (`tan(phi)`, NOT `alpha`,
     /// which is a different, DP-cone-specific number for the same angle --
-    /// see that method's own doc). Extracted so both conversions share one
+    /// see that method's doc). Extracted so both conversions share one
     /// real formula instead of drifting apart.
     fn phi(&self, q: f32, trace_ln_volume_ratio: f32, phi_delta: f32) -> f32 {
         let compaction_boost = self.compaction_sensitivity * (-trace_ln_volume_ratio).max(0.0);
@@ -748,7 +554,7 @@ impl DruckerPragerMaterial {
 
     /// Same formula as `alpha`, with an extra additive friction-angle term
     /// (`phi_delta`) -- used by `project`'s static/kinetic onset check (see
-    /// `static_friction_boost`'s own doc). `phi_delta=0.0` makes this
+    /// `static_friction_boost`'s doc). `phi_delta=0.0` makes this
     /// byte-identical to `alpha`.
     fn alpha_with_phi_delta(&self, q: f32, trace_ln_volume_ratio: f32, phi_delta: f32) -> f32 {
         let s = self.phi(q, trace_ln_volume_ratio, phi_delta).sin();
@@ -760,41 +566,29 @@ impl DruckerPragerMaterial {
     /// Returns `Some((projected_sigma, delta_q))` if projection occurred (plastic step),
     /// `None` if the trial state is inside the yield surface (elastic step).
     ///
-    /// SELF-CONSISTENT (closest-point-projection) return mapping: `alpha` is evaluated
-    /// at the END-of-step hardening state `q + gamma`, not the pre-step `q` -- real
-    /// numerical rigor per Simo & Taylor 1985 ("Consistent tangent operators for
-    /// rate-independent elastoplasticity," CMAME 48:101-118) and Simo & Hughes,
-    /// *Computational Inelasticity* (1998), the standard reference on return-mapping
-    /// consistency. `sparkl::DruckerPragerPlasticity::project_deformation_gradient`
-    /// and `wgsparkl::models::drucker_prager::project_deformation_gradient` both use
-    /// the cheaper single-pass (pre-step `q`) version instead -- disclosed
-    /// deviation from those reference implementations, not an oversight: because
-    /// `alpha` depends on `q + gamma` and `gamma` itself depends on `alpha`, this is a
-    /// genuinely coupled nonlinear system, solved here via fixed-point iteration
-    /// (`phi(q)` is bounded/smooth, converges in a handful of iterations). `q` is the
-    /// accumulated plastic shear-strain norm; it is expected to keep growing slowly
-    /// under sustained load even once a pile looks "settled" -- that mirrors real
-    /// critical-state soil mechanics (friction angle relaxing from peak toward
-    /// residual as cumulative shear strain grows), not a bug to eliminate.
+    /// Self-consistent (closest-point) return mapping: `alpha` is evaluated at
+    /// the end-of-step hardening `q + gamma`, not the pre-step `q` (Simo & Taylor
+    /// 1985, "Consistent tangent operators for rate-independent
+    /// elastoplasticity," CMAME 48:101-118; Simo & Hughes, *Computational
+    /// Inelasticity*, 1998). `sparkl::DruckerPragerPlasticity::project_
+    /// deformation_gradient` and `wgsparkl::models::drucker_prager::project_
+    /// deformation_gradient` use the cheaper pre-step `q`. `alpha` depends on
+    /// `q + gamma` and `gamma` on `alpha`, so this is solved by fixed-point
+    /// iteration (`phi(q)` is bounded and smooth). `q`, the accumulated
+    /// plastic shear strain, keeps growing slowly under sustained load even
+    /// in a settled pile, as in critical-state soil mechanics (friction
+    /// relaxing from peak toward residual).
     ///
-    /// # Nonlocal Granular Fluidity coupling (`ngf_enabled`, synthesis)
-    /// Kamrin & Henann's real coupling (arXiv:1408.5205 eq. 4) is
-    /// rate-explicit: `γ̇ = g·μ` -- plastic flow proceeds at a finite RATE set
-    /// by the local fluidity `g`, not instantaneously the moment the yield
-    /// surface is touched. This return mapping is instead rate-INDEPENDENT
-    /// (the `gamma` above already assumes full relaxation onto the yield
-    /// surface every step -- effectively an infinite rate). The translation
-    /// below is a standard technique for exactly this mismatch --
-    /// Perzyna (1966) viscoplastic regularization of a rate-independent
-    /// yield surface -- NOT a formula taken directly from Haeri &
-    /// Skonieczny 2022 (their own formulation is a different, full
-    /// rate-explicit hyperelastic scheme, not this return-mapping
-    /// structure): cap the plastic multiplier actually applied this step at
-    /// `g·μ·dt`, letting local fluidity throttle how fast a point can
-    /// genuinely flow, rather than replacing the yield surface's location.
-    /// `μ` (stress ratio) is derived from the SAME trial quantities already
-    /// computed below, reusing the identical formula
-    /// `MuIRheologyMaterial::update_particle` (`sand_mui.rs`) uses:
+    /// # Nonlocal Granular Fluidity coupling (`ngf_enabled`)
+    /// Kamrin & Henann's coupling (arXiv:1408.5205 eq. 4) is rate-explicit:
+    /// `γ̇ = g·μ`, plastic flow at a finite rate set by the fluidity `g`. This
+    /// return mapping is rate-independent (full relaxation onto the surface
+    /// every step). The bridge is Perzyna (1966) viscoplastic regularization,
+    /// not Haeri & Skonieczny 2022's formulation (a full rate-explicit
+    /// hyperelastic scheme): cap the plastic multiplier applied this step at
+    /// `g·μ·dt`, so fluidity throttles how fast a point flows without moving
+    /// the yield surface. `μ` comes from the trial quantities below, with the
+    /// formula of `MuIRheologyMaterial::update_particle` (`sand_mui.rs`):
     /// `p_trial = -(lambda+mu)*trace`, `q_trial = sqrt(2)*mu*dev_norm`,
     /// `μ = q_trial/p_trial = sqrt(2)*dev_norm/(-ratio*trace)`.
     fn project(&self, inputs: ProjectInputs) -> Option<(Vec2, f32, ProjectedBranch)> {
@@ -822,21 +616,14 @@ impl DruckerPragerMaterial {
         // Tension cutoff or purely volumetric deformation: project to identity (σ = 1).
         // dq = dev_norm only -- friction hardening is driven by shear, not volumetric expansion.
         // Using eps.length() here would include the log_volume_strain offset and cause
-        // unbounded q growth in static/settled sand. Confirmed CORRECT Drucker-
-        // Prager cone-apex return (byte-identical structure to `sparkl`'s own real,
-        // published reference) -- not the bug itself, see `use_pradhana`'s own doc for
-        // the mechanism this becomes a problem through (repeated,
-        // memory-less firings, not this projection's own math).
+        // unbounded q growth in static/settled sand. The cone-apex return itself is
+        // the textbook one (as in `sparkl`); its repeated firing is what
+        // `use_pradhana` limits.
         if dev_norm == 0.0 || trace > 0.0 {
-            // Opt-in Pradhana limiter (`use_pradhana`, see that field's
-            // own doc/citation): a second (or later) firing within the SAME
-            // real compaction cycle (`eps_pl_vol_pradhana` already set from
-            // an earlier firing, not yet cleared by a genuine non-yielding
-            // step) gets NO further correction -- the trial state passes
-            // through unchanged, a verified no-op on `log_volume_
-            // strain`/`friction_hardening` (see `update_particle`'s own
-            // handling of `DebtBlocked`), instead of re-injecting more
-            // volume on top of what this cycle already gave back once.
+            // Pradhana limiter (`use_pradhana`): a later firing within the same
+            // compaction cycle (`eps_pl_vol_pradhana` already set) passes the
+            // trial state through unchanged, no update of `log_volume_strain`/
+            // `friction_hardening` (see `update_particle`'s `DebtBlocked`).
             if self.use_pradhana && eps_pl_vol_pradhana > 0.0 {
                 return Some((sigma, 0.0, ProjectedBranch::DebtBlocked));
             }
@@ -859,20 +646,13 @@ impl DruckerPragerMaterial {
         // `log_volume_strain` alone, which Case III's shear-only projection keeps
         // nearly invariant by construction for non-dilatant sand (dilatancy_angle=0).
         let cohesion_term = self.cohesion / (2.0 * self.mu);
-        // Real apparent cohesion from capillary bridging (see `cohesion_bonus_pa`'s
-        // own doc) -- same stress-to-strain-space conversion as `cohesion_term`
-        // above, added as its OWN separate term rather than merged into
-        // `cohesion` so the two stay honestly distinguishable (numerical
-        // artifact compensation vs. real, cited physical effect).
+        // Apparent capillary cohesion (see `cohesion_bonus_pa`), converted to
+        // strain space like `cohesion_term` and kept as its own term.
         let saturation_cohesion_term = cohesion_bonus_pa / (2.0 * self.mu);
 
-        // Real Cosserat rolling-resistance strengthening term -- see
-        // `cosserat_modulus_pa`'s own doc for the citation and the honest
-        // disclosure of why this is an adapted integration (additive on the
-        // SAME yield threshold `cohesion_term` occupies, not the cited
-        // paper's own tensor-split J2), not a literal formula transcription.
-        // Zero cost, zero behavior change when `cosserat_modulus_pa == 0.0`
-        // (every existing preset/scene).
+        // Cosserat rolling-resistance strengthening (see `cosserat_modulus_pa`
+        // for the citation and the adapted integration). Zero when
+        // `cosserat_modulus_pa == 0.0`.
         let couple_stress_term = if self.cosserat_modulus_pa != 0.0 {
             let m = crate::materials::granular::cosserat::elastic_couple_stress_2d(
                 cosserat_curvature,
@@ -884,7 +664,7 @@ impl DruckerPragerMaterial {
             0.0
         };
 
-        // Static/kinetic onset check (see `static_friction_boost`'s own doc).
+        // Static/kinetic onset check (see `static_friction_boost`'s doc).
         // Skipped entirely (zero cost, zero behavior change) when the field
         // is at its 0.0 default -- every existing preset/constructor. When
         // enabled: a HIGHER, boosted friction angle decides whether yielding
@@ -921,7 +701,7 @@ impl DruckerPragerMaterial {
 
         // Self-consistency: `alpha(q + gamma)` depends on gamma, and gamma depends
         // on alpha -- shared iteration logic lives in `self_consistent_plastic_
-        // multiplier` (see its own doc for the real citation and why it's a
+        // multiplier` (see its doc for the real citation and why it's a
         // generic, cross-material solver, not DP-specific), this closure supplies
         // only DP's own yield equation. Single-pass (pre-step-q) value seeds the
         // initial guess.
@@ -940,14 +720,13 @@ impl DruckerPragerMaterial {
             return None; // Inside yield surface -- elastic step.
         }
 
-        // NGF rate limiter (real, synthesis -- see this function's
-        // own doc above). `-ratio*trace > 0` is guaranteed here (trace <= 0
-        // confirmed above, ratio > 0 always), so `mu_ratio` is well-defined.
+        // NGF rate limiter (see this function's doc). `-ratio*trace > 0` here
+        // (trace <= 0 above, ratio > 0), so `mu_ratio` is well defined.
         //
         // `dev_norm/(-ratio*trace)` alone is a strain-space ratio, not the true
         // stress ratio q_trial/p_trial (which needs
         // `sqrt(2)*mu*dev_norm / p_trial`) -- omitting the `self.mu` factor
-        // understates `mu_ratio` by ~3600x at this scene's real SI-to-grid
+        // understates `mu_ratio` by ~3600x at this scene's SI-to-grid
         // scaling, making `gamma_rate_limited` (and every collapse this
         // coupling is meant to permit) 3600x too small.
         let gamma = if self.ngf_enabled {
@@ -1021,40 +800,22 @@ impl MaterialModel for DruckerPragerMaterial {
         }
     }
 
-    /// Real current ORDINARY Coulomb wall-friction coefficient `tan(phi(q,
-    /// trace))` -- see `MaterialModel::current_friction_coefficient`'s own
-    /// doc (MIBF, Blatny & Gaume 2025). Deliberately `tan(phi)`, NOT
-    /// `alpha(q, trace)`: `alpha` is the Drucker-Prager CONE's own
-    /// geometry-specific coefficient (`sqrt(2/3)*2*sin(phi)/(3-sin(phi))`),
-    /// a different real number from the ordinary Mohr-Coulomb wall
-    /// convention `apply_coulomb_wall` uses (`friction_impulse = mu *
-    /// normal_speed`, the textbook `mu=tan(phi)` relation) -- confirmed
-    /// numerically, not assumed: at `phi=35deg` (this material's own real
-    /// default), `alpha=0.386` but `tan(phi)=0.700`, matching
-    /// `FrictionBoundary`'s own long-standing hand-picked `0.7` default
-    /// almost exactly (real, independent evidence `0.7` was ALWAYS meant
-    /// as a real `tan(35deg)`, not an arbitrary constant). Passing `alpha`
-    /// here directly (an earlier draft of this method, caught before
-    /// shipping via a real measured comparison against the unmodified
-    /// baseline) would silently feed the wrong physical quantity into the
-    /// wall's own Coulomb law.
+    /// Current Coulomb wall-friction coefficient `tan(phi(q, trace))` (see
+    /// `MaterialModel::current_friction_coefficient`; MIBF, Blatny & Gaume
+    /// 2025). `tan(phi)`, not `alpha(q, trace)`: `alpha` is the Drucker-Prager
+    /// cone's coefficient (`sqrt(2/3)*2*sin(phi)/(3-sin(phi))`), while
+    /// `apply_coulomb_wall` uses the Mohr-Coulomb `mu = tan(phi)`
+    /// (`friction_impulse = mu * normal_speed`). At `phi = 35` degrees `alpha =
+    /// 0.386` and `tan(phi) = 0.700`, which is `FrictionBoundary`'s default
+    /// 0.7.
     ///
-    /// `friction_hardening` already stores the raw accumulator `q`
-    /// (`init_particle`/`update_particle` above); `phi` itself also needs
-    /// `trace` (the net log-volume-strain at yield -- not stored per
-    /// particle, only ever a local value inside `project()`). Real,
-    /// known simplification: `phi`'s own `compaction_boost` term is
-    /// `compaction_sensitivity * max(0, -trace)` -- EXACTLY zero
-    /// regardless of `trace` whenever `compaction_sensitivity == 0.0` (the
-    /// default for every current preset), so `self.phi(q, 0.0, 0.0).tan()`
-    /// is the exact coefficient with no approximation in that case.
-    /// When `compaction_sensitivity != 0.0` (opt-in, unused by any shipped
-    /// preset today), computing the real `trace` would need re-deriving it
-    /// from `deformation_gradient`'s own SVD -- a real per-particle cost
-    /// this first pass does not pay for a feature nothing currently uses;
-    /// returns `None` there instead (falls back to the boundary's own
-    /// fixed coefficient), a known scope limit, not a silently wrong
-    /// answer.
+    /// `friction_hardening` stores `q`; `phi` also takes `trace`, which is not
+    /// stored per particle. Its only use is `compaction_boost =
+    /// compaction_sensitivity * max(0, -trace)`, exactly zero when
+    /// `compaction_sensitivity == 0.0` (every preset), so `self.phi(q, 0.0,
+    /// 0.0).tan()` is exact there. Otherwise this returns `None` (the boundary
+    /// keeps its own coefficient) rather than pay an SVD per particle for a
+    /// feature nothing uses.
     fn current_friction_coefficient(&self, particles: &Particles, i: usize) -> Option<f32> {
         if self.compaction_sensitivity != 0.0 {
             return None;
@@ -1065,7 +826,7 @@ impl MaterialModel for DruckerPragerMaterial {
     /// Corotated elastic Kirchhoff stress: τ = 2µ(F−R)Fᵀ + λ(J−1)J·I
     /// R is the rotation from 2D polar decomposition of F, plus a
     /// Kelvin-Voigt viscous term on the deviatoric strain rate -- see
-    /// `elastic_viscosity`'s own doc. Zero cost, zero behavior change when
+    /// `elastic_viscosity`'s doc. Zero cost, zero behavior change when
     /// `elastic_viscosity == 0.0` (every existing preset/scene).
     fn kirchhoff_stress(&self, particles: &Particles, i: usize) -> Mat2 {
         let elastic =
@@ -1100,13 +861,10 @@ impl MaterialModel for DruckerPragerMaterial {
     }
 
     fn update_particle(&self, ctx: &mut ParticleUpdateCtx, dt: f32) {
-        // Real deviatoric strain-RATE norm (Frobenius) from the same APIC
-        // velocity_gradient already gathered this substep -- zero new
-        // per-particle state, see `static_friction_boost`'s own doc. Only
-        // computed when actually used (byte-identical cost otherwise).
-        // Shared by `elastic_relaxation_rate`/`hardening_relaxation_rate`/
-        // `post_event_relax_threshold` (same "is this particle currently at
-        // rest" signal, see their own docs).
+        // Deviatoric strain-rate norm (Frobenius) from this substep's APIC
+        // velocity_gradient, computed only when used; the "at rest" signal of
+        // `static_friction_boost`, `elastic_relaxation_rate`,
+        // `hardening_relaxation_rate` and `post_event_relax_threshold`.
         let strain_rate_norm = if self.static_friction_boost != 0.0
             || self.elastic_relaxation_rate != 0.0
             || self.hardening_relaxation_rate != 0.0
@@ -1124,14 +882,10 @@ impl MaterialModel for DruckerPragerMaterial {
             0.0
         };
 
-        // Opt-in EDGE-TRIGGERED elastic-strain reset -- see
-        // `post_event_relax_threshold`'s own doc for the full mechanism and
-        // citation. Fires ONCE on the falling edge (was straining above the
-        // threshold last substep, now below it), resetting F to IDENTITY
-        // BEFORE this substep's own trial strain is computed from it --
-        // replicating exactly the one-time reset the
-        // ablation test proved sufficient, but triggered automatically
-        // instead of at a hand-picked step count.
+        // Edge-triggered elastic-strain reset (`post_event_relax_threshold`):
+        // on the falling edge (above the threshold last substep, below now), F
+        // goes to IDENTITY before this substep's trial strain is computed from
+        // it, the one-time reset the ablation test found sufficient.
         if self.post_event_relax_threshold > 0.0 {
             let prev_strain_rate_norm = (*ctx.hardening_scale - 1.0).max(0.0);
             let was_straining = prev_strain_rate_norm > self.post_event_relax_threshold;
@@ -1168,19 +922,11 @@ impl MaterialModel for DruckerPragerMaterial {
             },
         });
         if self.use_pradhana {
-            // Real "one give-back per compaction cycle" flag -- see
-            // `use_pradhana`'s own doc for the full mechanism/citation.
-            // `TensionCutoff` just USED the flag (set it, so the NEXT
-            // firing this same cycle is blocked); `DebtBlocked` means it
-            // was already used and stays used (real, deliberate: a
-            // suppressed firing is not a real non-yielding step, so it
-            // must NOT clear the flag, or every OTHER step would get a
-            // fresh free correction, halving but not fixing the ratchet);
-            // an elastic step OR ordinary shear-yield ("Case III" in this
-            // file's own naming) both mean the particle is genuinely not
-            // stuck in deep tension right now -- real forgiveness, clear
-            // the flag so a FUTURE tension-cutoff firing gets one real
-            // correction again.
+            // One give-back per compaction cycle (see `use_pradhana`):
+            // `TensionCutoff` uses the flag; `DebtBlocked` leaves it used (a
+            // suppressed firing is not a non-yielding step, or every other
+            // step would get a free correction); an elastic step or ordinary
+            // shear yield ("Case III") clears it for the next cycle.
             *ctx.eps_pl_vol_pradhana = match &projected {
                 Some((_, _, ProjectedBranch::TensionCutoff)) => 1.0,
                 Some((_, _, ProjectedBranch::DebtBlocked)) => *ctx.eps_pl_vol_pradhana,
@@ -1199,28 +945,15 @@ impl MaterialModel for DruckerPragerMaterial {
             };
 
             *ctx.log_volume_strain += prev_det.ln() - corrected_det.ln();
-            // Root-caused Pradhana cap (see `use_pradhana`'s own doc
-            // for the full derivation): a single tension-cutoff firing can
-            // otherwise bake a NET POSITIVE `log_volume_strain` contribution
-            // that a LATER, ordinary shear-yield event then permanently
-            // realizes into the stored deformation gradient (hand-derived
-            // identity: shear-yield's own `new_det = prev_det *
-            // exp(log_volume_strain)` exactly, at this material's own
-            // default `volume_correction=1.0` -- shear-yield doesn't
-            // dissipate a positive `log_volume_strain`, it PHYSICALLY
-            // REALIZES it into real, permanent volume, then resets the
-            // bookkeeping variable because the debt has been paid into
-            // reality, not forgiven). For every non-dilatant preset
-            // (`dilatancy_angle == 0.0`, true for every current preset this
-            // material ships), there is no LEGITIMATE mechanism that should
-            // ever push net historical volumetric strain positive -- real,
-            // targeted fix: cap tension-cutoff's own contribution so it can
-            // partially cancel existing real compaction history but never
-            // leave the particle net MORE expanded than its original
-            // reference configuration. Applied BEFORE dilatancy's own real,
-            // legitimate (and separately, deliberately unclamped) positive
-            // contribution below, so a genuinely dilatant preset keeps its
-            // real physics unaffected.
+            // Pradhana cap (see `use_pradhana`): a tension-cutoff firing can
+            // leave a net positive `log_volume_strain` that a later shear-yield
+            // step turns into permanent volume (`new_det = prev_det *
+            // exp(log_volume_strain)` at the default `volume_correction = 1.0`).
+            // With `dilatancy_angle == 0.0` (every current preset) nothing should
+            // push net volumetric history positive, so tension cutoff may cancel
+            // existing compaction but never leave the particle more expanded than
+            // its reference. Applied before dilatancy's own, unclamped, positive
+            // contribution below, which a dilatant preset keeps.
             if self.use_pradhana
                 && let Some((_, _, ProjectedBranch::TensionCutoff)) = &projected
             {
@@ -1236,12 +969,9 @@ impl MaterialModel for DruckerPragerMaterial {
             sigma
         };
 
-        // Opt-in relaxation of the PLASTIC memory -- see
-        // `hardening_relaxation_rate`'s own doc for the full evidence this
-        // targets. Decays `friction_hardening`/`log_volume_strain` toward
-        // their own neutral baseline while genuinely at rest, whether this
-        // substep yielded or not. Skipped entirely (zero cost) at the 0.0
-        // default.
+        // Opt-in plastic-memory relaxation (`hardening_relaxation_rate`):
+        // decays `friction_hardening`/`log_volume_strain` toward their
+        // baseline while at rest, yielded or not. Skipped at the 0.0 default.
         if self.hardening_relaxation_rate > 0.0 {
             let rest_factor = if self.rest_rate_scale > 0.0 {
                 (-strain_rate_norm / self.rest_rate_scale).exp()
@@ -1261,14 +991,10 @@ impl MaterialModel for DruckerPragerMaterial {
             }
         }
 
-        // Opt-in stress relaxation -- see `elastic_relaxation_rate`'s
-        // own doc for the full mechanism/citation. Decays the STORED
-        // deviatoric log-strain (the actual elastic shear state, not a
-        // scalar summary) toward zero while the particle is genuinely at
-        // rest, whether this step yielded or not -- a just-settled particle
-        // still carries whatever deviatoric shear its last yield event (or
-        // its elastic history) left it with. Skipped entirely (zero cost)
-        // when the rate is at its 0.0 default.
+        // Opt-in stress relaxation (`elastic_relaxation_rate`): decays the
+        // stored deviatoric log-strain toward zero while at rest, yielded or
+        // not (a settled particle keeps the shear its last yield left).
+        // Skipped at the 0.0 default.
         let new_sigma = if self.elastic_relaxation_rate > 0.0 {
             let rest_factor = if self.rest_rate_scale > 0.0 {
                 (-strain_rate_norm / self.rest_rate_scale).exp()
@@ -1337,39 +1063,15 @@ impl MaterialModel for DruckerPragerMaterial {
             let rescale = (self.min_volume_jacobian / j_new.max(1e-6)).sqrt();
             new_sigma *= rescale;
 
-            // Fix: this floor previously only
-            // rewrote the STORED deformation gradient, silently discarding
-            // whatever compression the real trial state exceeded -- but
-            // never touched the VELOCITY that caused it. Found via a real,
-            // reproduced instability: when shear yielding is suppressed
-            // (e.g. by a strong Cosserat couple-stress correction) and this
-            // floor becomes the ONLY active mechanism every substep, the
-            // undamped velocity keeps re-driving the SAME disallowed
-            // compression every substep, and `max_particle_speed` runs away
-            // (measured directly: 9.8 -> 731 m/s over 20 steps, `diag_
-            // cosserat_high_alpha_collapse_trace`). Physically
-            // motivated correction: hitting a genuine incompressibility
-            // limit is an inelastic event (real granular material doesn't
-            // elastically rebound off its own packing limit) -- damp the
-            // velocity component along the SPECIFIC principal axis that
-            // just got compressed, not the whole vector uniformly (a first
-            // attempt at a uniform world-space damping only reduced the
-            // runaway from 731 to 215 m/s over the same 20 steps -- an
-            // improvement, but not a real fix, because the actual
-            // compression is per-axis in the SVD's own `u` frame, not
-            // aligned with world x/y). Real per-axis correction: rotate
-            // `ctx.v` into the `u` frame (the SAME frame `new_sigma`'s axes
-            // live in -- `u` is orthogonal, so `u^T` is its own inverse),
-            // damp each axis by ITS OWN inverse rescale ratio (an axis that
-            // didn't need correction gets ratio 1.0, untouched), rotate back.
-            // Real finding: `rescale` is ISOTROPIC (applied
-            // identically to both singular values -- confirmed directly,
-            // `per_axis_ratio.x == per_axis_ratio.y` always, matching this
-            // floor's own "uniform rescale preserves deviatoric shape"
-            // design). So there is no real per-axis distinction to exploit;
-            // the excess is a volumetric quantity. Testing the simplest,
-            // most decisive correction: a genuine dead-stop (zero velocity
-            // entirely) whenever the floor engages, not a partial damping.
+            // The floor also stops the velocity: rewriting only the stored F
+            // left the velocity driving the same forbidden compression every
+            // substep, and with shear yield suppressed (strong Cosserat
+            // coupling) `max_particle_speed` ran from 9.8 to 731 m/s over 20
+            // steps (`diag_cosserat_high_alpha_collapse_trace`). Hitting a
+            // packing limit is inelastic. The rescale is isotropic (both
+            // singular values alike), so there is no per-axis direction to
+            // damp; the particle comes to a dead stop (a uniform partial
+            // damping only brought 731 down to 215).
             let _ = sigma_before_floor;
             let v_local_damped = Vec2::ZERO;
             #[cfg(test)]
@@ -1394,31 +1096,22 @@ impl MaterialModel for DruckerPragerMaterial {
         *ctx.density = ctx.mass / v;
     }
 
-    /// Real apparent cohesion from capillary bridging between grains -- the
-    /// "sandcastle effect": dry sand has no real cohesion, but a small
-    /// amount of interstitial liquid creates capillary bridges (menisci)
-    /// between grains that resist shear, real and cited (Hornbaker, Albert,
-    /// Barabasi & Schiffer 1997, "What keeps sandcastles standing," Nature
-    /// 387:765; Halsey & Levine 1998, "How Sandcastles Fall," PRL 80:3141) --
-    /// the same mechanism that lets a damp sand pile hold a steeper slope
-    /// than either bone-dry sand (no cohesion) or fully saturated sand
-    /// (capillary bridges merge/break down, real behavior this core does
-    /// NOT model, see `pendular_regime_ceiling`'s own doc).
+    /// Apparent cohesion from capillary bridges between grains, the
+    /// "sandcastle effect": dry sand has none, a little interstitial liquid
+    /// forms menisci that resist shear (Hornbaker, Albert, Barabasi &
+    /// Schiffer 1997, "What keeps sandcastles standing," Nature 387:765;
+    /// Halsey & Levine 1998, "How Sandcastles Fall," PRL 80:3141), so damp
+    /// sand holds a steeper slope than dry or fully saturated sand (the
+    /// bridges merge at saturation, which this does not model, see
+    /// `pendular_regime_ceiling`).
     ///
-    /// `scalar_field` is read as saturation degree Sr in [0,1] (standard
-    /// soil-mechanics convention) -- whatever `ScalarDiffusionField` a scene
-    /// wires to carry it; this method doesn't know or care where the value
-    /// came from, matching `cohesion_bonus_pa`'s own generic-hook doc on
-    /// `MaterialModel`.
+    /// `scalar_field` is read as saturation degree Sr in [0,1], whatever
+    /// `ScalarDiffusionField` a scene wires to it.
     ///
-    /// Simplification, not a literal transcription of any
-    /// cited paper's own formula: linear rise through the low-saturation
-    /// pendular regime, capped at `pendular_regime_ceiling` -- the real
-    /// literature's own post-peak decline through the funicular/capillary/
-    /// slurry regimes is a deferred detail (this core only captures
-    /// "drier sand needs water to hold a shape," not the full non-monotonic
-    /// curve). 0.0 whenever `saturation_cohesion_coeff == 0.0` -- byte-
-    /// identical to every existing preset/scene that doesn't opt in.
+    /// A linear rise through the pendular regime capped at
+    /// `pendular_regime_ceiling`, not any paper's formula; the post-peak
+    /// decline through the funicular, capillary and slurry regimes is left
+    /// out. 0.0 when `saturation_cohesion_coeff == 0.0`.
     fn cohesion_bonus_pa(&self, scalar_field: f32) -> f32 {
         if self.saturation_cohesion_coeff == 0.0 || self.pendular_regime_ceiling <= 0.0 {
             return 0.0;
@@ -1468,13 +1161,11 @@ impl MaterialModel for DruckerPragerMaterial {
             cell_width,
             material_cfl,
         );
-        // Same explicit-viscous-diffusion stability bound
-        // `ViscoelasticMaterial::timestep_bound` already uses for its own
-        // Kelvin-Voigt term: without this, `elastic_viscosity` adds real
-        // stiffness the substep selector never sees, and the solver can
-        // pick a dt too large for it -- measured directly:
-        // elastic_viscosity=1000 with no bound made peak speed jump from
-        // 12 to 365 instead of damping.
+        // The explicit viscous-diffusion bound of
+        // `ViscoelasticMaterial::timestep_bound` for the Kelvin-Voigt term:
+        // without it the substep selector does not see `elastic_viscosity`'s
+        // stiffness (at 1000, peak speed went from 12 to 365 instead of
+        // damping).
         let viscous_dt = if self.elastic_viscosity > 0.0 {
             let density = density.max(1.0e-6);
             let kinematic = self.elastic_viscosity / density;

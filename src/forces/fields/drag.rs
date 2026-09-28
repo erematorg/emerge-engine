@@ -79,7 +79,7 @@ impl Field for LinearDragField {
 
 /// Same formula as the `Field` impl above (a grain has no `material_id` to
 /// mask against -- a `GrainPopulation` is already a single, homogeneous
-/// population, see `GrainField`'s own doc).
+/// population, see `GrainField`'s doc).
 impl GrainField for LinearDragField {
     fn acceleration(&self, grain: &Grain) -> Vec2 {
         self.drag_coefficient * (self.target_velocity - grain.v)
@@ -102,7 +102,7 @@ impl GrainField for LinearDragField {
 /// MIT 16.unified fluid mechanics lecture notes and Caltech's "An Internet Book on Fluid
 /// Dynamics," not invented), not a procedural/noise-based approximation.
 pub struct SpatialDragField {
-    /// Position-dependent target flow velocity, evaluated at the particle's OWN
+    /// Position-dependent target flow velocity, evaluated at the particle's own
     /// `x` each substep. A pure function of position -- no time-dependence, no captured
     /// state (matches the `fn` pointer constraint).
     pub target_velocity_fn: fn(Vec2) -> Vec2,

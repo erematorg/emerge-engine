@@ -1,40 +1,30 @@
-// GPU port of the CPU-proven Chorin-style incompressibility pressure
-// projection (`src/spacetime/grid/pressure.rs::project_fluid_incompressibility`,
-// Bridson "Fluid Simulation for Computer Graphics" ch.5) -- eliminates the
-// acoustic-CFL term entirely (no Tait EOS stiffness needed, `eos_stiffness=0`)
-// for a strict, single-material fluid. CPU solves the Poisson equation
-// EXACTLY via a DCT (see `dct.rs`); no equivalent GPU FFT/DCT exists and
-// authoring one in WGSL from scratch was assessed and rejected for this pass
-// (see the real-time fluid pressure-projection plan, "Phase 2" section) --
-// this uses the standard, cited alternative instead: Jacobi iteration
-// (Harris, "Fast Fluid Dynamics Simulation on the GPU," GPU Gems 2004, the
-// direct GPU lineage of the same Stam 1999 "Stable Fluids" method CPU's own
-// module doc already cites). GPU's grid is dense (`array<Cell>`, unlike
-// CPU's sparse HashMap), so unlike CPU there is no local padded-bounding-box
-// bookkeeping needed at all -- every pass below just walks the whole
-// `grid_res x grid_res` domain directly.
+// GPU port of the Chorin-style incompressibility projection
+// (`src/spacetime/grid/pressure.rs::project_fluid_incompressibility`, Bridson
+// "Fluid Simulation for Computer Graphics" ch. 5): no acoustic CFL term (no
+// Tait stiffness, `eos_stiffness = 0`) for a strict single-material fluid. The
+// CPU solves the Poisson equation exactly by DCT (`dct.rs`); there is no GPU
+// DCT, so this uses Jacobi iteration (Harris, "Fast Fluid Dynamics Simulation
+// on the GPU," GPU Gems 2004, from Stam 1999 "Stable Fluids"). The GPU grid is
+// dense (`array<Cell>`), so every pass walks the whole `grid_res x grid_res`
+// domain with no padded bounding box.
 //
-// Intentional scope difference from CPU: only ONE Jacobi sweep count
-// is baked into the dispatch loop (Rust orchestration decides how many),
-// and free-surface classification is recomputed every call, matching CPU's
-// own per-call recomputation (`pressure.rs`'s own `is_surface` local array).
+// Rust decides the Jacobi sweep count; free-surface classification is
+// recomputed every call, as on the CPU (`pressure.rs`'s `is_surface`).
 //
-// 3 passes, mirroring CPU's own real algorithm step for step:
+// 3 passes, mirroring the CPU algorithm step for step:
 //   1. fluid_pressure_setup_main    -- divergence RHS + free-surface classification,
 //                                      pressure_a initialized to 0 (cold start,
-//                                      matching CPU's own Jacobi refinement
-//                                      seed convention when no better guess exists).
+//                                      the CPU refinement's seed when no better
+//                                      guess exists).
 //   2. fluid_pressure_jacobi_a_to_b_main / fluid_pressure_jacobi_b_to_a_main
-//                                    -- one real Jacobi sweep each, alternating
-//                                       source/destination buffer (two entry
-//                                       points instead of a runtime ping-pong
-//                                       flag -- Rust alternates which pipeline
-//                                       it dispatches call to call). An EVEN
-//                                       sweep count keeps the final answer in
-//                                       pressure_a, avoiding a 4th "which
-//                                       buffer won" bookkeeping variable.
-//   3. fluid_pressure_correct_main   -- real per-cell-mass momentum correction,
-//                                       `a = -grad(p)/mass`, same as CPU's own
+//                                    -- one Jacobi sweep each, alternating
+//                                       source and destination buffer (two
+//                                       entry points instead of a runtime
+//                                       ping-pong flag; Rust alternates the
+//                                       pipeline). An even sweep count leaves
+//                                       the answer in pressure_a.
+//   3. fluid_pressure_correct_main   -- per-cell-mass momentum correction,
+//                                       `a = -grad(p)/mass`, as the CPU's
 //                                       final loop.
 
 struct Cell {
@@ -57,27 +47,21 @@ struct StepParams {
     _pad2:              u32,
 }
 
-// Real per-cell mass floor below which a cell is treated as empty/placeholder,
-// same value and same purpose as CPU's `MIN_ABSOLUTE_MASS_FOR_CORRECTION`.
+// Per-cell mass below which a cell is empty or a placeholder, the value and
+// purpose of the CPU's `MIN_ABSOLUTE_MASS_FOR_CORRECTION`.
 const MIN_ABSOLUTE_MASS: f32 = 1.0e-3;
-// Relative free-surface classification threshold -- same convention as
-// CPU's `pressure.rs` (a fraction of a representative fluid cell mass, not a
-// tiny fixed constant, to avoid classification flicker at a splashing
-// interface). GPU has no cheap access to CPU's own `mass_avg` (a reduction
-// over `self.dirty`) without an extra pass, so this uses the material's own
-// real rest-density-derived cell mass directly via `MASS_ATOMIC_SCALE`-free
-// grid mass -- `REST_CELL_MASS_FRACTION` of the passed-in reference mass
-// (Rust computes and uploads it once via `FluidPressureParams`, see below;
-// avoids a full grid reduction pass purely to recover what the CPU already
-// knows analytically from the material's own rest_density).
+// Relative free-surface threshold, as in the CPU's `pressure.rs`: a fraction
+// of a representative fluid cell mass, not a tiny constant (which flickers
+// at a splashing interface). The CPU's `mass_avg` would need a reduction
+// pass here, so the reference is the material's rest cell mass, which Rust
+// knows exactly and uploads once in `FluidPressureParams`
+// (`REST_CELL_MASS_FRACTION` of it).
 const REST_CELL_MASS_FRACTION: f32 = 0.3;
 
 struct FluidPressureParams {
-    // Real reference fluid cell mass (`rest_density * spacing^2` in this
-    // material's own grid units) -- Rust already knows this exactly (the
-    // same value the strict-fluid material and spawn code use), no grid
-    // reduction needed to recover it on GPU. Used only for the free-surface
-    // classification threshold, matching CPU's own `mass_avg * 0.3`.
+    // Reference fluid cell mass (`rest_density * spacing^2` in this material's
+    // grid units), the value the material and spawn code use. Only for the
+    // free-surface threshold, the CPU's `mass_avg * 0.3`.
     reference_cell_mass: f32,
     _pad0: f32,
     _pad1: f32,
@@ -98,11 +82,9 @@ struct FluidPressureParams {
 const MASS_ATOMIC_SCALE: f32 = 1000000.0;
 const MOM_ATOMIC_SCALE:  f32 = 100000.0;
 
-// Real velocity at a cell, matching `grid_update.wgsl`'s own post-normalization
-// convention exactly: `grid_int` already holds bitcast<f32> velocity (NOT raw
-// momentum) by the time this pass runs, since `grid_update` runs first every
-// substep. An out-of-bounds cell reads as zero, matching CPU's own
-// `Grid::velocity_at` boundary convention.
+// Velocity at a cell, after `grid_update.wgsl`'s normalization: `grid_int`
+// already holds bitcast<f32> velocity, not momentum, since `grid_update` runs
+// first every substep. Out of bounds reads zero, like CPU `Grid::velocity_at`.
 fn velocity_at(cx: i32, cy: i32, res: i32) -> vec2<f32> {
     if cx < 0 || cy < 0 || cx >= res || cy >= res {
         return vec2<f32>(0.0);
@@ -132,20 +114,17 @@ fn fluid_pressure_setup_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     }
     let idx = u32(cy) * u32(res) + u32(cx);
 
-    // Real central-difference divergence, identical shape to CPU's own
-    // `pressure.rs` divergence loop.
+    // Central-difference divergence, the shape of `pressure.rs`'s loop.
     let v_r = velocity_at(cx + 1, cy, res).x;
     let v_l = velocity_at(cx - 1, cy, res).x;
     let v_u = velocity_at(cx, cy + 1, res).y;
     let v_d = velocity_at(cx, cy - 1, res).y;
     fp_divergence[idx] = (v_r - v_l) * 0.5 + (v_u - v_d) * 0.5;
 
-    // Real free-surface classification, same real distinction as CPU's own
-    // `pressure.rs`: a real fluid cell (mass above threshold) touching a
-    // low-mass neighbor is a genuine free surface (Dirichlet p=0) UNLESS
-    // that neighbor is the true domain wall (still Neumann there, matching
-    // `SlipBoundary`'s own zero-flux condition) -- a low-mass wall cell
-    // means "no particle has reached it yet," not "open air."
+    // Free-surface classification as in `pressure.rs`: a fluid cell (mass above
+    // threshold) next to a low-mass neighbour is free surface (Dirichlet p=0)
+    // unless that neighbour is the domain wall (Neumann, `SlipBoundary`'s zero
+    // flux): a low-mass wall cell means no particle has reached it, not air.
     let threshold = fluid_pressure_params.reference_cell_mass * REST_CELL_MASS_FRACTION;
     let own_mass = mass_at(cx, cy, res);
     var is_surface = 0u;
@@ -168,7 +147,7 @@ fn fluid_pressure_setup_main(@builtin(global_invocation_id) gid: vec3<u32>) {
 // Gauss-Seidel refinement solves, just Jacobi instead of Gauss-Seidel --
 // Jacobi is the standard choice for a data-parallel GPU sweep, since
 // every cell's new value depends only on the PREVIOUS sweep's neighbors,
-// unlike Gauss-Seidel's in-place update, which would be a genuine data race
+// unlike Gauss-Seidel's in-place update, which would be a data race
 // across parallel threads). Neumann at a true wall/padding edge (excluded
 // from both the sum and the divisor, matching CPU's own convention exactly);
 // Dirichlet (fixed 0, never updated) at a real free-surface cell. WGSL has
@@ -241,10 +220,9 @@ fn fluid_pressure_jacobi_b_to_a_main(@builtin(global_invocation_id) gid: vec3<u3
     }
 }
 
-// Real per-cell-mass momentum correction, `a = -grad(p)/mass`, identical
-// shape to CPU's own final loop in `pressure.rs`. Reads the final pressure
-// from `fp_pressure_a` -- the Rust-side dispatch loop MUST use an even
-// sweep count so the final answer always lands back in `fp_pressure_a`.
+// Per-cell-mass momentum correction, `a = -grad(p)/mass`, as the CPU's final
+// loop in `pressure.rs`. Reads `fp_pressure_a`: the Rust dispatch loop must
+// use an even sweep count so the answer ends there.
 @compute @workgroup_size(16, 16, 1)
 fn fluid_pressure_correct_main(@builtin(global_invocation_id) gid: vec3<u32>) {
     let res = i32(step_params.grid_res);

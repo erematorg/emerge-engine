@@ -12,7 +12,7 @@ pub struct DiffConfig {
     /// disclosed-simplification convention as `stress_coeff` below (this
     /// whole module trades real, SI-calibrated physics for a small,
     /// stylized, backprop-friendly training environment, per
-    /// `spacetime::diff`'s own module doc). 1.0 keeps every derived
+    /// `spacetime::diff`'s module doc). 1.0 keeps every derived
     /// quantity in the same simple unit scale the rest of this
     /// free-parameter config already uses.
     pub mass: f32,
@@ -52,19 +52,15 @@ pub struct DiffConfig {
     /// ending far right by any means -- including ballistic hops; a window
     /// rewards sustained progress. See `controller_gradient`.
     pub loss_window: usize,
-    /// Coefficient penalizing mean squared vertical velocity across the
-    /// WHOLE rollout, added to the training loss. Root cause found: `loss_window` alone rewards "consistently far right
-    /// through sustained contact" but does not PENALIZE vertical motion
-    /// itself -- if a ballistic hop still covers more ground per unit loss
-    /// than a grounded gait, gradient descent takes the hop regardless of
-    /// how the actuators are arranged (confirmed: adding horizontal
-    /// push-off muscles alone, see `BodyPlan::biped`, improved vy/vx from
-    /// 1.76 to 1.46-1.58 but left contact fraction at ~0.22-0.23 once
-    /// actuation was strong enough to move any real distance). Direct
-    /// penalty on vertical velocity is the standard fix in published
-    /// legged-locomotion reward functions (torso-height/vertical-velocity
-    /// penalties are near-universal there) -- 0.0 disables it (backward
-    /// compatible default).
+    /// Coefficient penalizing mean squared vertical velocity across the whole
+    /// rollout, added to the training loss. `loss_window` alone rewards
+    /// "consistently far right through sustained contact" but does not
+    /// penalize vertical motion, so if a ballistic hop covers more ground per
+    /// unit loss than a grounded gait, gradient descent takes the hop however
+    /// the actuators are arranged (horizontal push-off muscles alone, see
+    /// `BodyPlan::biped`, moved vy/vx from 1.76 to 1.46-1.58 but left the
+    /// contact fraction at ~0.22-0.23). A vertical-velocity penalty is common
+    /// in published legged-locomotion reward functions. 0.0 disables it.
     pub bounce_penalty: f32,
     /// Coefficient penalizing mean squared activation across the whole
     /// rollout and all groups -- the "torque cost" half of standard
@@ -108,20 +104,15 @@ pub struct SinusoidController {
     /// reuses group `s`'s weights/bias (a mirrored, not independent, muscle)
     /// instead of having its own free parameters. `None` = free/trainable.
     ///
-    /// Technique, found after a diagnosed failure: a
-    /// trained biped with fully independent left/right controllers found a
-    /// ONE-LEGGED HOP (one leg permanently retracted, the other doing all
-    /// the work) -- nothing in a pure drift/bounce/effort loss requires the
-    /// two legs to alternate, and that degenerate solution is simpler for
-    /// gradient descent to find than genuine alternation. Cross-checked
-    /// against EvoSoro's real, published soft-robot evolution source
-    /// (`evosoro/networks.py`, `enforce_symmetry()`): it mirrors left/right
-    /// genome parameters structurally so an asymmetric solution can't even
-    /// be represented, rather than hoping a loss term discourages it.
-    /// Combined here with `phase_offset` (standard CPG anti-phase coupling
-    /// for ALTERNATING, not synchronized, gaits): mirroring alone would make
-    /// both legs move identically in phase (a two-legged synchronized hop,
-    /// not a walk); the phase offset is what turns that into alternation.
+    /// With fully independent left/right controllers, a trained biped found a
+    /// one-legged hop (one leg retracted, the other doing all the work):
+    /// nothing in a drift/bounce/effort loss requires the legs to alternate,
+    /// and that solution is easier for gradient descent to find. EvoSoro's
+    /// soft-robot evolution code (`evosoro/networks.py`, `enforce_symmetry()`)
+    /// mirrors left/right genome parameters so an asymmetric solution cannot
+    /// be represented. Combined with `phase_offset` (CPG anti-phase coupling):
+    /// mirroring alone moves both legs in phase (a synchronized hop); the
+    /// phase offset turns that into alternation.
     pub mirror_of: Vec<Option<usize>>,
     /// Extra phase (radians) added to group `g`'s sinusoid argument.
     pub phase_offset: Vec<f32>,
@@ -136,14 +127,12 @@ impl SinusoidController {
         Self::seeded_with(n_groups, n_waves, 0)
     }
 
-    /// Same as `seeded`, but with an explicit `seed` -- every call to
-    /// `seeded` (no seed argument) used the SAME index-only hash, meaning every hyperparameter sweep started from the
-    /// literal same initial weights every time. Non-convex training
-    /// standardly needs multiple random restarts, not just hyperparameter
-    /// search over a single fixed starting point -- real gap, found late
-    /// after several sweeps converged to different DEGENERATE
-    /// solutions (frozen, one-legged hop, monotonic tilt) without ever
-    /// trying a different basin of attraction.
+    /// Same as `seeded`, but with an explicit `seed`. `seeded` uses one
+    /// index-only hash, so every call starts from the same initial weights;
+    /// non-convex training needs several random restarts, not only a
+    /// hyperparameter search from one starting point (sweeps from a single
+    /// start converged to different degenerate solutions: frozen, one-legged
+    /// hop, monotonic tilt).
     pub fn seeded_with(n_groups: usize, n_waves: usize, seed: u32) -> Self {
         let rand = |i: usize| -> f32 {
             let x = (i as u32)

@@ -23,7 +23,7 @@ pub const WIEN_DISPLACEMENT: f64 = 2.897_771_955e-3;
 ///
 /// Returns 0 for non-physical inputs and in the deep Wien tail, where the
 /// exponent overflows `f64` long before the value is representable -- the
-/// emitted power there is below `f64::MIN_POSITIVE` and genuinely negligible,
+/// emitted power there is below `f64::MIN_POSITIVE` and negligible,
 /// not clipped for convenience.
 pub fn planck_spectral_radiance(wavelength_m: f64, temperature_k: f64) -> f64 {
     if !wavelength_m.is_finite()
