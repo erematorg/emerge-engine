@@ -15,6 +15,12 @@ use crate::particle::{ParticleUpdateCtx, Particles};
 /// Reference: standard hyperelasticity; used in Stomakhin et al. 2013 (snow paper) §2.
 #[derive(Debug, Clone, Copy)]
 pub struct NeoHookeanMaterial {
+    /// Rest density in grid units (`rho / reference density`, the same
+    /// scale `SpawnRegion::mass_from` gives mass), when built from SI
+    /// properties; `None` for grid-unit constructors. Contact reads it to
+    /// size a particle's undeformed domain, see
+    /// [`MaterialModel::rest_density`].
+    pub rest_density: Option<f32>,
     pub lambda: f32,
     pub mu: f32,
     pub min_density: f32,
@@ -60,6 +66,7 @@ impl NeoHookeanMaterial {
     /// the real SI conversion path).
     pub const fn new(lambda: f32, mu: f32) -> Self {
         Self {
+            rest_density: None,
             lambda,
             mu,
             min_density: 1.0e-6,
@@ -183,11 +190,18 @@ impl NeoHookeanMaterial {
 impl FromSI<Elastic> for NeoHookeanMaterial {
     fn from_physical(props: &Elastic, config: &crate::SimConfig) -> Self {
         let (lambda, mu) = scale_lame(props.e_pa, props.nu, props.rho_kg_m3, config);
-        Self::new(lambda, mu)
+        Self {
+            rest_density: Some(props.rho_kg_m3 / config.reference_density_kg_m3),
+            ..Self::new(lambda, mu)
+        }
     }
 }
 
 impl MaterialModel for NeoHookeanMaterial {
+    fn rest_density(&self) -> Option<f32> {
+        self.rest_density
+    }
+
     fn constitutive_model(&self) -> ConstitutiveModel {
         ConstitutiveModel::NeoHookean
     }
