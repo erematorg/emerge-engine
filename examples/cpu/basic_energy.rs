@@ -1,41 +1,23 @@
 extern crate emerge_engine as emerge;
 
-/// First real, LIVE, WINDOWED application of `energy::electromagnetics`'s
-/// Laplace potential solver + dielectric-breakdown leader (Niemeyer,
-/// Pietronero & Wiesmann 1984) -- see that module's doc for the full
-/// real physics and citations.
+/// A live, windowed run of `energy::electromagnetics`'s Laplace potential solver and
+/// dielectric-breakdown leader (Niemeyer, Pietronero & Wiesmann 1984) -- see that
+/// module's doc for the physics and citations.
 ///
-/// NOT MPM: unlike every other example in this engine, there are no
-/// `Particle`s and no MPM grid here at all. An energy FIELD (electric
-/// potential) is a different physical object from matter -- a
-/// value exists at every point in space, including where there is no
-/// matter, so it is naturally represented as a plain 2D grid (Eulerian),
-/// never as discrete particles (Lagrangian). This scene's own render path
-/// reflects that: the field/leader state is rasterized to a CPU RGBA
-/// buffer each frame and blitted through a minimal fullscreen-texture
-/// shader (`gui_common/fullscreen_texture.wgsl`) -- none of
-/// render_particles/grid_volume/curvature_flow apply, since none of them
-/// read anything but MPM particle/grid state.
+/// Not MPM: there are no `Particle`s and no MPM grid here. An energy field (electric
+/// potential) exists at every point in space, matter or not, so it is a plain 2D grid
+/// (Eulerian), not discrete particles (Lagrangian). The field and leader state are
+/// rasterized to a CPU RGBA buffer each frame and blitted through a minimal
+/// fullscreen-texture shader (`gui_common/fullscreen_texture.wgsl`); the particle, grid
+/// volume and curvature-flow renderers read only MPM state.
 ///
-/// REAL PHYSICS, NOT A DISPLAY-TUNED SPEED (fixed after a real,
-/// deserved correction): the physics runs at its own speed, full
-/// stop -- the leader is grown to completion ONCE, instantly, before the
-/// window even opens, using the real cited stepped-leader speed (~1.5e5
-/// m/s, Rakov & Uman) and this scene's own real 1-meter-per-cell scale. The
-/// real physical duration that took is computed and printed honestly (see
-/// `State::new`), with NO fudge factor hidden inside the simulation's own
-/// clock -- an earlier version of this file did exactly that (a tuned
-/// "SLOW_MOTION_FACTOR" picked to make the demo feel like a nice ~8
-/// seconds), which is precisely the kind of made-up compromise this
-/// engine's whole standing discipline exists to refuse. What you actually
-/// SEE animating in the window is a REPLAY of that already-completed real
-/// event, at an explicit, separately-labeled playback rate -- the exact
-/// same honest relationship a real high-speed camera has to slow-motion
-/// footage: the lightning bolt happened at real speed, it's the
-/// PROJECTOR that runs slow so a human eye can see it, never the event
-/// itself. `PLAYBACK_CELLS_PER_SECOND` is that projector rate, and it is
-/// never confused with, or substituted for, the real physical timing
-/// printed to the console.
+/// The physics runs at its own speed: the leader grows to completion once, before the
+/// window opens, at the cited stepped-leader speed (~1.5e5 m/s, Rakov & Uman) and this
+/// scene's 1-meter-per-cell scale, and the physical duration is printed (see
+/// `State::new`), with no slow-motion factor in the simulation's clock. The window
+/// shows a replay of that completed event at a separately labeled playback rate, as a
+/// high-speed camera relates to slow-motion footage: the bolt happened at full speed,
+/// the projector runs slow. `PLAYBACK_CELLS_PER_SECOND` is that projector rate.
 ///
 ///   cargo run --example basic_energy --features "render experimental"
 use emerge::energy::electromagnetics::{DielectricBreakdownLeader, ElectricPotentialField};
@@ -50,28 +32,19 @@ const WIDTH: usize = 96;
 const HEIGHT: usize = 140;
 const CLOUD_POTENTIAL: f32 = 0.0;
 const GROUND_POTENTIAL: f32 = 1.0;
-// Named model parameter (Niemeyer-Pietronero-Wiesmann's own eta) --
-// same value checked against the reference implementation
-// (github.com/diluuuu10/triggered-discharge).
+// The model's eta (Niemeyer-Pietronero-Wiesmann), the value checked against the
+// reference implementation (github.com/diluuuu10/triggered-discharge).
 const ETA: f32 = 2.5;
 const RELAX_ITERATIONS_PER_STEP: usize = 8;
-// Real stepped-leader speed (Rakov & Uman; corroborated against
-// the wider stepped-leader speed literature, same order of magnitude
-// across independent measurements: 1.5e5-4e5 m/s). 1 grid cell = 1 real
-// meter (scene scale, not measured -- a real storm cloud base
-// sits on the order of 1-2 km up, this scene's 140-cell height is a
-// deliberately compact illustrative scale, not a claim about real storm
-// geometry).
+// Stepped-leader speed (Rakov & Uman; the stepped-leader literature measures
+// 1.5e5-4e5 m/s). 1 grid cell = 1 meter, a compact illustrative scale: a storm cloud
+// base sits on the order of 1-2 km up, and this scene is 140 cells tall.
 const LEADER_SPEED_M_S: f32 = 1.5e5;
 const CELL_METERS: f32 = 1.0;
 const REAL_SECONDS_PER_STEP: f32 = CELL_METERS / LEADER_SPEED_M_S;
-// Fixed, not time-derived: same seed every run means a reload (press R)
-// reproduces the EXACT same channel, byte for byte -- a checkable
-// determinism test (LcgRng is a real deterministic PRNG, category 3 of
-// the randomness discussion: looks complex, is fully
-// calculable from the seed, not real chaos). Change this to something
-// time-derived if a different channel per run is ever wanted --
-// deliberately not done here, since reproducibility is the actual point.
+// Fixed seed: a reload (press R) reproduces the exact same channel, byte for byte, a
+// checkable determinism test (LcgRng is a deterministic PRNG: complex-looking, fully
+// determined by the seed). Make it time-derived for a different channel per run.
 const RNG_SEED: u32 = 20260827; // 2026-08-27, the date this scene was built
 // Playback rate ONLY -- how many already-computed real cells the replay
 // reveals per real second on screen. This is the "projector speed," never
@@ -107,13 +80,10 @@ struct State {
     rgba: Vec<u8>,
 }
 
-/// Real physics, run to completion ONCE, at its own speed -- see
-/// this file's own top doc for why there is no "simulation speed" dial at
-/// all. Shared by `State::new` and `State::reload` (a real reload must
-/// re-run the SAME physics, not just recreate GPU resources -- keeping
-/// this in one place is what makes the R-key determinism check meaningful:
-/// both call sites are provably running the identical computation, not two
-/// hand-copies that could drift apart).
+/// The physics, run to completion once, at its own speed (see the file doc for why
+/// there is no simulation-speed dial). Shared by `State::new` and `State::reload`, so a
+/// reload re-runs the same computation and the R-key determinism check compares like
+/// with like.
 fn compute_leader() -> (
     ElectricPotentialField,
     Vec<(usize, usize)>,
@@ -159,8 +129,8 @@ fn rasterize(field: &ElectricPotentialField, channel: &[(usize, usize)], rgba: &
     for y in 0..h {
         for x in 0..w {
             let i = (y * w + x) * 4;
-            // Real background: the actual solved potential, cloud (0) to
-            // ground (1) -- a dim blue-grey ramp, not decoration.
+            // Background: the solved potential, cloud (0) to ground (1), as a dim
+            // blue-grey ramp.
             let phi = field.phi_at(x, y).clamp(0.0, 1.0);
             let bg = 12.0 + phi * 10.0;
             rgba[i] = (bg * 1.1) as u8;
@@ -179,14 +149,10 @@ fn rasterize(field: &ElectricPotentialField, channel: &[(usize, usize)], rgba: &
 
 impl State {
     async fn new(window: Arc<Window>) -> Self {
-        // Minimal, direct wgpu bootstrap -- deliberately NOT gui_common::Gfx,
-        // which also bundles a real egui UI-panel setup no scene without an
-        // on-screen panel or mouse interaction needs. Reusing it here would
-        // leave those real fields/functions unread by this binary
-        // (dead_code, the exact class of false-flag issue already found and
-        // fixed once for a different Gfx consumer) -- this scene
-        // draws one fullscreen texture and nothing else, so it gets its own
-        // minimal, correctly-scoped setup instead.
+        // Minimal wgpu bootstrap rather than gui_common::Gfx, which also sets up an
+        // egui panel this scene (no panel, no mouse) does not use; reusing it would
+        // leave those fields and functions unread in this binary (dead_code). This
+        // scene draws one fullscreen texture.
         let size = window.inner_size();
         let instance = wgpu::Instance::new(&wgpu::InstanceDescriptor::default());
         let surface = instance.create_surface(window.clone()).unwrap();
@@ -341,18 +307,12 @@ impl State {
         }
     }
 
-    /// Real reload: re-runs the SAME real physics (see `compute_leader`'s
-    /// doc) and resets the replay to its start, WITHOUT touching any
-    /// GPU resource (device/surface/texture/pipeline all stay exactly as
-    /// they are). Bug found: an earlier version of
-    /// this reload rebuilt the entire `State`, including a brand new
-    /// `wgpu::Instance`/adapter/device/surface for the SAME OS window while
-    /// the old one was still alive -- wgpu rejected the resulting texture
-    /// as invalid ("Texture::create_view ... Texture ... is invalid"), a
-    /// reproducible crash, not a hypothetical one. There is no real
-    /// reason a physics reload should ever need a new GPU context in the
-    /// first place; this fixes the actual root cause (recreating far more
-    /// than the reload needed) rather than papering over the crash.
+    /// Reload: re-runs the same physics (see `compute_leader`) and resets the replay,
+    /// without touching any GPU resource (device, surface, texture and pipeline stay).
+    /// Rebuilding the whole `State` would create a new `wgpu::Instance`/adapter/device/
+    /// surface for the same OS window while the old one is alive, and wgpu rejects the
+    /// resulting texture ("Texture::create_view ... Texture ... is invalid"). A physics
+    /// reload needs no new GPU context.
     fn reload(&mut self) {
         let (field, channel_cells, _duration_s, _wall_time) = compute_leader();
         self.field = field;
@@ -372,7 +332,7 @@ impl State {
 
     fn update_and_render(&mut self) {
         // Replay ONLY -- the physics already ran to completion in `new`, at
-        // its own real speed (see this file's own top doc). This just
+        // its own speed (see this file's own top doc). This just
         // reveals more of that already-computed, already-real recording
         // based on actual elapsed wall-clock time, at the explicit
         // PLAYBACK_CELLS_PER_SECOND viewing rate -- never re-simulates or

@@ -1,26 +1,17 @@
 extern crate emerge_engine as emerge;
 
-/// Real-time particle-count ramp test -- finds the actual current FPS ceiling, not a
-/// guessed one. Falling-sand-game style: ONE fixed pour point near the top of the grid (an
-/// hourglass neck, not a sweeping nozzle), sand falls through it continuously and
-/// automatically forever, piling up on the floor (domain boundary). No input required --
-/// nothing to configure, nothing to click. Rendered live, FPS shown on-screen.
+/// Real-time particle-count ramp: finds the current FPS ceiling by measurement. One
+/// fixed pour point near the top of the grid (an hourglass neck, not a sweeping
+/// nozzle); sand falls through it continuously and piles up on the floor (domain
+/// boundary). No input required; FPS shown on screen.
 ///
-/// FINDING (confirmed): with growth running every frame and no throttle, FPS was
-/// already DEGRADED (35-52fps) at just ~250 particles -- not from real physics/render cost, but
-/// because the regrowth stall (rebuilding the whole GpuSimulation every single frame) costs
-/// ~20-28ms on its own, regardless of how little is actually being simulated. This proves
-/// "grow via full recreation" cannot be a real runtime particle-creation mechanism at any
-/// frequency above occasional -- the host application needs a incremental add-particles GPU API.
-///
-/// IMPORTANT CAVEAT (this is itself a finding, not just a benchmark detail): GpuSimulation has
-/// no "add particles to a running simulation" API. To grow the particle count, this example
-/// reads back the current particles, builds a bigger combined list, and recreates the whole
-/// GpuSimulation + Renderer from scratch -- the only way possible with today's API. The host application's
-/// roadmap explicitly wants runtime particle creation (creature spawning, "particle reseeding"
-/// for cell division/phase changes) -- this example's growth mechanism is a workaround for a
-/// missing capability, and the regrowth stall itself is measured and printed below so the cost
-/// of that workaround is visible, not hidden inside the FPS average.
+/// Growth here reads back the particles, builds a larger list and recreates the whole
+/// GpuSimulation and Renderer; that stall costs ~20-28 ms on its own whatever is being
+/// simulated, so with growth every frame and no throttle fps drops to 35-52 at just ~250
+/// particles. Recreation is no runtime particle-creation mechanism;
+/// `GpuSimulation::spawn_region` now appends to a running simulation (amortized, issue
+/// #6), which this example does not use yet. The regrowth stall is measured and printed
+/// separately so it does not hide in the fps average.
 ///
 ///   cargo run --release --example stress_realtime_scaling --features render
 use std::sync::Arc;

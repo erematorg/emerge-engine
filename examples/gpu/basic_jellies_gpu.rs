@@ -38,14 +38,10 @@ const LABELS: &[(u32, &str)] = &[
     (MAT_VIS, "viscoelastic"),
 ];
 
-// Fix: was NeoHookean(10,20)/Corotated(30,60)/
-// Viscoelastic(10,15,0.15) -- three DIFFERENT unsourced grid-unit guesses,
-// which undermines the demo's own point of comparing constitutive LAWS at
-// equal stiffness. Same cited soft-tissue reference as
-// `basic_jellies.rs`'s CPU twin (E=500 Pa, nu=0.45, rho=1000 kg/m3 --
-// `physical_props.rs`'s own canonical example) for all three, plus real
-// glycerin viscosity (~1 Pa*s) for the Kelvin-Voigt dashpot -- see that
-// file's doc for the full citation reasoning.
+// One soft-tissue reference for all three laws, so the demo compares constitutive laws
+// at equal stiffness: E=500 Pa, nu=0.45, rho=1000 kg/m3 (the canonical example of
+// `physical_props.rs`, as the CPU twin `basic_jellies.rs`), and glycerin viscosity
+// (~1 Pa*s) for the Kelvin-Voigt dashpot; see `basic_jellies.rs`'s doc.
 const JELLY_YOUNG_MODULUS_PA: f32 = 500.0;
 const JELLY_POISSON_RATIO: f32 = 0.45;
 const JELLY_DENSITY_KG_M3: f32 = 1000.0;
@@ -67,12 +63,9 @@ struct State {
     frame: u64,
     fps_timer: std::time::Instant,
     fps_frames: u64,
-    /// Cycled with G: Particles -> GridVolume -> Surface -> Particles, all
-    /// live on the exact same running sim. `Surface` is
-    /// `render_surface_reconstruction` (curvature-flow, shipped
-    ///) -- a soft, cohesive continuous skin arguably suits a
-    /// jelly/blob body even better than the fluid scene it was first
-    /// verified on.
+    /// Cycled with G: Particles -> GridVolume -> Surface -> Particles, all on the same
+    /// running sim. `Surface` is `render_surface_reconstruction` (curvature flow): a
+    /// soft, cohesive continuous skin suits a jelly body.
     render_mode: RenderMode,
     /// Real-time-decoupled stepping -- calling `sim.step_frame()` once per
     /// render frame silently ties simulated speed to render fps (see
@@ -100,23 +93,12 @@ enum RenderMode {
 
 fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimulation {
     let config = SimConfig {
-        // Fix: the real E=500 Pa tissue above needs real
-        // substep headroom under CFL. Matched to basic_jellies.rs's CPU
-        // twin (raised 8->20000 there after direct measurement of a real
-        // drop impact).
-        //
-        // Correction: an earlier version of this comment
-        // claimed this GPU scene had no boundary condition at all and that
-        // a headless probe therefore could never reach a real impact --
-        // both wrong. GPU always has a real slip boundary baked into
-        // `grid_update.wgsl` itself (`boundary_thickness`, default 2, not
-        // exposed via the same `.with_boundary()` builder CPU uses, which
-        // is why the first check missed it). Directly re-verified: the
-        // blob falls, hits the floor, and bounces
-        // (`tests/probes/gpu_boundary_recheck.rs`, min_y 40 -> 2.49 -> 6.1
-        // -> 9.4 over 20s). The 20000 value itself still stands (matches
-        // the CPU twin's own proven-safe margin), just not for the reason
-        // previously written here.
+        // Substep headroom for the E=500 Pa tissue, matched to the CPU twin
+        // basic_jellies.rs (sized there from a measured drop impact). The GPU has
+        // a slip boundary built into `grid_update.wgsl` (`boundary_thickness`,
+        // default 2, not set through `.with_boundary()`): the blob falls, hits the
+        // floor and bounces (`tests/probes/gpu_boundary_recheck.rs`, min_y 40 ->
+        // 2.49 -> 6.1 -> 9.4 over 20 s).
         max_substeps_per_step: 20_000,
         // Deliberately weak, NOT real IRL gravity (real g_grid ~= 981 via
         // SimConfig::earth) -- tuned down for a calmer, more legible demo at
@@ -227,18 +209,11 @@ impl State {
         renderer.set_optical_params(sim.queue(), MAT_NEO as usize, SIGMA_NEO);
         renderer.set_optical_params(sim.queue(), MAT_COR as usize, SIGMA_COR);
         renderer.set_optical_params(sim.queue(), MAT_VIS as usize, SIGMA_VIS);
-        // Real subsurface scattering + Fresnel specular -- these defaulted to
-        // 0.0 (no visible effect at all, even after that shading math
-        // shipped) until wired here, same real gap `basic_fluids_gpu.rs` had.
-        //
-        // Magnitudes chosen the same corrected way that file's doc now
-        // explains (NOT the original 4.0-5.0 first attempt, which would
-        // have hit the exact same `albedo = sigma_s/(sigma_s+sigma_a)`
-        // wash-out bug found+fixed there -- these materials' sigma_a values
-        // are just as low in places, e.g. SIGMA_NEO's red channel at 0.05):
-        // sigma_s set to roughly 0.43x each material's OWN smallest sigma_a
-        // channel, targeting a bounded ~0.3 albedo there instead of an
-        // unrelated borrowed magnitude. Specular kept low/soft (a gel
+        // Subsurface scattering and Fresnel specular (0.0 by default, no visible
+        // effect), as in `basic_fluids_gpu.rs`. sigma_s is ~0.43x each material's
+        // smallest sigma_a channel, for a bounded ~0.3 albedo there: a much larger
+        // sigma_s washes out `albedo = sigma_s/(sigma_s+sigma_a)` where sigma_a is
+        // low (e.g. SIGMA_NEO's red channel at 0.05). Specular low and soft (a gel
         // surface is not mirror-like still water).
         renderer.set_optical_scattering(sim.queue(), MAT_NEO as usize, 0.02);
         renderer.set_specular_r0(sim.queue(), MAT_NEO as usize, 0.01);
@@ -299,43 +274,23 @@ impl State {
     }
 
     fn update_and_render(&mut self) {
-        // Real elapsed time computed FIRST now (was after the impulse call)
-        // -- needed to scale the impulse by real time, see below.
+        // Elapsed time computed first: the impulse below is scaled by it.
         let now = std::time::Instant::now();
         let frame_delta = (now - self.last_instant).as_secs_f32();
         self.last_instant = now;
 
         if self.lmb || self.rmb {
-            // Bug #1 (found via a report + log, J swinging
-            // 0.056..3.5): magnitude was 8.0, a 4x outlier vs. every other
-            // elastic demo (`basic_jellies.rs`, the CPU version of this
-            // EXACT scene, uses 2.0) -- matched back to 2.0.
-            //
-            // Bug #2, found via a SECOND real report after fixing #1
-            // (J still hit 0.016..3.0 at magnitude 2.0, worse on pull): the
-            // impulse was applied at FULL magnitude every single RENDER
-            // FRAME while the button stayed held, not scaled by real time.
-            // Two real problems from this, not one: (a) holding the button
-            // longer keeps adding MORE total momentum without bound (a real
-            // velocity ADD every frame, not a force integrated over time --
-            // the API is named "impulse," an instantaneous
-            // concept, but this call site re-triggered it continuously);
-            // (b) the total momentum added for the SAME real-world hold
-            // duration silently depended on framerate (60fps holds for 1s
-            // add 2x the momentum a 30fps machine would for the identical
-            // real second). Fix: scale by `frame_delta` so holding
-            // applies a bounded RATE (real velocity added per second),
-            // framerate-independent, and no longer compounds without limit
-            // the longer the button stays down. `IMPULSE_RATE_PER_SEC` is a
-            // tuned constant (not cited -- there's no
-            // physical law for "how strong should a game click feel"),
-            // measured via real automated hold tests (PostMessage-driven
-            // RMB hold on a fully-settled scene, reading back the demo's
-            // own real diagnostic log), not guessed: 1.0 was too weak (a
-            // real 2s hold barely moved anything, max_speed peaked ~0.04);
-            // 20.0 gave a moderate poke -- J stayed in [0.205,1.34]
-            // (recovers, doesn't collapse), max_speed peaked ~0.14,
-            // non_finite=0 throughout.
+            // Magnitude 2.0, as the CPU twin `basic_jellies.rs` (8.0, a 4x outlier
+            // among the elastic demos, swings J over 0.056..3.5), applied as a rate
+            // scaled by `frame_delta`. Applied at full magnitude every render frame
+            // while the button is held, it keeps adding momentum without bound the
+            // longer the button stays down (an "impulse" re-triggered continuously),
+            // and the momentum for the same real hold depends on frame rate (60 fps
+            // adds twice what 30 fps adds). `IMPULSE_RATE_PER_SEC` is tuned (no
+            // physical law sets how strong a click should feel), from automated hold
+            // tests on a settled scene read back from the demo's log: 1.0 barely moves
+            // anything in a 2 s hold (max_speed ~0.04); 20.0 gives a moderate poke,
+            // J within [0.205,1.34] (recovers), max_speed ~0.14, non_finite=0.
             const IMPULSE_RATE_PER_SEC: f32 = 20.0;
             let mag = if self.lmb {
                 IMPULSE_RATE_PER_SEC
