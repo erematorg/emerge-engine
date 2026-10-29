@@ -65,23 +65,28 @@ pub fn tolerance_energy<'a>(
         return kinetic_and_stored;
     }
     let along = gravity / g;
-    let work: f64 = bodies
-        .into_iter()
-        .map(|(mass, points)| {
-            let (low, high) = points
-                .iter()
-                .map(|x| along.dot(*x))
-                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), d| {
-                    (l.min(d), h.max(d))
-                });
-            if high >= low {
-                mass * g * (high - low)
-            } else {
-                0.0
-            }
-        })
-        .sum();
-    kinetic_and_stored + work
+    let works = bodies.into_iter().map(|(mass, points)| {
+        let (low, high) = points
+            .iter()
+            .map(|x| along.dot(*x))
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), d| {
+                (l.min(d), h.max(d))
+            });
+        if high >= low {
+            mass * g * (high - low)
+        } else {
+            0.0
+        }
+    });
+    // `EMERGE_PROBE_TOL_ENERGY_PER_BODY` (the dilution test, measure-only): the smallest body's work instead of their sum, so
+    // a scene of identical bodies started at rest gets one body's scale.
+    #[cfg(all(test, feature = "experimental"))]
+    if std::env::var_os("EMERGE_PROBE_TOL_ENERGY_PER_BODY").is_some() {
+        let least = works.fold(f64::INFINITY, f64::min);
+        println!("knob active: tolerance energy of the smallest body, {least:e}");
+        return kinetic_and_stored + least;
+    }
+    kinetic_and_stored + works.sum::<f64>()
 }
 
 /// Whether `EMERGE_PROBE_ERROR_SPLIT` is set (read once): the controller's
@@ -205,6 +210,101 @@ fn keep_factors(start: &mut State, tries: [&State; 2]) {
     }
 }
 
+/// The floor-collapse candidates' knobs, test
+/// builds only: the pieces the pair compares the whole step with
+/// (`EMERGE_PROBE_PAIR_PIECES`, 2 by default) and whether differing contact
+/// counts between the whole step and its pieces class a pair as switching
+/// (`EMERGE_PROBE_SWITCH_BY_CONTACTS`). Elsewhere 2 and no.
+#[cfg(all(test, feature = "experimental"))]
+fn floor_knobs() -> (usize, bool) {
+    let pieces = std::env::var("EMERGE_PROBE_PAIR_PIECES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2);
+    (
+        pieces,
+        std::env::var_os("EMERGE_PROBE_SWITCH_BY_CONTACTS").is_some(),
+    )
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn floor_knobs() -> (usize, bool) {
+    (2, false)
+}
+
+/// Whether the norm's kinetic part reads the END velocities' difference
+/// (`EMERGE_PROBE_NORM=velocity`, KSD's
+/// energy norm) instead of the step-mean `dx / dt`; test builds only.
+fn velocity_norm_knob() -> bool {
+    #[cfg(all(test, feature = "experimental"))]
+    if std::env::var("EMERGE_PROBE_NORM").as_deref() == Ok("velocity") {
+        return true;
+    }
+    false
+}
+
+/// Whether a switching pair takes its switch in a critical step at the
+/// floor (`EMERGE_PROBE_EVENTS`);
+/// test builds only.
+fn events_knob() -> bool {
+    #[cfg(all(test, feature = "experimental"))]
+    if std::env::var_os("EMERGE_PROBE_EVENTS").is_some() {
+        return true;
+    }
+    false
+}
+
+/// The estimator a path uses, or in test builds the one
+/// `EMERGE_PROBE_ESTIMATOR` names (`klapproth`, `acary`): a measurement's
+/// knob.
+pub(crate) fn estimator_knob(default: Estimator) -> Estimator {
+    #[cfg(all(test, feature = "experimental"))]
+    match std::env::var("EMERGE_PROBE_ESTIMATOR").as_deref() {
+        Ok("klapproth") => return Estimator::Klapproth,
+        Ok("acary") => return Estimator::Acary,
+        _ => {}
+    }
+    default
+}
+
+/// Whether a controlled step's tries run one after the other on the
+/// calling thread, in their written order, rather than at once on the
+/// thread pool: with one thread, and in test builds while a probe is armed
+/// that records per thread or in call order (`hooks::order_sensitive`,
+/// Norton's return record, the push check's print).
+#[cfg(all(test, feature = "experimental"))]
+fn tries_in_sequence() -> bool {
+    rayon::current_num_threads() <= 1
+        || hooks::order_sensitive()
+        || crate::matter::materials::solid::j2_hencky::watching_returns()
+        || super::solve::push_check()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn tries_in_sequence() -> bool {
+    rayon::current_num_threads() <= 1
+}
+
+/// `first`, then `between`, then `second` when `sequential`; otherwise
+/// `first` and `second` at once on the thread pool (`rayon::join`), then
+/// `between`. Each try owns its state, so either order gives the same
+/// values; `between` reads what the probes recorded after the first.
+fn tries<A: Send, B: Send, P>(
+    sequential: bool,
+    first: impl FnOnce() -> A + Send,
+    between: impl FnOnce() -> P,
+    second: impl FnOnce() -> B + Send,
+) -> (A, P, B) {
+    if sequential {
+        let a = first();
+        let p = between();
+        (a, p, second())
+    } else {
+        let (a, b) = rayon::join(first, second);
+        (a, between(), b)
+    }
+}
+
 /// One controlled step of the total Lagrangian contact step from the
 /// particles' state, starting with the step `tau` (s) and setting it to
 /// the next step's length; `scale` is the start's energy norm, `sqrt(E0)`.
@@ -218,10 +318,10 @@ pub fn controlled_step(
     (control, scale): (&StepControl, f64),
 ) -> ControlledStep {
     let Particles { x, v, f, mass, v0 } = particles;
-    // The tries' time by part, and their wall time in all (each try's
-    // whole run, timed around it: their phases leave out the multipliers'
-    // responses and the contact passes, which then read as the
-    // controller's), the rest the controller's own.
+    // The tries' time by part, and their wall time in all (each group of
+    // tries run at once, timed around it: their phases leave out the
+    // multipliers' responses and the contact passes, which then read as
+    // the controller's), the rest the controller's own.
     let controlling = std::time::Instant::now();
     let (mut timing, trying) = (Timing::default(), std::cell::Cell::new(0.0f64));
     let account = |reports: &[StepReport], timing: &mut Timing| {
@@ -247,10 +347,40 @@ pub fn controlled_step(
     // alternating term. Adaptation: the analogy between the explicit
     // midpoint's parasitic root and the contact's alternation is this
     // engine's, measured, not proven.
+    let by_velocity = velocity_norm_knob();
+    let rate = |d: &State, p: usize, dt: f64| if by_velocity { d.v[p] } else { d.x[p] / dt };
+    // With per-body scales (`hooks::body_scales`, test builds only, several
+    // bodies): the norm the target is compared with becomes `sqrt(E0) max_b
+    // err_b / sqrt(E0_b)`, so `norm <= tol sqrt(E0)` holds iff every body's
+    // `err_b <= tol sqrt(E0_b)`; a lone
+    // body takes the unchanged sum.
+    #[cfg(all(test, feature = "experimental"))]
+    let per_body = hooks::body_scales().filter(|b| b.1.len() > 1);
     let norm = |d: &State, dt: f64| -> f64 {
+        #[cfg(all(test, feature = "experimental"))]
+        if let Some(scales) = &per_body {
+            let (body_of, e0) = (&scales.0, &scales.1);
+            let mut energy = vec![0.0; e0.len()];
+            for p in 0..d.x.len() {
+                let g = d.f[p];
+                let shear = g.x_axis.x.powi(2)
+                    + g.y_axis.y.powi(2)
+                    + 0.5 * (g.y_axis.x + g.x_axis.y).powi(2);
+                let trace = g.x_axis.x + g.y_axis.y;
+                let lambda = solids[p].bulk - solids[p].mu;
+                energy[body_of[p]] += 0.5 * mass[p] * rate(d, p, dt).length_squared()
+                    + 0.5 * v0[p] * (2.0 * solids[p].mu * shear + lambda * trace * trace);
+            }
+            let worst = energy
+                .iter()
+                .zip(e0.iter())
+                .map(|(&e, &s)| (e.max(0.0) / s.max(f64::MIN_POSITIVE)).sqrt())
+                .fold(0.0, f64::max);
+            return scale * worst;
+        }
         let mut energy = 0.0;
         for p in 0..d.x.len() {
-            energy += 0.5 * mass[p] * (d.x[p] / dt).length_squared();
+            energy += 0.5 * mass[p] * rate(d, p, dt).length_squared();
             let g = d.f[p];
             let shear =
                 g.x_axis.x.powi(2) + g.y_axis.y.powi(2) + 0.5 * (g.y_axis.x + g.x_axis.y).powi(2);
@@ -264,7 +394,7 @@ pub fn controlled_step(
     let split = |d: &State, dt: f64| -> (f64, f64) {
         let (mut kinetic, mut elastic) = (0.0, 0.0);
         for p in 0..d.x.len() {
-            kinetic += 0.5 * mass[p] * (d.x[p] / dt).length_squared();
+            kinetic += 0.5 * mass[p] * rate(d, p, dt).length_squared();
             let g = d.f[p];
             let shear =
                 g.x_axis.x.powi(2) + g.y_axis.y.powi(2) + 0.5 * (g.y_axis.x + g.x_axis.y).powi(2);
@@ -275,8 +405,10 @@ pub fn controlled_step(
         (kinetic.max(0.0).sqrt(), elastic.max(0.0).sqrt())
     };
     let mut solves = 0u32;
-    let mut run = |start: &State, pieces: usize, dt: f64| -> (State, Vec<StepReport>, bool) {
-        let tried = std::time::Instant::now();
+    // One try: its own copy of the start (state and cache), so tries run
+    // at once compute what they compute one after the other. Its solves
+    // and wall time are counted by the caller.
+    let run = |start: &State, pieces: usize, dt: f64| -> (State, Vec<StepReport>, bool) {
         let mut s = start.clone();
         let mut reports = Vec::with_capacity(pieces);
         let mut contact = false;
@@ -351,9 +483,17 @@ pub fn controlled_step(
             contact |= report.push > 0.0 || report.contacts > 0;
             reports.push(report);
         }
-        solves += pieces as u32;
-        trying.set(trying.get() + tried.elapsed().as_secs_f64());
         (s, reports, contact)
+    };
+    let clocked =
+        |since: std::time::Instant| trying.set(trying.get() + since.elapsed().as_secs_f64());
+    // A try run alone on this thread, timed (the estimate's measurements
+    // and a third try not started beside the pair).
+    let timed = |start: &State, pieces: usize, dt: f64| {
+        let since = std::time::Instant::now();
+        let out = run(start, pieces, dt);
+        clocked(since);
+        out
     };
     let target = control.tolerance * scale;
     // The estimator's validity floor: below this step the round-off of the
@@ -377,9 +517,6 @@ pub fn controlled_step(
     };
     let mut rejected = 0;
     let mut unconverged = 0;
-    // The measurement's solves (`hooks::EffectivityRow`), not the step's.
-    #[cfg(all(test, feature = "experimental"))]
-    let mut extra = 0u32;
     // A point beyond a plane, per particle (the walls' contact status,
     // Acary's `s_k`).
     let beyond = |x: &[DVec2]| -> Vec<bool> {
@@ -392,8 +529,78 @@ pub fn controlled_step(
             .collect()
     };
     let start_beyond = beyond(&start.x);
+    // Candidate E: the contacts pushing at a
+    // state's end (their keys, a positive multiplier), the start's being
+    // the last step's; and the step length to resume after a critical step
+    // (the one this step was proposed with).
+    let events = events_knob();
+    let resume = *tau;
+    let pushing = |s: &State| -> Vec<ContactKey> {
+        let mut keys: Vec<ContactKey> = s
+            .cache
+            .as_ref()
+            .map(|c| {
+                c.contacts
+                    .iter()
+                    .filter(|c| c.multiplier > 0.0)
+                    .map(|c| c.key)
+                    .collect()
+            })
+            .unwrap_or_default();
+        keys.sort_unstable();
+        keys
+    };
+    let start_pushing = if events { pushing(&start) } else { Vec::new() };
+    // The pair: the whole step against `pieces` pieces; the order-2
+    // estimate's Richardson divisor `pieces^2 - 1` (3 for the halves).
+    let (pieces, by_contacts) = floor_knobs();
+    let divisor = (pieces * pieces - 1) as f64;
+    // The critical step after a reach cut, one
+    // unestimated try of the length asked (`hooks::set_reach_critical`),
+    // its contacts forecast by the settings the caller passed; the next
+    // step resumes at the proposal this call came with. Unconverged, the
+    // controller takes the step as today.
+    #[cfg(all(test, feature = "experimental"))]
+    if let Some(length) = hooks::take_reach_critical() {
+        let length = length.max(floor);
+        let (critical, reports, contact) = timed(&start, 1, length);
+        solves += 1;
+        account(&reports, &mut timing);
+        if reports.iter().all(|r| r.converged || r.stagnated) {
+            x.copy_from_slice(&critical.x);
+            solids.copy_from_slice(&critical.solids);
+            v.copy_from_slice(&critical.v);
+            f.copy_from_slice(&critical.f);
+            *cache = critical.cache;
+            *tau = resume;
+            let stalled = reports.iter().filter(|r| r.stagnated).count() as u32;
+            timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
+            hooks::keep_contact_rows(&reports);
+            return ControlledStep {
+                timing,
+                dt: length,
+                kept: reports,
+                rejected,
+                solves,
+                error: 0.0,
+                contact,
+                next: resume,
+                at_floor: false,
+                error_parts: (0.0, 0.0),
+                unconverged,
+                stagnated: stalled,
+                reaching: true,
+            };
+        }
+        println!(
+            "reach cut: the critical step of {length:.3e} s did not converge; stepped as today"
+        );
+    }
     loop {
         let dt = *tau;
+        // The try pair's wall time, for the trace below.
+        #[cfg(all(test, feature = "experimental"))]
+        let pair_clock = std::time::Instant::now();
         if control.estimator == Estimator::Acary {
             #[cfg(all(test, feature = "experimental"))]
             let returns_before = crate::matter::materials::solid::j2_hencky::returns_seen();
@@ -403,12 +610,30 @@ pub fn controlled_step(
             let sampled = hooks::effectivity_sample();
             #[cfg(all(test, feature = "experimental"))]
             hooks::want_lobatto(sampled.is_some());
-            let (whole, whole_reports, _) = run(&start, 1, dt);
+            // The whole step and its pieces, at once unless in sequence;
+            // the probes' reads after the whole step's solve between them.
+            let sequential = tries_in_sequence();
+            let since = std::time::Instant::now();
+            let whole_try = || run(&start, 1, dt);
+            let halves_try = || run(&start, pieces, dt);
             #[cfg(all(test, feature = "experimental"))]
-            let lobatto = hooks::take_lobatto();
-            #[cfg(all(test, feature = "experimental"))]
-            let returns_whole = crate::matter::materials::solid::j2_hencky::returns_seen();
-            let (halves, halves_reports, _) = run(&start, 2, dt);
+            let ((whole, whole_reports, _), (lobatto, returns_whole), (halves, halves_reports, _)) =
+                tries(
+                    sequential,
+                    whole_try,
+                    || {
+                        (
+                            hooks::take_lobatto(),
+                            crate::matter::materials::solid::j2_hencky::returns_seen(),
+                        )
+                    },
+                    halves_try,
+                );
+            #[cfg(not(all(test, feature = "experimental")))]
+            let ((whole, whole_reports, _), (), (halves, halves_reports, _)) =
+                tries(sequential, whole_try, || {}, halves_try);
+            clocked(since);
+            solves += 1 + pieces as u32;
             // The pair's returns, whole then halves (`hooks::add_return_split`).
             #[cfg(all(test, feature = "experimental"))]
             let returns = (
@@ -447,7 +672,7 @@ pub fn controlled_step(
                 let all = parts.0 * parts.0 + parts.1 * parts.1;
                 println!(
                     "error split: dt {dt:.3e}, error {:.3e} of the target, energy {all:.3e} (kinetic {:.3e}, strain {:.3e}), rigid share {:.4e}",
-                    norm(&difference, dt) / 3.0 / target.max(f64::MIN_POSITIVE),
+                    norm(&difference, dt) / divisor / target.max(f64::MIN_POSITIVE),
                     parts.0 * parts.0,
                     parts.1 * parts.1,
                     rigid / all.max(f64::MIN_POSITIVE)
@@ -456,10 +681,56 @@ pub fn controlled_step(
             // Eqs. 68-70: free at the start, beyond at the end, in either.
             let reaching = [beyond(&whole.x), beyond(&halves.x)]
                 .iter()
-                .any(|end| end.iter().zip(&start_beyond).any(|(&e, &s)| e && !s));
+                .any(|end| end.iter().zip(&start_beyond).any(|(&e, &s)| e && !s))
+                || (by_contacts
+                    && halves_reports
+                        .iter()
+                        .any(|r| r.contacts != whole_reports[0].contacts));
+            // A watched point (a body free at the
+            // step's start) reaching a plane at the FIRST pair hands the
+            // step back untaken, its start pristine (no try kept, no factor
+            // absorbed: `keep_factors` runs only on a rejection), for the
+            // caller to cut it; after a rejection it is only counted.
+            #[cfg(all(test, feature = "experimental"))]
+            if reaching && let Some(watch) = hooks::reach_watch() {
+                let mut reached: Vec<usize> = Vec::new();
+                for end in [beyond(&whole.x), beyond(&halves.x)] {
+                    for (p, (&e, &s)) in end.iter().zip(&start_beyond).enumerate() {
+                        if e && !s
+                            && watch.get(p).copied().unwrap_or(false)
+                            && !reached.contains(&p)
+                        {
+                            reached.push(p);
+                        }
+                    }
+                }
+                if !reached.is_empty() {
+                    if rejected == 0 {
+                        hooks::set_reach_abort(hooks::ReachAbort { dt, floor, reached });
+                        *cache = start.cache;
+                        timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
+                        return ControlledStep {
+                            timing,
+                            dt: 0.0,
+                            kept: Vec::new(),
+                            rejected: 0,
+                            solves: 0,
+                            error: 0.0,
+                            contact: false,
+                            next: dt,
+                            at_floor: false,
+                            error_parts: (0.0, 0.0),
+                            unconverged: 0,
+                            stagnated: 0,
+                            reaching: true,
+                        };
+                    }
+                    hooks::add_reach_late();
+                }
+            }
             // The measurement (`hooks::EffectivityRow`), from the same start
-            // and discarded: it decides nothing. Its solves are taken out of
-            // the step's count (`extra`).
+            // and discarded: it decides nothing. Its solves are not counted
+            // in the step's (`timed`).
             #[cfg(all(test, feature = "experimental"))]
             if let (Some(halving), Some((dx, df, dv, speeds))) = (sampled, lobatto) {
                 let state_of = |dx: Vec<DVec2>, df: Vec<DMat2>, dv: Vec<DVec2>| State {
@@ -478,19 +749,17 @@ pub fn controlled_step(
                     (kinetic + split(d, dt).1.powi(2)).sqrt()
                 };
                 let estimate = state_of(dx, df, dv);
-                let (reference, _, _) = run(&start, 64, dt);
-                extra += 64;
+                let (reference, _, _) = timed(&start, 64, dt);
                 let whole_off = combine(1.0, &whole, -1.0, &reference);
                 let halving_rows = if halving {
                     (0..4)
                         .map(|k| {
                             let h = dt / f64::from(1u32 << k);
                             hooks::want_lobatto(true);
-                            let (step, _, _) = run(&start, 1, h);
+                            let (step, _, _) = timed(&start, 1, h);
                             let guess = hooks::take_lobatto()
                                 .map_or(f64::NAN, |(dx, df, dv, _)| norm(&state_of(dx, df, dv), h));
-                            let (fine, _, _) = run(&start, 64, h);
-                            extra += 65;
+                            let (fine, _, _) = timed(&start, 64, h);
                             (h, guess, norm(&combine(1.0, &step, -1.0, &fine), h))
                         })
                         .collect()
@@ -507,25 +776,106 @@ pub fn controlled_step(
                     compared: if reaching {
                         parts.1
                     } else {
-                        norm(&difference, dt) / 3.0
+                        norm(&difference, dt) / divisor
                     },
                     plastic: whole_reports.iter().map(|r| r.plastic).sum(),
                     estimate: norm(&estimate, dt),
                     estimate_velocity: velocity_form(&estimate, dt),
                     whole_error: norm(&whole_off, dt),
                     whole_error_velocity: velocity_form(&whole_off, dt),
-                    doubling: norm(&difference, dt) / 3.0,
+                    doubling: norm(&difference, dt) / divisor,
                     halves_error: norm(&combine(1.0, &halves, -1.0, &reference), dt),
                     halving: halving_rows,
                 };
                 println!("  effectivity: {row:?}");
                 hooks::record_effectivity(row);
             }
+            // Candidate E: a pair whose contact set changes (a point
+            // reaching a plane, or the pushing contacts at either try's end
+            // not the start's) and whose estimate would reject it: if one
+            // step at the floor already takes the switch, the switch is at
+            // the step's start, and that step is taken as the critical step
+            // (Acary RR-7151 Algorithm 1, its length the time's resolution;
+            // its position error bounded by Lemma 1, `C(theta) h |dv|`; not
+            // estimated), the next step resuming at the length this one was
+            // proposed with. Otherwise the controller goes on as before.
+            let switching = || {
+                reaching || pushing(&whole) != start_pushing || pushing(&halves) != start_pushing
+            };
+            let would_reject = || {
+                if reaching {
+                    parts.1 > target
+                } else {
+                    norm(&difference, dt) / divisor > target
+                }
+            };
+            if events && dt > floor && would_reject() && switching() {
+                // The critical step's length: the floor, or in test builds a
+                // forced one (`EMERGE_PROBE_CRITICAL_LENGTH`, s; criterion 6).
+                #[cfg(all(test, feature = "experimental"))]
+                let floor = std::env::var("EMERGE_PROBE_CRITICAL_LENGTH")
+                    .ok()
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .map_or(floor, |h| h.max(floor).min(dt));
+                let (critical, critical_reports, critical_contact) = timed(&start, 1, floor);
+                solves += 1;
+                account(&critical_reports, &mut timing);
+                let switched = beyond(&critical.x)
+                    .iter()
+                    .zip(&start_beyond)
+                    .any(|(&e, &s)| e && !s)
+                    || pushing(&critical) != start_pushing;
+                let converged = critical_reports.iter().all(|r| r.converged || r.stagnated);
+                if switched && converged {
+                    #[cfg(all(test, feature = "experimental"))]
+                    {
+                        // Its true error against a 64-piece reference of the
+                        // same step, in the controller's norm (criterion 6).
+                        let truth = if std::env::var_os("EMERGE_PROBE_EFFECTIVITY").is_some() {
+                            // Counted in the step's solves, as before the
+                            // tries ran concurrently.
+                            let (reference, _, _) = timed(&start, 64, floor);
+                            solves += 64;
+                            norm(&combine(1.0, &critical, -1.0, &reference), floor) / target
+                        } else {
+                            f64::NAN
+                        };
+                        println!(
+                            "  critical step: {floor:.3e} s, the pair at {dt:.3e} s rejected before it {rejected} times; resuming at {resume:.3e} s; true error {truth:.3e} of the target"
+                        );
+                    }
+                    x.copy_from_slice(&critical.x);
+                    solids.copy_from_slice(&critical.solids);
+                    v.copy_from_slice(&critical.v);
+                    f.copy_from_slice(&critical.f);
+                    *cache = critical.cache;
+                    *tau = resume;
+                    let stalled = critical_reports.iter().filter(|r| r.stagnated).count() as u32;
+                    timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
+                    #[cfg(all(test, feature = "experimental"))]
+                    hooks::keep_contact_rows(&critical_reports);
+                    return ControlledStep {
+                        timing,
+                        dt: floor,
+                        kept: critical_reports,
+                        rejected,
+                        solves,
+                        error: 0.0,
+                        contact: critical_contact,
+                        next: resume,
+                        at_floor: false,
+                        error_parts: (0.0, 0.0),
+                        unconverged,
+                        stagnated: stalled,
+                        reaching: true,
+                    };
+                }
+            }
             // Eq. 67 at order 0 (positions only), else eq. 63 at order 2.
             let (error, order) = if reaching {
                 (parts.1, 0.0)
             } else {
-                (norm(&difference, dt) / 3.0, 2.0)
+                (norm(&difference, dt) / divisor, 2.0)
             };
             let relative = error / (control.safety * target).max(f64::MIN_POSITIVE);
             // Eqs. 64 and 66.
@@ -536,8 +886,136 @@ pub fn controlled_step(
             let at_floor = error > target && dt <= floor;
             #[cfg(all(test, feature = "experimental"))]
             if std::env::var_os("EMERGE_PROBE_CONTROL_TRACE").is_some() || hooks::control_trace() {
+                // `EMERGE_PROBE_CONTROL_SWITCH`, a measurement: the points
+                // beyond a plane at the start and at each try's end, and each
+                // try's contacts per piece.
+                let switch = if std::env::var_os("EMERGE_PROBE_CONTROL_SWITCH").is_some() {
+                    let count = |b: &[bool]| b.iter().filter(|&&e| e).count();
+                    let (end_whole, end_halves) = (beyond(&whole.x), beyond(&halves.x));
+                    let differ = end_whole
+                        .iter()
+                        .zip(&end_halves)
+                        .filter(|(a, b)| a != b)
+                        .count();
+                    let contacts =
+                        |r: &[StepReport]| r.iter().map(|r| r.contacts).collect::<Vec<_>>();
+                    // The quarter of the massive particles nearest a plane:
+                    // their mass-weighted mean inward normal velocity at the
+                    // start, at the whole try's end and at the pieces' end
+                    // (Studer, Leine, Glocker sec. 8.1: one step `-c_B`, two
+                    // `+c_B` at an enduring constraint), and the share of
+                    // the kinetic difference they and the normal components
+                    // carry.
+                    let nearest = |q: DVec2| {
+                        set.planes
+                            .iter()
+                            .map(|plane| (plane.inward * (q[plane.axis] - plane.at), plane))
+                            .min_by(|a, b| a.0.total_cmp(&b.0))
+                    };
+                    let mut order: Vec<usize> =
+                        (0..start.x.len()).filter(|&p| mass[p] > 0.0).collect();
+                    order.sort_by(|&a, &b| {
+                        nearest(start.x[a])
+                            .map_or(f64::INFINITY, |n| n.0)
+                            .total_cmp(&nearest(start.x[b]).map_or(f64::INFINITY, |n| n.0))
+                    });
+                    let near: Vec<usize> = order[..order.len().div_ceil(4)].to_vec();
+                    let normal = |v: &[DVec2], p: usize| {
+                        nearest(start.x[p])
+                            .map_or(0.0, |(_, plane)| plane.inward * v[p][plane.axis])
+                    };
+                    let mean = |v: &[DVec2]| {
+                        let m: f64 = near.iter().map(|&p| mass[p]).sum();
+                        near.iter().map(|&p| mass[p] * normal(v, p)).sum::<f64>()
+                            / m.max(f64::MIN_POSITIVE)
+                    };
+                    let kinetic = |ps: &mut dyn Iterator<Item = usize>, only_normal: bool| -> f64 {
+                        ps.map(|p| {
+                            let w = difference.x[p] / dt;
+                            let w2 = if only_normal {
+                                nearest(start.x[p]).map_or(0.0, |(_, plane)| w[plane.axis].powi(2))
+                            } else {
+                                w.length_squared()
+                            };
+                            0.5 * mass[p] * w2
+                        })
+                        .sum()
+                    };
+                    let all = kinetic(&mut (0..start.x.len()), false).max(f64::MIN_POSITIVE);
+                    // The step-mean difference against an impulse at the
+                    // step's start: `(v0 + 3 ve) / 4 - (v0 + ve) / 2 = (ve -
+                    // v0) / 4` (pieces minus whole, ve the pieces' end).
+                    let (mut measured, mut predicted, mut measured2, mut predicted2, mut weight) =
+                        (0.0, 0.0, 0.0, 0.0, 0.0);
+                    for &p in &near {
+                        let m = mass[p];
+                        let (a, b) = (
+                            normal(&difference.x, p) / dt,
+                            0.25 * (normal(&halves.v, p) - normal(&start.v, p)),
+                        );
+                        measured += m * a;
+                        predicted += m * b;
+                        measured2 += m * a * a;
+                        predicted2 += m * b * b;
+                        weight += m;
+                    }
+                    let w = weight.max(f64::MIN_POSITIVE);
+                    // The parity check: an enduring contact (held in every piece of both
+                    // tries), the near-wall mean normal END velocities of
+                    // the whole try and the pieces of opposite signs, and
+                    // the share of the end-velocity kinetic difference the
+                    // near-wall normal components carry.
+                    let enduring = whole_reports
+                        .iter()
+                        .chain(&halves_reports)
+                        .all(|r| r.contacts > 0);
+                    let alternating = mean(&whole.v) * mean(&halves.v) < 0.0;
+                    let end_kinetic = |ps: &mut dyn Iterator<Item = usize>,
+                                       only_normal: bool|
+                     -> f64 {
+                        ps.map(|p| {
+                            let dv = difference.v[p];
+                            let v2 = if only_normal {
+                                nearest(start.x[p]).map_or(0.0, |(_, plane)| dv[plane.axis].powi(2))
+                            } else {
+                                dv.length_squared()
+                            };
+                            0.5 * mass[p] * v2
+                        })
+                        .sum()
+                    };
+                    let parity = format!(
+                        "; parity: enduring {enduring}, alternating {alternating}, end-velocity kinetic share near-wall normal {:.3}, accepted {}",
+                        end_kinetic(&mut near.iter().copied(), true)
+                            / end_kinetic(&mut (0..start.x.len()), false).max(f64::MIN_POSITIVE),
+                        error <= target || at_floor
+                    );
+                    let step_mean = format!(
+                        "; near-wall step-mean difference measured {:+.4e}, predicted dv/4 {:+.4e} m/s, ratio {:.4}, rms ratio {:.4}",
+                        measured / w,
+                        predicted / w,
+                        measured / predicted,
+                        (measured2 / predicted2.max(f64::MIN_POSITIVE)).sqrt()
+                    );
+                    format!(
+                        "; beyond: start {}, whole end {}, halves end {}, differing {differ}; contacts whole {:?} halves {:?}; near-wall quarter normal velocity start {:+.4e}, whole {:+.4e}, pieces {:+.4e} m/s; kinetic difference share near the wall {:.3}, in normal components {:.3}",
+                        count(&start_beyond),
+                        count(&end_whole),
+                        count(&end_halves),
+                        contacts(&whole_reports),
+                        contacts(&halves_reports),
+                        mean(&start.v),
+                        mean(&whole.v),
+                        mean(&halves.v),
+                        kinetic(&mut near.iter().copied(), false) / all,
+                        kinetic(&mut (0..start.x.len()), true) / all
+                    ) + &step_mean
+                        + &parity
+                } else {
+                    String::new()
+                };
                 println!(
-                    "  try dt {dt:.3e}: error {:.3e} of the target (kinetic {:.2e}, elastic {:.2e}), reaching {reaching}, ratio {ratio:.3e}{}",
+                    "  try dt {dt:.3e}: error {:.3e} of the target (kinetic {:.2e}, elastic {:.2e}), reaching {reaching}, ratio {ratio:.3e}{}{switch}; pair wall {:.3} ms",
                     error / target,
                     parts.0 / target,
                     parts.1 / target,
@@ -545,7 +1023,8 @@ pub fn controlled_step(
                         ", at the estimator's floor"
                     } else {
                         ""
-                    }
+                    },
+                    1e3 * pair_clock.elapsed().as_secs_f64()
                 );
             }
             // A try Newton left unconverged is no solution of the step's
@@ -583,7 +1062,7 @@ pub fn controlled_step(
                 let stalled = halves_reports.iter().filter(|r| r.stagnated).count() as u32;
                 timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
                 #[cfg(all(test, feature = "experimental"))]
-                let solves = solves - extra;
+                hooks::keep_contact_rows(&halves_reports);
                 return ControlledStep {
                     timing,
                     dt,
@@ -609,8 +1088,35 @@ pub fn controlled_step(
             *tau = next.min(dt).max(floor);
             continue;
         }
-        let (first, first_reports, contact_first) = run(&start, control.substeps[0], dt);
-        let (second, second_reports, contact_second) = run(&start, control.substeps[1], dt);
+        // The pair at once unless in sequence. The third try is needed only
+        // when the pair meets a contact; with a thread for it, it starts
+        // beside them and is dropped, uncounted, when they do not.
+        let sequential = tries_in_sequence();
+        let early = !sequential && rayon::current_num_threads() >= 3;
+        let since = std::time::Instant::now();
+        let first_try = || run(&start, control.substeps[0], dt);
+        let (
+            (first, first_reports, contact_first),
+            (),
+            ((second, second_reports, contact_second), early_third),
+        ) = tries(
+            sequential,
+            first_try,
+            || {},
+            || {
+                if early {
+                    let (second, third) = rayon::join(
+                        || run(&start, control.substeps[1], dt),
+                        || run(&start, control.substeps[2], dt),
+                    );
+                    (second, Some(third))
+                } else {
+                    (run(&start, control.substeps[1], dt), None)
+                }
+            },
+        );
+        clocked(since);
+        solves += (control.substeps[0] + control.substeps[1]) as u32;
         account(&first_reports, &mut timing);
         account(&second_reports, &mut timing);
         // The factors the tries built, for the kept one's cache.
@@ -629,7 +1135,9 @@ pub fn controlled_step(
             let parts = split(&difference, dt);
             (second, second_reports, error, ratio, false, parts)
         } else {
-            let (third, third_reports, _) = run(&start, control.substeps[2], dt);
+            let (third, third_reports, _) =
+                early_third.unwrap_or_else(|| timed(&start, control.substeps[2], dt));
+            solves += control.substeps[2] as u32;
             account(&third_reports, &mut timing);
             // Eqs. 36-38: the next pair's extrapolation and the
             // combination that cancels the `tau^(1/2)` term.
@@ -669,6 +1177,69 @@ pub fn controlled_step(
         };
         let next = (ratio.min(control.growth) * dt).clamp(floor, control.largest);
         let at_floor = error > target && dt <= floor;
+        // `EMERGE_PROBE_CONTROL_SWITCH`, a measurement: the parity check in this branch: an
+        // enduring contact (held in every piece of every try), the near-wall
+        // quarter's mean normal END velocities of the whole try and the
+        // kept pieces of opposite signs, and the share of the kept pieces'
+        // end-velocity difference from the whole try that the near-wall
+        // normal components carry.
+        #[cfg(all(test, feature = "experimental"))]
+        if std::env::var_os("EMERGE_PROBE_CONTROL_SWITCH").is_some() {
+            let nearest = |q: DVec2| {
+                set.planes
+                    .iter()
+                    .map(|plane| (plane.inward * (q[plane.axis] - plane.at), plane))
+                    .min_by(|a, b| a.0.total_cmp(&b.0))
+            };
+            let mut order: Vec<usize> = (0..start.x.len()).filter(|&p| mass[p] > 0.0).collect();
+            order.sort_by(|&a, &b| {
+                nearest(start.x[a])
+                    .map_or(f64::INFINITY, |n| n.0)
+                    .total_cmp(&nearest(start.x[b]).map_or(f64::INFINITY, |n| n.0))
+            });
+            let near: Vec<usize> = order[..order.len().div_ceil(4)].to_vec();
+            let normal = |v: &[DVec2], p: usize| {
+                nearest(start.x[p]).map_or(0.0, |(_, plane)| plane.inward * v[p][plane.axis])
+            };
+            let mean = |v: &[DVec2]| {
+                let m: f64 = near.iter().map(|&p| mass[p]).sum();
+                near.iter().map(|&p| mass[p] * normal(v, p)).sum::<f64>() / m.max(f64::MIN_POSITIVE)
+            };
+            let share = {
+                let (mut part, mut all) = (0.0, 0.0);
+                for (p, &m) in mass.iter().enumerate().take(start.x.len()) {
+                    let dv = kept.v[p] - first.v[p];
+                    all += 0.5 * m * dv.length_squared();
+                    if near.contains(&p) {
+                        part += 0.5
+                            * m
+                            * nearest(start.x[p]).map_or(0.0, |(_, plane)| dv[plane.axis].powi(2));
+                    }
+                }
+                part / all.max(f64::MIN_POSITIVE)
+            };
+            println!(
+                "  ksd parity: contact {contact}, enduring {}, alternating {}, end-velocity kinetic share near-wall normal {share:.3}, accepted {}",
+                reports.iter().chain(&first_reports).all(|r| r.contacts > 0),
+                mean(&first.v) * mean(&kept.v) < 0.0,
+                error <= target || at_floor
+            );
+        }
+        // `EMERGE_PROBE_EFFECTIVITY`, a measurement: the kept try's true
+        // error against a 64-piece reference of the same step, in the same
+        // norm, beside the estimate; decides nothing.
+        #[cfg(all(test, feature = "experimental"))]
+        if std::env::var_os("EMERGE_PROBE_EFFECTIVITY").is_some() {
+            // Counted in the step's solves, as before the tries ran
+            // concurrently.
+            let (reference, _, _) = timed(&start, 64, dt);
+            solves += 64;
+            let truth = norm(&combine(1.0, &kept, -1.0, &reference), dt);
+            println!(
+                "  ksd effectivity: dt {dt:.6e}, contact {contact}, estimate {error:.6e}, true {truth:.6e}, target {target:.6e}, accepted {}",
+                error <= target || at_floor
+            );
+        }
         #[cfg(all(test, feature = "experimental"))]
         if std::env::var_os("EMERGE_PROBE_CONTROL_TRACE").is_some() || hooks::control_trace() {
             let onset = reports
@@ -709,6 +1280,8 @@ pub fn controlled_step(
             *tau = next;
             let stalled = reports.iter().filter(|r| r.stagnated).count() as u32;
             timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::keep_contact_rows(&reports);
             return ControlledStep {
                 timing,
                 dt,
