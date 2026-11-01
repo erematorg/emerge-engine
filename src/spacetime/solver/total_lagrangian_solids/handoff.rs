@@ -112,6 +112,10 @@ thread_local! {
     /// having stopped at the clearance bound or on a held contact, not on a
     /// refusal.
     static CONTACT_PHASE: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The last held contact's contact time,
+    /// kept through the phase's free runs between pushes (no contact held
+    /// there), forgotten once a flight is kept to a frame's end.
+    static CONTACT_TIME: std::cell::Cell<Option<f64>> = const { std::cell::Cell::new(None) };
 }
 
 #[cfg(all(test, feature = "experimental"))]
@@ -119,7 +123,7 @@ fn contact_phase(on: bool) {
     CONTACT_PHASE.set(on);
 }
 
-// KNOWN-LIMIT[DISCRETIZATION/TECH-LIMIT]: with k above about 20 the fixed contact step is cut to the frame's remaining time, so the whole contact phase is one conserving midpoint step and k no longer sets it | replace when: the contact phase is stepped at k <= 1/4 within every frame's budget, or an error-controlled large step bounds the contact's error | state: researched | gap: none
+// KNOWN-LIMIT[DISCRETIZATION/TECH-LIMIT]: with k above about 20 the fixed contact step is cut to the frame's remaining time, so the whole contact phase is one conserving midpoint step and k no longer sets it | replace when: the contact phase is stepped at k <= 1/4 within every frame's budget, or an error-controlled large step bounds the contact's error | state: researched; the sourced contact-time rule measured and not adopted | gap: k is chosen, not derived
 /// S1's control for the next controlled step: with
 /// `EMERGE_PROBE_CONTACT_FIXED_STEP=k` set and inside a contact phase, an
 /// infinite tolerance and the step `2 k h / c` (its two halves of `k h / c`
@@ -131,6 +135,7 @@ fn contact_phase(on: bool) {
 pub(super) fn contact_phase_control(
     control: &StepControl,
     state: &mut TotalLagrangianState,
+    planes: &[Plane],
     remaining: f64,
 ) -> StepControl {
     // The Theta cells, once, at the first step.
@@ -172,6 +177,48 @@ pub(super) fn contact_phase_control(
             .ok()
             .and_then(|v| v.parse().ok())
     });
+    // The contact step from the contact's own
+    // duration, in place of k.
+    static N: std::sync::OnceLock<Option<f64>> = std::sync::OnceLock::new();
+    let n = *N.get_or_init(|| {
+        std::env::var("EMERGE_PROBE_CONTACT_STEP_RULE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+    });
+    if let Some(n) = n {
+        assert!(
+            k.is_none(),
+            "EMERGE_PROBE_CONTACT_STEP_RULE replaces EMERGE_PROBE_CONTACT_FIXED_STEP: set one"
+        );
+        if !CONTACT_PHASE.get() {
+            return *control;
+        }
+        let held = round_trip_time(state, planes);
+        if held.is_some() {
+            CONTACT_TIME.set(held);
+        }
+        let Some(contact_time) = held.or(CONTACT_TIME.get()).or(smallest_round_trip(state)) else {
+            return *control;
+        };
+        let piece = contact_time / n;
+        static ANNOUNCED: std::sync::Once = std::sync::Once::new();
+        ANNOUNCED.call_once(|| {
+            println!(
+                "knob active: contact step rule, N {n}, first T_c {contact_time:.6e} s, piece {piece:.6e} s"
+            );
+        });
+        state.step_length = (2.0 * piece).min(remaining);
+        trace(|| {
+            format!(
+                "R: rule step {:.6e} s (T_c {contact_time:.6e} s, N {n})",
+                state.step_length
+            )
+        });
+        return StepControl {
+            tolerance: f64::INFINITY,
+            ..*control
+        };
+    }
     let (Some(k), true) = (k, CONTACT_PHASE.get()) else {
         return *control;
     };
@@ -196,6 +243,89 @@ pub(super) fn contact_phase_control(
         tolerance: f64::INFINITY,
         ..*control
     }
+}
+
+// KNOWN-LIMIT[DISCRETIZATION/NO-SOURCE]: the contact step's N = 18 pieces per contact time is one example's statement (Love and Sulsky TR 2004-002 sec. 4.1: "about 18 times the time step, so reasonable accuracy is expected"), not a convergence result; the body's extent along the normal and the fastest bulk speed are adaptations | replace when: an error estimate inside the contact phase sets the step at a cost within the frame's budget | state: measured, not adopted | gap: fails the 50 % floor on the resting block (P1 sag kept 0.152, k = 39.33 keeps 0.885), cause not measured
+/// The shortest contact time among the held
+/// contacts, `T_c = 2 L_n / c_b`: the time a wave takes across the body and
+/// back (Love and Sulsky TR 2004-002 sec. 4.1; Acary 2013, CMAME 256, the
+/// elastic bar's exact `2 L / c0`), `L_n` the body's extent along the
+/// contact's normal (its outline points, now), `c_b = sqrt(kappa / rho0)`
+/// the linearised bulk wave, `kappa = bulk - mu / 3` (`bulk` is `lambda +
+/// mu`), the fastest over the solid particles. `None` without a held
+/// contact or a wave.
+#[cfg(all(test, feature = "experimental"))]
+fn round_trip_time(state: &TotalLagrangianState, planes: &[Plane]) -> Option<f64> {
+    let cache = state.cache.as_ref()?;
+    let c = bulk_wave(state)?;
+    let x = &state.x;
+    let extent = |outline: &[usize], normal: DVec2| extent(x, outline, normal);
+    cache
+        .contacts
+        .iter()
+        .flat_map(|contact| {
+            contact
+                .points
+                .iter()
+                .map(move |(point, _)| (contact.key, point))
+        })
+        .filter_map(|((kind, _, plane), point)| {
+            let outline = state
+                .outlines
+                .iter()
+                .find(|o| o.contains(&point.particle))?;
+            // The normal: a segment's (against another body), else the
+            // wall's axis (kinds 0 and 3 key the wall's plane; a point's
+            // own `plane` indexes the step's copies, not `planes`). A pair
+            // across a plane of its own (kind 1) names no wall: the body's
+            // smaller extent, the shorter time (a declared adaptation).
+            let length = match (point.segment, kind) {
+                (Some((a, b)), _) => extent(outline, (x[b] - x[a]).perp().normalize_or_zero()),
+                (None, 0 | 3) => extent(outline, DVec2::AXES[planes[plane].axis]),
+                _ => extent(outline, DVec2::X).min(extent(outline, DVec2::Y)),
+            };
+            (length > 0.0).then(|| 2.0 * length / c)
+        })
+        .reduce(f64::min)
+}
+
+/// At a contact phase's first step no contact is
+/// held yet: the shortest round trip through any body's smaller extent, the
+/// shorter time (a declared adaptation). `None` without a body or a wave.
+#[cfg(all(test, feature = "experimental"))]
+fn smallest_round_trip(state: &TotalLagrangianState) -> Option<f64> {
+    let c = bulk_wave(state)?;
+    state
+        .outlines
+        .iter()
+        .map(|o| extent(&state.x, o, DVec2::X).min(extent(&state.x, o, DVec2::Y)))
+        .filter(|&length| length > 0.0)
+        .map(|length| 2.0 * length / c)
+        .reduce(f64::min)
+}
+
+/// The fastest linearised bulk wave over the solid particles, `sqrt(kappa /
+/// rho0)`, `kappa = bulk - mu / 3`; `None` without one.
+#[cfg(all(test, feature = "experimental"))]
+fn bulk_wave(state: &TotalLagrangianState) -> Option<f64> {
+    let c = (0..state.particles)
+        .filter(|&p| state.v0[p] > 0.0)
+        .map(|p| {
+            let solid = &state.solids[p];
+            ((solid.bulk - solid.mu / 3.0) * state.v0[p] / state.mass[p]).sqrt()
+        })
+        .fold(0.0, f64::max);
+    (c > 0.0).then_some(c)
+}
+
+/// An outline's extent along `normal`, m.
+#[cfg(all(test, feature = "experimental"))]
+fn extent(x: &[DVec2], outline: &[usize], normal: DVec2) -> f64 {
+    let along = outline.iter().map(|&q| x[q].dot(normal));
+    let (low, high) = along.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), d| {
+        (l.min(d), h.max(d))
+    });
+    high - low
 }
 
 impl Simulation {
@@ -344,6 +474,8 @@ impl Simulation {
         let change = self.total_lagrangian_energy(state) - before;
         if reach >= t1 {
             state.flight = Some(flight);
+            #[cfg(all(test, feature = "experimental"))]
+            CONTACT_TIME.set(None);
         } else {
             #[cfg(all(test, feature = "experimental"))]
             contact_phase(true);
