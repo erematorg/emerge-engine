@@ -165,6 +165,11 @@ fn record(name: &str, mut sim: Simulation, frames: usize, labels: &Labels<'_>) {
         single_solve_fallbacks += fallbacks;
     }
     println!("single-solve fallbacks over the run: {single_solve_fallbacks}");
+    // The turning flight's own accounting.
+    if super::exponential_flight::knob().on {
+        let state = sim.total_lagrangian.as_ref().expect("the path is on");
+        super::exponential_flight_probes::summary(name, &state.exponential_log);
+    }
     // The cost breakdown (test-only): a sidecar file, so the replay itself is unchanged.
     if let Some(dir) = std::env::var_os("EMERGE_REPLAY_DIR") {
         let path = std::path::Path::new(&dir).join(format!("{name}_breakdown.json"));
