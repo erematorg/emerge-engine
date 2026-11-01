@@ -672,6 +672,7 @@ impl Flight {
         self.memory.is_some()
     }
 
+    // KNOWN-LIMIT[DISCRETIZATION/TECH-LIMIT]: the flight leaves out the turning frame's terms (Coriolis coupling, centrifugal softening, the vibration's change of the inertia), so a spinning, vibrating body's flight does not keep its angular momentum and this check refuses it (in exact arithmetic the flight's own change exceeds the tolerance in 1622 of 1673 refusals on the hopping clay block); each refused frame is then stepped | source: Legrand 2009 (this file's head) | replace when: the flight carries the turning frame's terms | state: measured | gap: none
     pub(crate) fn keeps_angular_momentum(&self, state: &TotalLagrangianState) -> bool {
         let n = state.particles;
         let total: f64 = state.mass[..n].iter().sum();
