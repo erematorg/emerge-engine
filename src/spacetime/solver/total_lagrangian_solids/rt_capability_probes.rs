@@ -81,8 +81,11 @@ fn label() -> &'static str {
         std::env::var_os("EMERGE_PROBE_CONTACT_STEP_RULE").is_some(),
     ) {
         (true, true) => "rt_rule",
-        (true, false) if std::env::var_os("EMERGE_PROBE_REFUSAL_PHASE").is_some() => "rt_c2",
-        (true, false) => "rt",
+        (true, false) => match std::env::var("EMERGE_PROBE_REFUSAL_PHASE").as_deref() {
+            Ok("angular") => "rt_c2a",
+            Ok(_) => "rt_c2",
+            Err(_) => "rt",
+        },
         (false, _) => "precise",
     }
 }
