@@ -366,6 +366,19 @@ pub fn step_total_lagrangian_contact(
     // start gap instead of crossing by `v dt`.
     let reaches =
         |gap: f64, rate: f64| gap < 0.0 || (settings.forecast_activation && gap + dt * rate <= 0.0);
+    // The walls held
+    // at the step's end (`hooks::end_gap_on`).
+    #[cfg(all(test, feature = "experimental"))]
+    let at_wall = hooks::end_gap_on();
+    #[cfg(not(all(test, feature = "experimental")))]
+    let at_wall = false;
+    let reaches_wall = |gap: f64, rate: f64| at_wall || reaches(gap, rate);
+    // Without the relative term at the end gap: the resolution alone.
+    let contact_tolerance = if at_wall {
+        0.0
+    } else {
+        settings.contact_tolerance
+    };
     let mut own: Vec<Plane> = Vec::new();
     // The conditions that may join the set in velocity, each holding its
     // points' normal displacement over the step.
@@ -390,7 +403,14 @@ pub fn step_total_lagrangian_contact(
                 })
                 .collect();
         }
-        candidates = reaching_conditions(traces, outlines, (x, v), planes, &mut own, &reaches);
+        candidates = reaching_conditions(
+            traces,
+            outlines,
+            (x, v),
+            (planes, at_wall),
+            &mut own,
+            (&reaches_wall, &reaches),
+        );
         let mut on_outline = vec![false; n];
         for &q in outlines.iter().flatten() {
             on_outline[q] = true;
@@ -405,10 +425,14 @@ pub fn step_total_lagrangian_contact(
                     continue;
                 }
                 let gap = plane.inward * (q[plane.axis] - plane.at);
-                if reaches(gap, plane.inward * v[p][plane.axis]) {
-                    own.push(Plane {
-                        at: q[plane.axis],
-                        ..*plane
+                if reaches_wall(gap, plane.inward * v[p][plane.axis]) {
+                    own.push(if at_wall {
+                        *plane
+                    } else {
+                        Plane {
+                            at: q[plane.axis],
+                            ..*plane
+                        }
                     });
                     candidates.push(Contact::at(
                         ContactPoint {
@@ -496,7 +520,7 @@ pub fn step_total_lagrangian_contact(
                 &solution.u,
                 shares,
                 (
-                    settings.contact_tolerance,
+                    contact_tolerance,
                     dt,
                     gap_resolution(c, penalty, solution.report.residual_allowed),
                 ),
@@ -677,13 +701,21 @@ pub fn step_total_lagrangian_contact(
                     &u,
                     &shares,
                     (
-                        settings.contact_tolerance,
+                        contact_tolerance,
                         dt,
                         gap_resolution(c, penalty, report.residual_allowed),
                     ),
                 )
         })
         .sum();
+    #[cfg(all(test, feature = "experimental"))]
+    contact::count_allowance_terms(
+        grid,
+        (x, v, used, &u),
+        contacts,
+        (contact_tolerance, dt),
+        (penalty, report.residual_allowed),
+    );
     report.multiplier_steps = newton_steps;
     report.push = contacts.iter().map(|c| c.multiplier).sum();
     // The friction's work, `sum lambda_T g_T`, never positive (Acary and
