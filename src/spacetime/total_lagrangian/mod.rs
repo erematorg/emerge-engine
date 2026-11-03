@@ -85,6 +85,9 @@ mod modes;
 mod multipliers;
 #[cfg(all(test, feature = "experimental"))]
 mod nitsche_probes;
+/// The onset cap.
+#[cfg(all(test, feature = "experimental"))]
+mod onset_cap;
 #[cfg(all(test, feature = "experimental"))]
 pub(crate) mod persistency;
 mod relaxation;
