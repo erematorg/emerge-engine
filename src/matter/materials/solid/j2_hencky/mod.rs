@@ -33,8 +33,8 @@
 //! in the same variables: `eps_bar_dot^p = rate_0 (sigma_eq / K)^(1/m)`,
 //! `sigma_eq = sqrt(3/2) |dev tau|`, `eps_bar^p = sqrt(2/3) gamma` (LS05
 //! eq. 37-41; the law as in Nguyen, Amores, Sanz and Montans, Comput. Mech.
-//! 67 (2021), eq. 123-125, with no yield stress, read through a secondary
-//! summary). Its backward-Euler return
+//! 67 (2021), eq. 123-125, with no yield stress, read from a summary, not on
+//! the page). Its backward-Euler return
 //! (eq. 71) is the one scalar equation `r(d) = sigma_eq,tr - 3G d - K (d /
 //! (rate_0 dt))^m = 0` in `d = Delta eps_bar^p`, solved by a bracketed
 //! Newton (`norton_return`), and its step's dissipation is the step's own

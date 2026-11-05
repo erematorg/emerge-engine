@@ -634,7 +634,7 @@ pub(crate) fn take_allowance_terms() -> [f64; 4] {
 /// step's start and end (positive separating), the gap allowance it was held
 /// to (`contact_allowance`) and that allowance's resolution term
 /// (`gap_resolution`), and its push on each point it spreads to, the force
-/// the step applies over its length (M2).
+/// the step applies over its length.
 #[derive(Clone, Debug)]
 pub(crate) struct ContactRow {
     pub(crate) key: super::ContactKey,

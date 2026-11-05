@@ -401,7 +401,7 @@ pub(crate) fn clear_until(
     low
 }
 
-/// M0 at one flight start: prints both bounds' extremes per point, the
+/// One flight start: prints both bounds' extremes per point, the
 /// Cauchy-Schwarz check with the modal energy, and the cuts.
 pub(super) fn compare(
     state: &TotalLagrangianState,
@@ -463,7 +463,7 @@ pub(super) fn compare(
         reach(&flight.with_arm_bounds(&free_largest), walls, (t0, t1)),
     ];
     println!(
-        "M0 flight start t {t0:.6} to {t1:.6}: {n} unknowns, {} contact points, memory {}, rigid fit |K R| {rigid_residual:.1e}; energy modal {modal_energy:.6e}, from the state {free_energy:.6e} (kinetic {kinetic:.3e}, stored {stored:.3e}); C-S check (2 E_modal tr C)^(1/2) / B_modal - 1, least {check:+.3e}; mode-free / modal per point: trace form {lo:.3} to {hi:.3}, largest-eigenvalue form {lo_l:.3} to {hi_l:.3}; cut modal {:.6}, trace form {:.6}, largest-eigenvalue form {:.6} (flight given up {:.3e} s, {:.3e} s)",
+        "flight start t {t0:.6} to {t1:.6}: {n} unknowns, {} contact points, memory {}, rigid fit |K R| {rigid_residual:.1e}; energy modal {modal_energy:.6e}, from the state {free_energy:.6e} (kinetic {kinetic:.3e}, stored {stored:.3e}); C-S check (2 E_modal tr C)^(1/2) / B_modal - 1, least {check:+.3e}; mode-free / modal per point: trace form {lo:.3} to {hi:.3}, largest-eigenvalue form {lo_l:.3} to {hi_l:.3}; cut modal {:.6}, trace form {:.6}, largest-eigenvalue form {:.6} (flight given up {:.3e} s, {:.3e} s)",
         points.len(),
         flight.has_memory(),
         cut[0],

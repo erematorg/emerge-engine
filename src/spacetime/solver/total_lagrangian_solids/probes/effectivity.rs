@@ -2,7 +2,8 @@
 //! MEASURED beside the step controller's doubling on the gates' scenes: per
 //! sampled pair of tries, the estimate of the whole step against its error
 //! from a 64-substep reference, and the doubling's estimate of the halves
-//! against theirs. Nothing here chooses a step.
+//! against theirs. Nothing here chooses a step: the user decides from these
+//! numbers whether the estimate may.
 
 use super::*;
 use crate::SimConfig;

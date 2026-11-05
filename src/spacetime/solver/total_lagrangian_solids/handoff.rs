@@ -34,11 +34,11 @@ mod wall_gap_probes;
 #[path = "probes/theta_cells.rs"]
 pub(super) mod theta_cells;
 
-/// M0 at a flight start (the frame's and the
+/// The bound at a flight start (the frame's and the
 /// cut's): the mode-free bound against the modal one.
 #[cfg(all(test, feature = "experimental"))]
 /// With `EMERGE_PROBE_MODE_FREE_CUT` the started flight's contact-point
-/// bounds are replaced by the mode-free trace form (sec. 7's cost of the
+/// bounds are replaced by the mode-free trace form (the cost of the
 /// looser bound, measured on the path; a non-default probe).
 pub(super) fn probe_start(
     state: &TotalLagrangianState,
@@ -154,7 +154,7 @@ pub(super) fn before_step(state: &mut TotalLagrangianState, planes: &[Plane]) {
             .fold(f64::INFINITY, f64::min);
         trace(|| {
             format!(
-                "C-1: before the step: {held} contacts held, normal multiplier sum {force:+.4e}, least point gap {gap:+.4e} m"
+                "before the step: {held} contacts held, normal multiplier sum {force:+.4e}, least point gap {gap:+.4e} m"
             )
         });
     }
@@ -217,7 +217,7 @@ impl Simulation {
             state.flight = started.ok();
             #[cfg(all(test, feature = "experimental"))]
             if let (Some(flight), Some(Some(modes))) = (&state.flight, &state.modes) {
-                super::g0::at_flight_start(flight, modes, state);
+                super::pressure_wave_energy::at_flight_start(flight, modes, state);
             }
         }
         let Some(mut flight) = state.flight.take() else {

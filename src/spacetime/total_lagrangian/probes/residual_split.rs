@@ -22,7 +22,7 @@ pub(crate) fn on() -> bool {
     *SET.get_or_init(|| {
         let on = std::env::var_os("EMERGE_PROBE_RESIDUAL_SPLIT").is_some();
         if on {
-            println!("knob active: the internal force's micro-count, one evaluation in {EVERY} (sec. 63.6)");
+            println!("knob active: the internal force's micro-count, one evaluation in {EVERY}");
         }
         on
     })

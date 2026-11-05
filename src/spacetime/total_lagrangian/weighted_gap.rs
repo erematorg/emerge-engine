@@ -335,7 +335,7 @@ pub(crate) fn reaching_conditions(
     found
 }
 
-/// The zero-change census: on when the environment variable
+/// The zero-change census of the proposed gap fix: on when the environment variable
 /// `EMERGE_PROBE_BODY_GAP_CENSUS` names a file.
 #[cfg(feature = "experimental")]
 fn census_on() -> bool {

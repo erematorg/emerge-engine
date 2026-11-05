@@ -156,7 +156,7 @@ fn bar_impact_run(courant: Option<f64>, cells: usize) -> String {
     // The normal component's coefficients on the face `y = 4`: support
     // `[2.5, 5.5]`, of which the bar holds only the knot span `[4.5, 5.5]`.
     let row = (bottom - 0.5) as usize;
-    // `EMERGE_PROBE_BAR_MASSLESS_ROWS=n` (a diagnostic that removes mass): the normal component's `n` bottom rows
+    // `EMERGE_PROBE_BAR_MASSLESS_ROWS=n`: the normal component's `n` bottom rows
     // massless, with any contact mode; the removed share of the normal
     // mass printed from the plain B-splines before the first step.
     let rows = std::env::var("EMERGE_PROBE_BAR_MASSLESS_ROWS")

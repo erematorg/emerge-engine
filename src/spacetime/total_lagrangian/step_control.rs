@@ -78,7 +78,7 @@ pub fn tolerance_energy<'a>(
             0.0
         }
     });
-    // `EMERGE_PROBE_TOL_ENERGY_PER_BODY` (the dilution test, measure-only): the smallest body's work instead of their sum, so
+    // `EMERGE_PROBE_TOL_ENERGY_PER_BODY`: the smallest body's work instead of their sum, so
     // a scene of identical bodies started at rest gets one body's scale.
     #[cfg(all(test, feature = "experimental"))]
     if std::env::var_os("EMERGE_PROBE_TOL_ENERGY_PER_BODY").is_some() {

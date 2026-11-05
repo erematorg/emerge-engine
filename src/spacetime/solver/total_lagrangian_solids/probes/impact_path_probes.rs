@@ -23,7 +23,7 @@ fn on() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var_os("EMERGE_PROBE_IMPACT_PATH").is_some();
         if on {
-            println!("knob active: impact path printed after each kept step (sec. 45.4)");
+            println!("knob active: impact path printed after each kept step");
         }
         on
     })

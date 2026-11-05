@@ -1,5 +1,4 @@
-//! Test builds, `EMERGE_PROBE_THETA=cell`:
-//! the TL solids path's mean-dilatation cells. Each state point's reference
+//! The TL solids path's mean-dilatation cells. Each state point's reference
 //! cell of the background grid (`grid.cell` square cells, indexed by the
 //! cells that hold points), handed once to `hooks::set_cells`, which turns
 //! on `Elastic::mixed_stress` in the step (Gonzalez 2000 eq. 32, sec. 4.2,
@@ -19,9 +18,7 @@ pub(crate) fn on() -> bool {
     *ON.get_or_init(|| {
         let on = std::env::var("EMERGE_PROBE_THETA").as_deref() == Ok("cell");
         if on {
-            println!(
-                "knob active: Theta per cell on the TL solids path (MIXED_FORMULATION_PLAN.md)"
-            );
+            println!("knob active: Theta per cell on the TL solids path");
         }
         on
     })

@@ -518,7 +518,8 @@ mod tests {
         }
     }
 
-    /// The step stress as each branch formed its part's stresses itself (the form before the shared one): the oracle the shared form
+    /// The step stress as each branch formed its part's stresses itself (the
+    /// earlier form): the oracle the shared form
     /// must match bit for bit.
     fn step_stress_per_branch(
         r: &Relaxation,

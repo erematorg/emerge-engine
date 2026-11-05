@@ -353,7 +353,7 @@ pub(crate) fn initialize_particles(
 /// at the quadratic B-splines' knots (`k + 1/2` in grid units, the total
 /// Lagrangian basis having its nodes at the integers), each carrying the
 /// region's mass per cell area times its weight area. The weak form is then
-/// integrated exactly where the body cuts the basis (sec. 49g: the lattice's
+/// integrated exactly where the body cuts the basis (the lattice's
 /// quarter points leave a first-cell error at free surfaces and on an axis
 /// that does not shrink with the cell). `None`: the lattice.
 #[cfg(all(test, feature = "experimental"))]
@@ -369,7 +369,7 @@ fn knot_gauss_points(
         return None;
     }
     static SAID: std::sync::Once = std::sync::Once::new();
-    SAID.call_once(|| println!("knob active: knot-span Gauss points at spawn (sec. 51.1)"));
+    SAID.call_once(|| println!("knob active: knot-span Gauss points at spawn"));
     Some(knot_gauss_layout((min, max), mass_per_area))
 }
 

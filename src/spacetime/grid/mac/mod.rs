@@ -54,7 +54,7 @@ mod gates;
 mod bar_dispersion_probes;
 
 #[cfg(test)]
-pub(crate) mod c2_proper_probes;
+pub(crate) mod singular_mass_probes;
 
 pub use field::{FaceFlags, Field2, MacLayout, MacVelocity};
 pub use level_set::SurfaceSettings;

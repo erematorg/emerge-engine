@@ -2,7 +2,7 @@
 //! strain: what the precise path's rubber-like solid is, its stored energy,
 //! its stresses and their derivatives, in `f64`.
 //!
-//! Sources (read through a secondary summary, each with its page and equation there): the
+//! Sources (read from a summary, each with its page and equation there): the
 //! energy `W = mu/2 (I1 - 3) - mu ln J + lambda/2 (ln J)^2` (Ghiba, Martin,
 //! Apetrii and Neff 2025, arXiv 2509.00126, sec. 2.13, the "original
 //! Simo-Pister energy"; Azevedo et al. 2020, arXiv 2009.06408, eq. B.1;
@@ -297,7 +297,7 @@ mod tests {
     /// The first comparison with a real experiment: Treloar's planar tension
     /// (pure shear) of vulcanised rubber, nominal stress `P` against stretch,
     /// as tabulated by Ricker and Wriggers 2023 (supplementary file 11, CC BY;
-    /// MPa, the original stretches), read through a secondary summary. Planar tension holds the width (the
+    /// MPa, the original stretches), read from a summary. Planar tension holds the width (the
     /// out-of-plane axis, `F_33 = 1`), stretches by `a` and leaves the
     /// thickness free: `F = diag(a, b)` with `P_22 = 0`, i.e. `mu (b^2 - 1) +
     /// lambda ln(ab) = 0` (derived from `S`), solved by Newton for `b`; then
