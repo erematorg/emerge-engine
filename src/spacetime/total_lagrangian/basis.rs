@@ -293,7 +293,7 @@ impl Grid {
                     // The axisymmetric
                     // path's mirrored columns are no unknowns of their own.
                     #[cfg(all(test, feature = "experimental"))]
-                    if super::axisymmetric::excluded(a, i) {
+                    if super::axisymmetric::excluded(a, i, j) {
                         stable[k] = false;
                         continue;
                     }
@@ -324,6 +324,11 @@ impl Grid {
             for j in 0..nj {
                 for i in 0..ni {
                     let k = l.start + (i + ni * j) as usize;
+                    // A mirrored face takes its coefficients from `mirror`.
+                    #[cfg(all(test, feature = "experimental"))]
+                    if super::axisymmetric::excluded(a, i as usize, j as usize) {
+                        continue;
+                    }
                     let wall_only = grid.slot[k] != usize::MAX && !stable[k];
                     if (grid.slot[k] != usize::MAX && !wall_only) || !touched[k] {
                         continue;
