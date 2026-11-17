@@ -102,8 +102,25 @@ fn settled_on(
         // its own damping settles it; then until its last step holds a
         // contact.
         Start::SpawnDrop => {
+            // The drop's own ledger, frame by frame (`check_ledger_since`'s bar):
+            // a rest flown during the drop keeps its linearisation's energy
+            // change in the balance, within its own allowance.
+            let mut allowed = 0.0;
             for k in 0..60 {
                 sim.step();
+                let f = sim.total_lagrangian_frame().expect("on the path");
+                allowed += f.residual_work + f.contact_work_bound + f.modal_energy_change.abs();
+                let round_off = f64::EPSILON
+                    * sim.total_lagrangian.as_ref().map_or(0, |s| s.particles) as f64
+                    * (f.parts.iter().map(|e| e.abs()).sum::<f64>()
+                        + f.heat.abs()
+                        + f.start_energy.abs());
+                assert!(
+                    f.balance.abs() <= allowed + round_off,
+                    "the drop, frame {k}: balance {:e} beyond {:e}",
+                    f.balance,
+                    allowed + round_off
+                );
                 let state = sim.total_lagrangian.as_ref().expect("on the path");
                 if k >= 30 && state.cache.as_ref().is_some_and(|c| !c.contacts.is_empty()) {
                     break;
@@ -126,6 +143,16 @@ fn settled_on(
     )
     .map_err(|refused| refused.beyond_limit)?;
     rest.settle(kick, &mut state);
+    // The placement is the state the measurement starts from. A rest the
+    // drop left under way would carry on from its own modal state and
+    // overwrite it (measured: the kick then reached no mode, 8e-180 J/m
+    // against Settled's 4.5e-11). It ends here, as it does for a kick from
+    // outside (`kick_total_lagrangian_each`); the held set is the same, so
+    // its basis is kept.
+    if let Some(left) = state.rest.take() {
+        state.rest_basis = Some(left.basis);
+    }
+    state.flight = None;
     sim.total_lagrangian = Some(state);
     Ok(sim)
 }
@@ -187,12 +214,8 @@ fn integrated(omega: f64, memory: &[(f64, f64)], length: f64, y: &[f64], steps: 
 
 /// The balance within the solves' bound plus each modal frame's
 /// linearisation residual and the sums' round-off, every frame
-/// (`tests/modal_flight.rs`'s criterion); no frame's heat negative.
-fn check_ledger(name: &str, frames: &[(TotalLagrangianFrame, Vec<DVec2>)]) {
-    check_ledger_since(name, 0.0, frames);
-}
-
-/// `check_ledger` on the balance's change since `start`: for a scene that
+/// (`tests/modal_flight.rs`'s criterion); no frame's heat negative. Taken
+/// on its change since `start`: for a scene that
 /// `settle` placed after settling frames on a Coulomb floor, which leave a
 /// vibration the placement drops outside any step (measured: -6.3e-8 J/m
 /// on the 1 cm block, the same stepped or rested).
@@ -253,7 +276,8 @@ fn a_damped_block_rests_from(start: Start) {
         last.heat,
         stepped.last().expect("frames").0.heat
     );
-    check_ledger("damped rest", &rested);
+    // From the start's balance: the drop's is checked on its own.
+    check_ledger_since("damped rest", base.balance, &rested);
     assert_eq!((refused, hand_backs), (0, 0));
     assert_eq!(last.modal_check_failed, 0);
     assert!(
@@ -264,8 +288,9 @@ fn a_damped_block_rests_from(start: Start) {
 
 /// The kicked block (0.1 of the loaded offset): its first rest frame, and
 /// the most damped mode's state over it (`Rest::damped_modes`); the heat it
-/// made, J/m, and the particles' positions at its end.
-fn kicked_rest(start: Start) -> (f64, Vec<DVec2>, DampedModes, Frames) {
+/// made, J/m, and the particles' positions at its end; the frames, and the
+/// balance the start carries in (the drop's, checked on its own).
+fn kicked_rest(start: Start) -> (f64, Vec<DVec2>, DampedModes, Frames, f64) {
     let (base, rested, modes) = run(settled_plasticine(0.0025, 2, 0.1, (true, start)), 6);
     assert!(rested[0].0.modal_rest, "the first frame rests");
     (
@@ -273,6 +298,7 @@ fn kicked_rest(start: Start) -> (f64, Vec<DVec2>, DampedModes, Frames) {
         rested[0].1.clone(),
         modes.expect("a damped rest"),
         rested,
+        base.balance,
     )
 }
 
@@ -304,7 +330,7 @@ fn a_kicked_damped_block_rests_and_its_kick_becomes_heat() {
 }
 
 fn a_kicked_damped_block_rests_from(start: Start) {
-    let (h_rest, x_rest, (modes, memory), rested) = kicked_rest(start);
+    let (h_rest, x_rest, (modes, memory), rested, carried) = kicked_rest(start);
     let energy = |y: &[f64]| 0.5 * y.iter().map(|e| e * e).sum::<f64>();
     let (omega, y0, y1) = modes
         .iter()
@@ -312,9 +338,13 @@ fn a_kicked_damped_block_rests_from(start: Start) {
         .expect("modes");
     let exact = integrated(*omega, &memory, 1.0 / 60.0, y0, 400_000);
     let (lost, lost_exact) = (energy(y0) - energy(y1), energy(y0) - energy(&exact));
-    // The resolved reference: settled as the rest's run, then 100 frames of
-    // 1/6000 s.
-    let mut sim = settled_plasticine(0.0025, 2, 0.1, (false, start));
+    // The resolved reference: the rest's own start (the same drop, the same
+    // placement, so the same branch memory: a drop stepped without the rest
+    // leaves another), then the rest off and 100 frames of 1/6000 s.
+    let mut sim = settled_plasticine(0.0025, 2, 0.1, (true, start));
+    if let Some(path) = sim.config.total_lagrangian.as_mut() {
+        path.modal_rest = false;
+    }
     sim.config.dt = 1.0 / 6000.0;
     let base = sim.total_lagrangian_frame().expect("on the path").heat;
     let (mut steps, mut fine) = (0u32, None);
@@ -338,7 +368,8 @@ fn a_kicked_damped_block_rests_from(start: Start) {
         h_rest / h_fine,
         f64::from(steps) * period * 60.0
     );
-    check_ledger("kicked damped rest", &rested);
+    // From the start's balance: the drop's is checked on its own.
+    check_ledger_since("kicked damped rest", carried, &rested);
     assert!((lost / lost_exact - 1.0).abs() < 0.02);
     assert!(
         (h_rest / h_fine - 1.0).abs() < 0.05,
@@ -358,7 +389,7 @@ fn a_kicked_damped_block_rests_from(start: Start) {
 #[test]
 #[ignore = "fails under the tolerance-scale gap: the frame-rate step does not resolve the kicked mode"]
 fn a_kicked_damped_block_rests_against_the_frame_rate_step() {
-    let (h_rest, _, _, _) = kicked_rest(Start::SpawnDrop);
+    let (h_rest, _, _, _, _) = kicked_rest(Start::SpawnDrop);
     let (base, stepped, _) = run(
         settled_plasticine(0.0025, 2, 0.1, (false, Start::SpawnDrop)),
         1,
