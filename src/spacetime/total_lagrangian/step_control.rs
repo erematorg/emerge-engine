@@ -135,6 +135,172 @@ impl StepControl {
     }
 }
 
+/// The kinetic energy of the tries' difference in the held rows'
+/// velocity space (`controlled_step`'s split): `1/2 (G dv)^T S^-1 (G dv)`,
+/// `S = G M_c^-1 G^T`, `G` the normal rows of the conditions held at the
+/// step's start or at either try's end (one row per held condition, the
+/// step's own shares on the grid unknowns), `dv` the halves' end velocity
+/// less the whole try's, read at the contact points (they carry the field's
+/// velocity), `M_c` the consistent mass of the particles. Zero with no held
+/// condition; infinite when `S` is not positive definite (two held rows
+/// dependent), for the caller to take the whole kinetic difference.
+fn held_rows_energy((start, whole, halves): (&State, &State, &State), mass: &[f64]) -> f64 {
+    let Some(cache) = halves.cache.as_ref() else {
+        return 0.0;
+    };
+    let grid = &cache.grid;
+    // Each held condition with the planes its own state's step indexed.
+    let mut held: Vec<(&Contact, &[Plane])> = Vec::new();
+    for state in [start, whole, halves] {
+        if let Some(c) = state.cache.as_ref() {
+            for contact in &c.contacts {
+                if contact.multiplier > 0.0 && !held.iter().any(|h| h.0.key == contact.key) {
+                    held.push((contact, &c.planes));
+                }
+            }
+        }
+    }
+    if held.is_empty() {
+        return 0.0;
+    }
+    let zeros = vec![0.0; grid.len];
+    let mut rows: Vec<Vec<f64>> = Vec::with_capacity(held.len());
+    let mut moved: Vec<f64> = Vec::with_capacity(held.len());
+    for &(c, planes) in &held {
+        let (_, shares) = contact_geometry(grid, &start.x, planes, &zeros, c);
+        let mut row = vec![0.0; grid.len];
+        let mut rate = 0.0;
+        for share in &shares {
+            for &(r, w) in &share.spread {
+                if w == 0.0 {
+                    continue;
+                }
+                rate += share.weight * w * share.normal.dot(halves.v[r] - whole.v[r]);
+                for a in 0..2 {
+                    let coefficient = share.weight * w * share.normal[a];
+                    if coefficient != 0.0 {
+                        grid.visit(r, a, |k, n, _| row[k] += coefficient * n);
+                    }
+                }
+            }
+        }
+        rows.push(row);
+        moved.push(rate);
+    }
+    let band = grid.mass_band(mass, 0.0);
+    let solved: Vec<Vec<f64>> = rows.iter().map(|row| band.solve(row)).collect();
+    let m = rows.len();
+    let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    // The projection's checks (`hooks::set_rows_check`): the particles'
+    // kinetic sum of the difference against `1/2 dv_g^T M_c dv_g`, `dv_g`
+    // its `M_c` projection on the grid, and the rows' rates read at the
+    // contact points against `G dv_g`.
+    #[cfg(all(test, feature = "experimental"))]
+    let checks = hooks::rows_check_on().then(|| {
+        let mut rhs = vec![0.0; grid.len];
+        let mut particles = 0.0;
+        for (p, (&m, (end, whole_end))) in
+            mass.iter().zip(halves.v.iter().zip(&whole.v)).enumerate()
+        {
+            let dv = *end - *whole_end;
+            particles += 0.5 * m * dv.length_squared();
+            for a in 0..2 {
+                grid.visit(p, a, |k, w, _| rhs[k] += m * w * dv[a]);
+            }
+        }
+        let dv_g = band.solve(&rhs);
+        let on_grid = 0.5 * dot(&dv_g, &rhs);
+        let largest = moved
+            .iter()
+            .fold(0.0f64, |l, r| l.max(r.abs()))
+            .max(f64::MIN_POSITIVE);
+        let rate_gap = rows
+            .iter()
+            .zip(&moved)
+            .map(|(row, r)| (r - dot(row, &dv_g)).abs())
+            .fold(0.0, f64::max)
+            / largest;
+        (
+            particles,
+            (particles - on_grid).abs() / particles.max(f64::MIN_POSITIVE),
+            rate_gap,
+        )
+    });
+    let mut s = vec![0.0; m * m];
+    for a in 0..m {
+        for b in 0..m {
+            s[a * m + b] = 0.5 * (dot(&rows[a], &solved[b]) + dot(&rows[b], &solved[a]));
+        }
+    }
+    // Cholesky of `S`, then `z = L^-1 G dv`, `E_rows = 1/2 |z|^2`.
+    let mut l = vec![0.0; m * m];
+    for i in 0..m {
+        for j in 0..=i {
+            let sum: f64 = (0..j).map(|k| l[i * m + k] * l[j * m + k]).sum();
+            if i == j {
+                let d = s[i * m + i] - sum;
+                if d <= 0.0 || !d.is_finite() {
+                    #[cfg(all(test, feature = "experimental"))]
+                    if let Some((_, kinetic_gap, rate_gap)) = checks {
+                        hooks::record_rows_check(f64::NAN, kinetic_gap, rate_gap, true);
+                    }
+                    return f64::INFINITY;
+                }
+                l[i * m + i] = d.sqrt();
+            } else {
+                l[i * m + j] = (s[i * m + j] - sum) / l[j * m + j];
+            }
+        }
+    }
+    let mut z = vec![0.0; m];
+    for i in 0..m {
+        let sum: f64 = (0..i).map(|k| l[i * m + k] * z[k]).sum();
+        z[i] = (moved[i] - sum) / l[i * m + i];
+    }
+    let energy = 0.5 * z.iter().map(|v| v * v).sum::<f64>();
+    #[cfg(all(test, feature = "experimental"))]
+    if let Some((kinetic, kinetic_gap, rate_gap)) = checks {
+        hooks::record_rows_check(
+            energy / kinetic.max(f64::MIN_POSITIVE),
+            kinetic_gap,
+            rate_gap,
+            false,
+        );
+    }
+    energy
+}
+
+/// The positive root `u` of `a u + b u^k = 1`, `a, b >= 0` not both zero,
+/// `k > 1` (`controlled_step`'s proposal). The left side is increasing and
+/// convex in `u`, and each term alone reaches 1 no earlier than the sum, so
+/// the least of the two one-term roots lies at or right of the root; Newton's
+/// method from there decreases monotonically to it (Fourier's condition:
+/// `f(u0) f''(u0) >= 0` on an increasing convex `f`; Ostrowski, Solution of
+/// Equations and Systems of Equations, 1966, ch. 7), and stops when an
+/// iterate no longer decreases, the root to round-off.
+fn summed_order_step(a: f64, b: f64, k: f64) -> f64 {
+    let one_term = |c: f64, power: f64| {
+        if c > 0.0 {
+            c.powf(-1.0 / power)
+        } else {
+            f64::INFINITY
+        }
+    };
+    let mut u = one_term(a, 1.0).min(one_term(b, k));
+    if !u.is_finite() {
+        return f64::INFINITY;
+    }
+    loop {
+        let value = a * u + b * u.powf(k) - 1.0;
+        let slope = a + b * k * u.powf(k - 1.0);
+        let next = u - value / slope;
+        if next.partial_cmp(&u) != Some(std::cmp::Ordering::Less) {
+            return u;
+        }
+        u = next;
+    }
+}
+
 /// The try lengths of Klapproth, Schiela and Deuflhard's estimate: the whole
 /// step, its halves and its thirds (`StepControl::substeps`).
 pub(crate) const KLAPPROTH_SUBSTEPS: [usize; 3] = [1, 2, 3];
@@ -694,6 +860,39 @@ pub fn controlled_step(
                     && halves_reports
                         .iter()
                         .any(|r| r.contacts != whole_reports[0].contacts));
+            // The difference's kinetic energy split by subspace: its part in
+            // the held rows' velocity space, `E_rows = 1/2 (G dv)^T S^-1 (G dv)`,
+            // `S = G M_c^-1 G^T`, and the rest. Why: a held condition anchors
+            // each piece at the piece's start (the velocity condition), an
+            // offset of up to one piece's travel at the held rows that does not
+            // accumulate, Acary RR-7151 Prop. 1 (`e_q = O(h)`, "cannot be
+            // improved"); that part of the difference is the halves' error
+            // itself (order 0, divisor 1: his eq. 67, Richardson's `2^0 - 1`
+            // vanishing), the rest keeps Richardson's divisor (eq. 63). A held
+            // row that does not move (a body at rest) has no offset, so its
+            // part is zero and the pair keeps the order-2 estimate. On this
+            // path the particles' velocities lie in the basis exactly (the grid
+            // stays on the reference), so the particles' kinetic sum is `1/2
+            // dv^T M_c dv` with `M_c` the consistent mass, and `E_rows` is an
+            // `M_c`-orthogonal projection in that same norm: `0 <= E_rows <=
+            // E_kin`, no bound imposed. Measured before, divisor 3 on every
+            // pair, a Plasticine block landing spinning on a corner against a
+            // 64-piece reference: estimate over true error 0.37 (median) on
+            // held pairs, 0.32 on switching ones; 14 of 20 accepted held pairs
+            // and 14 of 15 switching ones above the target (worst 4.2 and 22.6
+            // times). Adaptation, declared: the rows are those held at the
+            // step's start or at either try's end (a row held only inside the
+            // halves' first piece is not seen); the elastic part keeps divisor
+            // 3 everywhere.
+            let (kinetic_part, elastic_part) = (parts.0 * parts.0, parts.1 * parts.1);
+            let rows_energy = match held_rows_energy((&start, &whole, &halves), mass) {
+                // Two held rows dependent: the whole kinetic difference as
+                // the rows' part (`held_rows_energy`).
+                e if e.is_infinite() => kinetic_part,
+                e => e,
+            };
+            let rest_part = (kinetic_part - rows_energy).max(0.0) + elastic_part;
+            let pair_error = (rows_energy + rest_part / (divisor * divisor)).sqrt();
             // The measurement (`hooks::EffectivityRow`), from the same start
             // and discarded: it decides nothing. Its solves are not counted
             // in the step's (`timed`).
@@ -731,11 +930,7 @@ pub fn controlled_step(
                     speeds,
                     frame: hooks::effectivity_frame(),
                     target,
-                    compared: if reaching {
-                        parts.1
-                    } else {
-                        norm(&difference) / divisor
-                    },
+                    compared: if reaching { parts.1 } else { pair_error },
                     plastic: whole_reports.iter().map(|r| r.plastic).sum(),
                     estimate: norm(&estimate),
                     whole_error: norm(&whole_off),
@@ -755,7 +950,7 @@ pub fn controlled_step(
             let (error, order) = if reaching_or_asked {
                 (parts.1, 0.0)
             } else {
-                (norm(&difference) / divisor, 2.0)
+                (pair_error, 2.0)
             };
             // A step longer than a contact between two bodies steps over it:
             // both tries then replace the contact's duration by the step and
@@ -846,10 +1041,38 @@ pub fn controlled_step(
                 _ => error,
             };
             let relative = error / (control.safety * target).max(f64::MIN_POSITIVE);
+            // The proposal: the step at which the pair's estimate, each part
+            // scaled at its own order (Acary RR-7151 sec. 5.3, eqs. 68-70,
+            // his variable-order approach), meets `rho target`. With `theta`
+            // the next step over this one, the held rows' part at order 0
+            // grows like `theta^2` in energy and the rest at the estimate's
+            // order like `theta^(2 (order + 1))`, summed as `pair_error`
+            // sums them: `E_rows u + (rest / divisor^2) u^(order + 1) =
+            // (rho target)^2`, `u = theta^2`. The model passes through the
+            // measured estimate at `u = 1`, so a refused try (estimate over
+            // `target`, above `rho target`) always gets `theta < 1`. Taking
+            // each part's own step against the whole goal and keeping the
+            // least does not: two parts each under the goal can sum over the
+            // target, and the refused try was then proposed again unchanged
+            // (measured: a thrown block landing, 34 000 identical refusals at
+            // 1.011 times the target, ratio 1.000). Measured on the corner
+            // landing, the estimate's slope against the step within runs of
+            // refusals is 1.00 for a release and 0.88 for a held contact: the
+            // held rows' error falls like the step. The acceptance test is
+            // unchanged.
+            let goal = (control.safety * target).max(f64::MIN_POSITIVE);
             // Eqs. 64 and 66.
-            let ratio = (1.0 / relative.max(f64::MIN_POSITIVE))
-                .powf(1.0 / (order + 1.0))
-                .clamp(0.5, 5.0);
+            let ratio = if reaching_or_asked || rows_energy <= 0.0 || error.is_infinite() {
+                (1.0 / relative.max(f64::MIN_POSITIVE)).powf(1.0 / (order + 1.0))
+            } else {
+                summed_order_step(
+                    rows_energy / (goal * goal),
+                    rest_part / (divisor * divisor * goal * goal),
+                    order + 1.0,
+                )
+                .sqrt()
+            }
+            .clamp(0.5, 5.0);
             // Refused by the contact's scale, the retry takes that scale.
             let next = match longest {
                 Some(limit) if dt > limit => limit.max(floor),
@@ -1400,5 +1623,28 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// The proposal's root meets its equation to round-off, and a refused
+    /// try whose two parts each fit the goal alone but not summed (the
+    /// thrown block's landing: rows 0.263, rest 1.0006 of the goal's
+    /// square, order 2) gets a shorter step, not the same one.
+    #[test]
+    fn the_summed_proposal_shortens_a_refused_try() {
+        for (a, b, k) in [
+            (0.2626, 1.0006, 3.0),
+            (1e-9, 5.0, 3.0),
+            (7.0, 1e-12, 3.0),
+            (0.5, 0.5, 2.0),
+        ] {
+            let u = summed_order_step(a, b, k);
+            let residual = a * u + b * u.powf(k) - 1.0;
+            assert!(
+                residual.abs() <= 8.0 * f64::EPSILON,
+                "({a}, {b}, {k}): residual {residual:e}"
+            );
+        }
+        let theta = summed_order_step(0.2626, 1.0006, 3.0).sqrt();
+        assert!(theta < 1.0, "theta {theta}");
     }
 }

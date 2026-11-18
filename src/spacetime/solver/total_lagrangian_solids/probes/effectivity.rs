@@ -6,9 +6,9 @@
 //! numbers whether the estimate may.
 
 use super::*;
-use crate::SimConfig;
 use crate::materials::physical_props::Elastic as ElasticProps;
 use crate::spacetime::total_lagrangian::hooks::{self, EffectivityRow};
+use crate::{FromSI, SimConfig};
 use glam::IVec2;
 
 /// The Norton plasticine block of `tests/norton.rs` (E 30 MPa).
@@ -205,4 +205,222 @@ fn probe_estimator_effectivity() {
             report(name, &hooks::take_effectivity());
         }
     });
+}
+
+/// The two equal bars of `tests/total_lagrangian_path.rs`
+/// (`two_equal_bars_meet_push_and_separate`): 24 x 2 cells, 6 cells apart,
+/// the striker at 0.25 m/s, at tolerance `tolerance`; with which particles
+/// are the striker's and the striker's speed in cells per second.
+fn equal_bars(tolerance: f64) -> (Simulation, Vec<bool>, f32) {
+    let cell = 0.01;
+    let mut config = SimConfig::earth(80, cell, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
+    let mut sim = Simulation::empty(config);
+    let props = ElasticProps::ILLUSTRATIVE;
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(&props, &config)))
+        .0;
+    let floor = config.boundary_thickness as f32;
+    let bar = |x: f32| {
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(24, 2))
+            .at(Vec2::new(x, floor + 1.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&props, &config)
+    };
+    let striker_tag = sim.add_body(bar(20.0));
+    let _struck = sim.add_body(bar(50.0));
+    let speed = 0.25 / cell;
+    let striker: Vec<bool> = sim
+        .particles()
+        .user_tag
+        .iter()
+        .map(|&t| t == striker_tag)
+        .collect();
+    for (v, &s) in sim.particles_mut().v.iter_mut().zip(&striker) {
+        if s {
+            *v = Vec2::new(speed, 0.0);
+        }
+    }
+    (sim, striker, speed)
+}
+
+/// The striker's mean velocity along the bars, cells per second.
+fn striker_velocity(sim: &Simulation, striker: &[bool]) -> f64 {
+    let p = sim.particles();
+    let (mut mass, mut momentum) = (0.0f64, 0.0f64);
+    for ((&s, &m), v) in striker.iter().zip(&p.mass).zip(&p.v) {
+        if s {
+            mass += f64::from(m);
+            momentum += f64::from(m) * f64::from(v.x);
+        }
+    }
+    momentum / mass
+}
+
+/// The tolerance of the bars probes: `EMERGE_BARS_TOLERANCE`, 1e-2
+/// otherwise.
+fn bars_tolerance() -> f64 {
+    std::env::var("EMERGE_BARS_TOLERANCE")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(1e-2)
+}
+
+/// The held rows' projection on the two equal bars
+/// (`hooks::set_rows_check`): over every try pair with a held row, (a)
+/// `E_rows <= E_kin` (a violation past round-off proves the projection
+/// wrong) and (b) the particles' kinetic sum of the tries' difference
+/// against `1/2 dv_g^T M_c dv_g`, and the rows' rates at the contact points
+/// against `G dv_g`, both round-off when the projection's premise holds.
+/// Counts only, nothing chosen.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_bars_rows_projection() {
+    let tolerance = bars_tolerance();
+    let (mut sim, striker, speed) = equal_bars(tolerance);
+    hooks::set_rows_check(true);
+    let mut steps = 0u32;
+    for _ in 0..20 {
+        sim.step();
+        steps += sim.total_lagrangian_frame().expect("the path is on").steps;
+    }
+    let check = hooks::take_rows_check();
+    let shares: Vec<f64> = check
+        .shares
+        .iter()
+        .copied()
+        .filter(|s| s.is_finite())
+        .collect();
+    let over = shares.iter().filter(|&&s| s > 1.0 + 1e-9).count();
+    let worst = |v: &[f64]| v.iter().copied().fold(0.0f64, f64::max);
+    println!(
+        "bars rows projection at {tolerance:e}: striker {:.4} of V, {steps} steps; {} pairs with held rows, {} with S not positive definite",
+        striker_velocity(&sim, &striker) / f64::from(speed),
+        check.shares.len(),
+        check.dependent
+    );
+    println!(
+        "  (a) E_rows / E_kin: median {:.4e}, 95th {:.4e}, max {:.4e}; over 1 + 1e-9: {over}",
+        quantile(&shares, 0.5),
+        quantile(&shares, 0.95),
+        worst(&shares)
+    );
+    println!(
+        "  (b) kinetic gap (relative): median {:.3e}, max {:.3e}; rate gap at the contact points (relative): median {:.3e}, max {:.3e}",
+        quantile(&check.kinetic_gaps, 0.5),
+        worst(&check.kinetic_gaps),
+        quantile(&check.rate_gaps, 0.5),
+        worst(&check.rate_gaps)
+    );
+}
+
+/// The estimate's effectivity by class on the two equal bars (`report`):
+/// every `EMERGE_BARS_EVERY`-th pair (4 otherwise) against its 64-substep
+/// reference, no halving check. Counts only.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_bars_effectivity() {
+    let tolerance = bars_tolerance();
+    let every = std::env::var("EMERGE_BARS_EVERY")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(4);
+    let (mut sim, striker, speed) = equal_bars(tolerance);
+    hooks::set_effectivity(every, 0);
+    for k in 1..=20u32 {
+        hooks::set_effectivity_frame(k);
+        sim.step();
+    }
+    hooks::set_effectivity(0, 0);
+    println!(
+        "bars effectivity at {tolerance:e}: striker {:.4} of V",
+        striker_velocity(&sim, &striker) / f64::from(speed)
+    );
+    report("equal bars", &hooks::take_effectivity());
+}
+
+/// The mass share a mass-free contact layer would move (Hager and
+/// Wohlmuth 2009, condition Q1: no inertia on the support of the unknowns
+/// the contact boundary reaches): on a block of `w x h` cells, the
+/// particles that reach an unknown some contact point of the outline
+/// reaches, by mass, for the whole outline and for the bottom face alone.
+/// Counts only.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_contact_layer_mass_share() {
+    use crate::spacetime::total_lagrangian::contact_grid;
+    for (w, h) in [(8, 2), (8, 4), (16, 8), (24, 2)] {
+        let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+        config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+        let mut sim = Simulation::empty(config);
+        let props = ElasticProps::ILLUSTRATIVE;
+        let id = sim
+            .register_material(Box::new(CorotatedMaterial::from_physical(&props, &config)))
+            .0;
+        let floor = config.boundary_thickness as f32;
+        let _block = sim.add_body(
+            SpawnRegion::for_sim(&config)
+                .box_of(IVec2::new(w, h))
+                .at(Vec2::new(20.0, floor + 6.0 + h as f32 * 0.5))
+                .spacing(0.5)
+                .material(id)
+                .mass_from(&props, &config),
+        );
+        sim.step();
+        let layout = sim.total_lagrangian_layout();
+        let settings = &config.total_lagrangian.as_ref().expect("on").settings;
+        let state = sim.total_lagrangian.as_ref().expect("on");
+        let grid = contact_grid(
+            &layout,
+            &state.reference,
+            (&state.mass, &state.v0),
+            settings,
+        );
+        let outline: Vec<usize> = state.outlines.iter().flatten().copied().collect();
+        let (low, high) = outline
+            .iter()
+            .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, u), &o| {
+                (l.min(state.reference[o].y), u.max(state.reference[o].y))
+            });
+        let bottom: Vec<usize> = outline
+            .iter()
+            .copied()
+            .filter(|&o| state.reference[o].y <= low + 0.01 * (high - low))
+            .collect();
+        let share = |points: &[usize]| -> f64 {
+            let mut contact = vec![false; grid.len];
+            for &o in points {
+                for a in 0..2 {
+                    grid.visit(o, a, |k, weight, _| {
+                        if weight != 0.0 {
+                            contact[k] = true;
+                        }
+                    });
+                }
+            }
+            let (mut moved, mut total) = (0.0, 0.0);
+            for (p, &m) in state.mass.iter().enumerate().take(state.particles) {
+                total += m;
+                let mut reached = false;
+                for a in 0..2 {
+                    grid.visit(p, a, |k, weight, _| {
+                        reached |= weight != 0.0 && contact[k];
+                    });
+                }
+                if reached {
+                    moved += m;
+                }
+            }
+            moved / total.max(f64::MIN_POSITIVE)
+        };
+        println!(
+            "contact layer, block {w} x {h} cells: mass share {:.3} for the whole outline, {:.3} for the bottom face ({} outline points, {} on the bottom)",
+            share(&outline),
+            share(&bottom),
+            outline.len(),
+            bottom.len()
+        );
+    }
 }

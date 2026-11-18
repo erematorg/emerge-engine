@@ -852,3 +852,46 @@ pub(crate) fn add_reach_lengths(expanded: usize, merged: usize) {
 pub(crate) fn take_reach_lengths() -> [u64; 3] {
     std::mem::take(&mut *REACH_LENGTHS.lock().expect("reach lengths lock"))
 }
+
+/// The held rows' projection checks (`step_control::held_rows_energy`),
+/// off unless a probe turns them on: per try pair with a held row, `E_rows
+/// / E_kin` (NaN when `S` was not positive definite), the relative gap
+/// between the particles' kinetic sum of the difference and `1/2 dv_g^T M_c
+/// dv_g` (`dv_g` its `M_c` projection on the grid), and the largest gap
+/// between a row's rate read at the contact points and `G dv_g`, relative
+/// to the largest rate. Both gaps are round-off when the velocities lie in
+/// the basis, the premise of `E_rows <= E_kin`.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RowsCheck {
+    pub(crate) shares: Vec<f64>,
+    pub(crate) kinetic_gaps: Vec<f64>,
+    pub(crate) rate_gaps: Vec<f64>,
+    pub(crate) dependent: u32,
+}
+
+static ROWS_CHECK: std::sync::Mutex<Option<RowsCheck>> = std::sync::Mutex::new(None);
+
+pub(crate) fn set_rows_check(on: bool) {
+    *ROWS_CHECK.lock().expect("rows check lock") = on.then(RowsCheck::default);
+}
+
+pub(super) fn rows_check_on() -> bool {
+    ROWS_CHECK.lock().expect("rows check lock").is_some()
+}
+
+pub(super) fn record_rows_check(share: f64, kinetic_gap: f64, rate_gap: f64, dependent: bool) {
+    if let Some(check) = ROWS_CHECK.lock().expect("rows check lock").as_mut() {
+        check.shares.push(share);
+        check.kinetic_gaps.push(kinetic_gap);
+        check.rate_gaps.push(rate_gap);
+        check.dependent += u32::from(dependent);
+    }
+}
+
+pub(crate) fn take_rows_check() -> RowsCheck {
+    ROWS_CHECK
+        .lock()
+        .expect("rows check lock")
+        .take()
+        .unwrap_or_default()
+}

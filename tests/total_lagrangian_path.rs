@@ -710,7 +710,14 @@ fn two_blocks_collide_with_their_energy_and_momentum_kept() {
 #[test]
 fn two_equal_bars_meet_push_and_separate() {
     let mut config = SimConfig::earth(80, CELL_M, 1.0 / 60.0);
-    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-1));
+    // `EMERGE_BARS_TOLERANCE`, a measurement knob: the controller's
+    // tolerance (the test's 1e-1 otherwise), to read the exchange's
+    // completeness against the steps taken.
+    let tolerance = std::env::var("EMERGE_BARS_TOLERANCE")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(1e-1);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
     let mut sim = Simulation::empty(config);
     let id = sim
         .register_material(Box::new(CorotatedMaterial::from_physical(&clay(), &config)))
@@ -752,8 +759,13 @@ fn two_equal_bars_meet_push_and_separate() {
         (ps / ms, pt / mt, f64::from(back - front))
     };
     let mut gaps = Vec::new();
+    let (mut steps, mut rejected, mut newton) = (0u32, 0u32, 0u32);
     for _ in 0..20 {
         sim.step();
+        let frame = sim.total_lagrangian_frame().expect("the path is on");
+        steps += frame.steps;
+        rejected += frame.rejected;
+        newton += frame.newton;
         let (vs, vt, gap) = read(&sim);
         println!(
             "bars: striker {:.4} of V, struck {:.4} of V, gap {gap:.4} cells",
@@ -763,6 +775,10 @@ fn two_equal_bars_meet_push_and_separate() {
         gaps.push((vs, vt, gap));
     }
     let &(vs, vt, _) = gaps.last().expect("frames");
+    println!(
+        "bars at tolerance {tolerance:e}: striker {:.4} of V after the meeting, {steps} steps, {rejected} refused tries, {newton} Newton",
+        vs / f64::from(speed)
+    );
     assert!(
         vt > vs,
         "the struck bar ({vt}) is not faster than the striker ({vs}): no separation"
@@ -1019,11 +1035,11 @@ fn a_ductile_block_slides_v0_squared_over_2_mu_g() {
 /// over `I v / r` (`v` the impact speed, `r` the half width: the spin the
 /// impact's whole impulse would give at the body's edge), the worst tilt,
 /// degrees, and the steps taken.
-fn first_impact_spin(centre: f32, refine: usize) -> (f64, f64, u32) {
+fn first_impact_spin(centre: f32, refine: usize, tolerance: f64) -> (f64, f64, u32) {
     let k = refine as f32;
     let cell = CELL_M / k;
     let mut config = SimConfig::earth(RES * refine, cell, 1.0 / 60.0);
-    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-1));
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
     let mut sim = Simulation::empty(config);
     let id = sim
         .register_material(Box::new(CorotatedMaterial::from_physical(&clay(), &config)))
@@ -1074,7 +1090,7 @@ fn first_impact_spin(centre: f32, refine: usize) -> (f64, f64, u32) {
         }
     }
     println!(
-        "first impact, cell {cell} m, box centre {centre} cells: worst |L| {worst:.3e} of I v / r, worst tilt {tilt:.3e} degrees, {steps} steps"
+        "first impact, cell {cell} m, box centre {centre} cells, tolerance {tolerance:e}: worst |L| {worst:.3e} of I v / r, worst tilt {tilt:.3e} degrees, {steps} steps"
     );
     (worst, tilt, steps)
 }
@@ -1091,16 +1107,33 @@ fn first_impact_spin(centre: f32, refine: usize) -> (f64, f64, u32) {
 ///
 /// Off the mirror lines the multiplier patches are the body's (the same at
 /// every offset) but the grid under its two ends is not, and the first
-/// impact leaves a spin of discretization: measured 9.2e-3 to 1.4e-2 of `I
-/// v / r` over offsets 0.1 to 0.3 cell at 1 cm cells, tilts 1.9 to 2.8
-/// degrees after it, varying continuously with the offset (no jump at the
-/// basis's occupation threshold). It must converge: at the worst offset
-/// (0.2 cell) the spin and the tilt at half the cell must be at most half
-/// those at the cell (first order or better; measured 1.7 at 0.3 cell, 1.1e-2
-/// to 3.4e-3). Declared: the later bounces amplify the spin a first impact
-/// leaves (a tilted elastic block lands on a corner and turns; no damping
-/// in this clay), up to 0.4 of `I v / r` and tens of degrees over 0.75 s at
-/// 1 cm cells: a measured behaviour, not asserted here.
+/// impact leaves a spin of discretization, which must converge with the
+/// cell. Off a mirror line the spin is ill-conditioned in the step: the two
+/// ends' bottom rows reach the floor at times differing only by the grid's
+/// asymmetry, and which end is forecast and held first is a threshold
+/// decision of the step (each decision moving up to one row's momentum
+/// between the ends), made long before any step resolves that difference.
+/// The step sequence picks one member of a family of discrete solutions
+/// whose spread scales with the rows' mass share, `O(dx / H)`; the spin
+/// does not converge in tolerance (measured at 1 cm and 0.5 cm cells,
+/// offsets 0.1 to 0.4 cell, tolerances 1e-1 to 1e-3: ratios of successive
+/// differences 0.08 to 149, values not monotone in tolerance). So the
+/// claim is asserted on the worst case over the discretization's choices:
+/// the band `B(dx)`, the largest spin (and tilt) over the off-mirror offsets
+/// and the tolerances run, must at least halve with the cell (first order or
+/// better, the `O(dx / H)` of the rows' mass share setting both the spatial
+/// bias and the sequence spread). No convergence in tolerance is needed and
+/// none is assumed; an average over offsets is not taken (it would hide the
+/// worst one). Measured over offsets 0.1 to 0.4 and tolerances 1e-1 to
+/// 1e-3: band 9.9e-3 at 1 cm (0.2 cell, 1e-3), 1.24e-3 at 0.5 cm (0.3 cell,
+/// 1e-3), ratio 0.125. Declared: the gate runs the two worst offsets (0.2,
+/// 0.3 cell) at 1e-2 and 1e-3 only (cost); the full sweep is a probe,
+/// `EMERGE_FLAT_DROP_CENTRE` with `EMERGE_FLAT_DROP_REFINE` and
+/// `EMERGE_FLAT_DROP_TOLERANCE`, its band recorded here. The later bounces
+/// amplify the spin a first impact leaves (a tilted elastic block lands on a
+/// corner and turns; no damping in this solid), up to 0.4 of `I v / r` and
+/// tens of degrees over 0.75 s at 1 cm cells: a measured behaviour, not
+/// asserted here.
 #[test]
 fn a_flat_drop_does_not_turn_the_block() {
     if let Ok(one) = std::env::var("EMERGE_FLAT_DROP_CENTRE") {
@@ -1108,7 +1141,11 @@ fn a_flat_drop_does_not_turn_the_block() {
             .ok()
             .and_then(|k| k.parse().ok())
             .unwrap_or(1);
-        first_impact_spin(one.parse().expect("a centre in cells"), refine);
+        let tolerance = std::env::var("EMERGE_FLAT_DROP_TOLERANCE")
+            .ok()
+            .and_then(|t| t.parse().ok())
+            .unwrap_or(1e-1);
+        first_impact_spin(one.parse().expect("a centre in cells"), refine, tolerance);
         return;
     }
     let tolerances = {
@@ -1116,7 +1153,7 @@ fn a_flat_drop_does_not_turn_the_block() {
         settings.contact_tolerance + settings.newton_tolerance
     };
     for centre in [20.0f32, 20.5] {
-        let (spin, tilt, steps) = first_impact_spin(centre, 1);
+        let (spin, tilt, steps) = first_impact_spin(centre, 1, 1e-1);
         let bound = f64::from(steps) * tolerances + 16.0 * f64::EPSILON;
         // The tilt the bound's spin would give over the 15 frames.
         let impact = (2.0 * 9.81f64 * 0.1).sqrt();
@@ -1130,22 +1167,31 @@ fn a_flat_drop_does_not_turn_the_block() {
             "centre {centre}: tilt {tilt:e} degrees above {tilt_bound:e}"
         );
     }
-    for centre in [20.1f32, 20.25, 20.3, 20.7] {
-        first_impact_spin(centre, 1);
-    }
-    let (coarse, coarse_tilt, _) = first_impact_spin(20.2, 1);
-    let (fine, fine_tilt, _) = first_impact_spin(20.2, 2);
+    // The band at a cell: the largest spin and tilt over the offsets and
+    // tolerances run.
+    let band = |refine: usize| {
+        let mut worst = (0.0f64, 0.0f64);
+        for centre in [20.2f32, 20.3] {
+            for tolerance in [1e-2, 1e-3] {
+                let (spin, tilt, _) = first_impact_spin(centre, refine, tolerance);
+                worst = (worst.0.max(spin), worst.1.max(tilt));
+            }
+        }
+        worst
+    };
+    let (coarse, coarse_tilt) = band(1);
+    let (fine, fine_tilt) = band(2);
     println!(
-        "worst offset: spin {coarse:.3e} -> {fine:.3e} (order {:.2}), tilt {coarse_tilt:.3e} -> {fine_tilt:.3e} degrees",
+        "band over offsets and tolerances: spin {coarse:.3e} -> {fine:.3e} (order {:.2}), tilt {coarse_tilt:.3e} -> {fine_tilt:.3e} degrees",
         (coarse / fine).log2()
     );
     assert!(
         fine <= 0.5 * coarse,
-        "the spin does not converge: {coarse:e} -> {fine:e}"
+        "the spin's band does not shrink: {coarse:e} -> {fine:e}"
     );
     assert!(
         fine_tilt <= 0.5 * coarse_tilt,
-        "the tilt does not converge: {coarse_tilt:e} -> {fine_tilt:e}"
+        "the tilt's band does not shrink: {coarse_tilt:e} -> {fine_tilt:e}"
     );
 }
 

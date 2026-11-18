@@ -24,6 +24,9 @@ pub struct LagrangianCache {
     /// The particles' masses and reference volumes the grid and its factors
     /// were built from (`refresh_matter`).
     pub(crate) matter: (Vec<f64>, Vec<f64>),
+    /// The planes the last step's contacts index (`ContactPoint::plane`):
+    /// the walls, or in velocity mode each condition's own copy.
+    pub(crate) planes: Vec<Plane>,
 }
 
 /// Whether two slices hold the same values bit for bit.
@@ -97,6 +100,7 @@ impl LagrangianCache {
             heat: Vec::new(),
             traces: Vec::new(),
             matter: (mass.to_vec(), v0.to_vec()),
+            planes: Vec::new(),
         }
     }
 }
@@ -141,6 +145,7 @@ pub(crate) fn step_total_lagrangian(
         heat: Vec::new(),
         traces: Vec::new(),
         matter: (mass.to_vec(), v0.to_vec()),
+        planes: Vec::new(),
     });
     let grid = &*grid;
     let mut phases = [clock.elapsed().as_secs_f64(), 0.0, 0.0, 0.0, 0.0];
@@ -392,6 +397,7 @@ pub(crate) fn contact_step(
         kept,
         heat,
         traces,
+        planes: cached_planes,
         ..
     } = cache.get_or_insert_with(|| LagrangianCache {
         grid: contact_grid(layout, reference, (mass, v0), settings),
@@ -401,6 +407,7 @@ pub(crate) fn contact_step(
         heat: Vec::new(),
         traces: Vec::new(),
         matter: (mass.to_vec(), v0.to_vec()),
+        planes: Vec::new(),
     });
     let grid = &*grid;
     // The multipliers' (Uzawa) penalty, an iteration parameter: the
@@ -977,6 +984,10 @@ pub(crate) fn contact_step(
     factors.start = None;
     timing.contact = passing.elapsed().as_secs_f64() - solve_seconds - timing.multipliers;
     report.contacts = most;
+    // The planes this step's contacts index, for the controller's split
+    // (`step_control::held_rows_energy`).
+    cached_planes.clear();
+    cached_planes.extend_from_slice(used);
     report.passes = passes;
     // Each condition ended within its tolerance, `|g_v| <= a_v` (the gap
     // past it, or the complementarity residual `k |g_v|` past `k a_v`,
