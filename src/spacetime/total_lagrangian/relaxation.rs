@@ -440,6 +440,73 @@ impl Relaxation {
     }
 }
 
+/// A branch's constants for one `h = theta dt`: the decay `e^-h`, the lag
+/// `1 + expm1(-h) / h`, the mean weights (`mean_weights`), and at the 6-point
+/// Gauss nodes `s_i = h (x_i + 1) / 2` the values `e^-s_i` and `expm1(-s_i) /
+/// h`. They depend on `h` alone, the same for every particle of a step: formed
+/// once per distinct `h` (`step_constants`), by the same expressions, so every
+/// value is bitwise the one formed in place.
+#[derive(Clone, Copy)]
+struct StepConstants {
+    h: f64,
+    decay: f64,
+    lag: f64,
+    weights: (f64, f64),
+    gauss: [(f64, f64); 6],
+}
+
+impl StepConstants {
+    fn new(h: f64) -> Self {
+        let mut gauss = [(0.0, 0.0); 6];
+        for (g, &x) in gauss.iter_mut().zip(GAUSS_NODES.iter()) {
+            let s = 0.5 * h * (x + 1.0);
+            *g = ((-s).exp(), (-s).exp_m1() / h);
+        }
+        Self {
+            h,
+            decay: (-h).exp(),
+            lag: 1.0 + (-h).exp_m1() / h,
+            weights: mean_weights(h),
+            gauss,
+        }
+    }
+}
+
+/// `StepConstants` for `h`, from a small per-thread cache keyed by `h`'s bits
+/// (a step's branches take a handful of distinct `h`).
+fn step_constants(h: f64) -> StepConstants {
+    // `EMERGE_PROBE_NO_BRANCH_CONSTANTS` (test builds): formed in place, for
+    // the cache's timing.
+    #[cfg(all(test, feature = "experimental"))]
+    {
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *OFF.get_or_init(|| std::env::var_os("EMERGE_PROBE_NO_BRANCH_CONSTANTS").is_some()) {
+            return StepConstants::new(h);
+        }
+    }
+    const SLOTS: usize = 8;
+    thread_local! {
+        static KEPT: std::cell::RefCell<(usize, [Option<StepConstants>; SLOTS])> =
+            const { std::cell::RefCell::new((0, [None; SLOTS])) };
+    }
+    KEPT.with(|kept| {
+        let mut kept = kept.borrow_mut();
+        if let Some(found) = kept
+            .1
+            .iter()
+            .flatten()
+            .find(|c| c.h.to_bits() == h.to_bits())
+        {
+            return *found;
+        }
+        let made = StepConstants::new(h);
+        let slot = kept.0;
+        kept.1[slot] = Some(made);
+        kept.0 = (slot + 1) % SLOTS;
+        made
+    })
+}
+
 /// The branch over a step of length `dt` from `S_P(C_n) = s0` to
 /// `S_P(C_n+1) = s1`, `S_P` linear in time over the step, solved exactly
 /// (Simo and Hughes 1998, eq. 10.3.16): returns `E_n+1` and the step's heat.
@@ -458,10 +525,11 @@ fn exponential_step(b: &BranchState, (s0, s1): (DMat2, DMat2), dt: f64) -> (DMat
     let h = dt * mu / eta;
     let (target0, target1) = (s0 * mu.recip(), s1 * mu.recip());
     let e0 = b.strain;
-    let decay = (-h).exp();
+    let constants = step_constants(h);
+    let decay = constants.decay;
     let rise = target1 - target0;
     // `1 - (1 - e^-h) / h`, the lag behind a moving target.
-    let lag = 1.0 + (-h).exp_m1() / h;
+    let lag = constants.lag;
     let e1 = e0 * decay + target0 * (1.0 - decay) + rise * lag;
     let e00 = e0 - target0;
     let heat = if h > 0.1 {
@@ -472,12 +540,12 @@ fn exponential_step(b: &BranchState, (s0, s1): (DMat2, DMat2), dt: f64) -> (DMat
             * (0.5 * colon(u, u) * (1.0 - decay * decay) - 2.0 * colon(u, v) * (1.0 - decay)
                 + colon(v, v) * h)
     } else {
-        let integral: f64 = GAUSS_NODES
+        let integral: f64 = constants
+            .gauss
             .iter()
             .zip(GAUSS_WEIGHTS)
-            .map(|(&x, w)| {
-                let s = 0.5 * h * (x + 1.0);
-                let e = e00 * (-s).exp() + rise * ((-s).exp_m1() / h);
+            .map(|(&(decay_s, lag_s), w)| {
+                let e = e00 * decay_s + rise * lag_s;
                 w * colon(e, e)
             })
             .sum::<f64>()
@@ -542,7 +610,7 @@ fn branch_step_stress(
     (l, m): (f64, f64),
 ) -> DMat2 {
     let mu_b = b.branch.modulus;
-    let (phi1, phi2) = mean_weights(dt * mu_b / b.branch.viscosity);
+    let (phi1, phi2) = step_constants(dt * mu_b / b.branch.viscosity).weights;
     let q_bar = (s0 - b.strain * mu_b) * phi1 + (s1 - s0) * phi2;
     let s_neq = corotated_second_pk_tangent(mid, q_bar, l, m) * mu_b.recip();
     if 4.0 * norm2 <= 1e-28 {
@@ -577,7 +645,8 @@ fn branch_step_stress_tangents<const N: usize>(
 ) -> [DMat2; N] {
     let mu_b = b.branch.modulus;
     let h = dt * mu_b / b.branch.viscosity;
-    let (phi1, phi2) = mean_weights(h);
+    let constants = step_constants(h);
+    let (phi1, phi2) = constants.weights;
     let q_bar = (s0 - b.strain * mu_b) * phi1 + (s1 - s0) * phi2;
     let s_neq = at_mid.tangent(q_bar, l, m) * mu_b.recip();
     let second = at_mid.second_along(dcs.map(|a| a * 0.5), q_bar, l, m);
@@ -596,8 +665,7 @@ fn branch_step_stress_tangents<const N: usize>(
     // heat (`E_n+1' = lag s1' / mu_b`), so `work' = W : s1'` with its
     // gradient `W` formed once: the heat's in its own branch (`h` decides),
     // `Ups`'s change and the increment's terms.
-    let decay = (-h).exp();
-    let lag = 1.0 + (-h).exp_m1() / h;
+    let (decay, lag) = (constants.decay, constants.lag);
     let rise = (s1 - s0) * mu_b.recip();
     let e00 = b.strain - s0 * mu_b.recip();
     let heat_gradient = if h > 0.1 {
@@ -605,13 +673,12 @@ fn branch_step_stress_tangents<const N: usize>(
         let u = e00 + v;
         (u * (1.0 - decay * decay) - (v + u) * (2.0 * (1.0 - decay)) + v * (2.0 * h)) * (0.5 / h)
     } else {
-        GAUSS_NODES
+        constants
+            .gauss
             .iter()
             .zip(GAUSS_WEIGHTS)
-            .fold(DMat2::ZERO, |sum, (&x, w)| {
-                let s = 0.5 * h * (x + 1.0);
-                let f = (-s).exp_m1() / h;
-                let e = e00 * (-s).exp() + rise * f;
+            .fold(DMat2::ZERO, |sum, (&(decay_s, f), w)| {
+                let e = e00 * decay_s + rise * f;
                 sum + e * (w * f)
             })
             * (0.5 * h)
