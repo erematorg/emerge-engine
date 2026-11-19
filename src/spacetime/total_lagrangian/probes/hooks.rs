@@ -952,3 +952,165 @@ pub(super) fn add_try_wall(which: usize, seconds: f64) {
 pub(crate) fn take_try_walls() -> [f64; 2] {
     std::mem::take(&mut *TRY_WALLS.lock().expect("try walls lock"))
 }
+
+/// The count-only cycling reading of a joint active-set Newton: each solve's active set
+/// at every Newton iterate (`lambda - k g > 0`, `solve`'s `branches`), per
+/// thread, folded when the thread's next solve starts. Counts: solves with a
+/// held contact, iterates, set changes between iterates, changes back to a
+/// set seen earlier in the same solve (cycles), solves whose first set was
+/// already the last, and solves with at least one cycle.
+static CYCLING: std::sync::Mutex<[u64; 6]> = std::sync::Mutex::new([0; 6]);
+
+thread_local! {
+    static PRESSED: std::cell::RefCell<Vec<Vec<bool>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+thread_local! {
+    static LAST_SET: std::cell::RefCell<Option<Vec<bool>>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Between solves on one thread (the passes of a step, then the next try):
+/// solves whose first set differs from the previous solve's last set, of
+/// the same size (the same contacts), counted in `CYCLING[6..8]`.
+static BETWEEN: std::sync::Mutex<[u64; 2]> = std::sync::Mutex::new([0; 2]);
+
+fn fold_pressed(history: &[Vec<bool>]) {
+    if history.is_empty() {
+        return;
+    }
+    LAST_SET.with(|last| {
+        let mut last = last.borrow_mut();
+        if let Some(previous) = last.as_ref().filter(|p| p.len() == history[0].len()) {
+            let mut between = BETWEEN.lock().expect("between lock");
+            between[0] += 1;
+            between[1] += u64::from(*previous != history[0]);
+        }
+        *last = history.last().cloned();
+    });
+    let changes = history.windows(2).filter(|w| w[0] != w[1]).count() as u64;
+    let cycles = (1..history.len())
+        .filter(|&i| history[i] != history[i - 1] && history[..i - 1].contains(&history[i]))
+        .count() as u64;
+    let mut counts = CYCLING.lock().expect("cycling lock");
+    counts[0] += 1;
+    counts[1] += history.len() as u64;
+    counts[2] += changes;
+    counts[3] += cycles;
+    counts[4] += u64::from(history.first() == history.last());
+    counts[5] += u64::from(cycles > 0);
+}
+
+pub(super) fn start_pressed() {
+    PRESSED.with(|p| {
+        let mut p = p.borrow_mut();
+        fold_pressed(&p);
+        p.clear();
+    });
+}
+
+pub(super) fn record_pressed(set: Vec<bool>) {
+    PRESSED.with(|p| p.borrow_mut().push(set));
+}
+
+pub(crate) fn take_cycling() -> [u64; 6] {
+    PRESSED.with(|p| {
+        let mut p = p.borrow_mut();
+        fold_pressed(&p);
+        p.clear();
+    });
+    std::mem::take(&mut *CYCLING.lock().expect("cycling lock"))
+}
+
+pub(crate) fn take_between() -> [u64; 2] {
+    std::mem::take(&mut *BETWEEN.lock().expect("between lock"))
+}
+
+/// The count-only reading of the contact set across the passes of one
+/// resolution (`step`'s pass loop, one per thread at a time): at the end of
+/// each pass, the pressed contacts (`lambda > 0`) with their stick status,
+/// folded when the thread's next resolution starts. Counts: resolutions,
+/// passes, changes between passes `k` and `k + 1` (any, and of the pressed
+/// contacts themselves), returns to a set seen earlier in the same
+/// resolution after a change (cycles), resolutions with a cycle, and the
+/// resolutions by their number of passes (1, 2, 3 to 5, 6 to 10, more);
+/// then the resolutions that ran to the pass loop's cap (400 passes,
+/// `step`) and those of them with a cycle; then the stick/slip flips of a
+/// contact pressed in two passes in a row, and those of them within a
+/// relative 1e-8 of the cone's edge in either pass (round-off class).
+static PASS_SETS: std::sync::Mutex<[u64; 15]> = std::sync::Mutex::new([0; 15]);
+
+/// A pressed contact at a pass's end: its key, whether it sticks, whether
+/// its status is within round-off of the cone's edge.
+type PassSet = Vec<(super::contact::ContactKey, bool, bool)>;
+
+thread_local! {
+    static PASSES: std::cell::RefCell<Vec<PassSet>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+fn fold_passes(raw: &[PassSet]) {
+    if raw.is_empty() {
+        return;
+    }
+    let history: Vec<Vec<_>> = raw
+        .iter()
+        .map(|set| set.iter().map(|e| (e.0, e.1)).collect())
+        .collect();
+    let keys = |set: &Vec<_>| set.iter().map(|e: &(_, bool)| e.0).collect::<Vec<_>>();
+    let changes = history.windows(2).filter(|w| w[0] != w[1]).count() as u64;
+    let pressed_changes = history
+        .windows(2)
+        .filter(|w| keys(&w[0]) != keys(&w[1]))
+        .count() as u64;
+    let cycles = (1..history.len())
+        .filter(|&i| history[i] != history[i - 1] && history[..i - 1].contains(&history[i]))
+        .count() as u64;
+    let (mut flips, mut near_flips) = (0u64, 0u64);
+    for w in raw.windows(2) {
+        for &(key, sticks, near) in &w[1] {
+            if let Some(&(_, before, near_before)) = w[0].iter().find(|e| e.0 == key)
+                && before != sticks
+            {
+                flips += 1;
+                near_flips += u64::from(near || near_before);
+            }
+        }
+    }
+    let capped = history.len() == 400;
+    let bin = match history.len() {
+        1 => 6,
+        2 => 7,
+        3..=5 => 8,
+        6..=10 => 9,
+        _ => 10,
+    };
+    let mut counts = PASS_SETS.lock().expect("pass sets lock");
+    counts[0] += 1;
+    counts[1] += history.len() as u64;
+    counts[2] += changes;
+    counts[3] += pressed_changes;
+    counts[4] += cycles;
+    counts[5] += u64::from(cycles > 0);
+    counts[bin] += 1;
+    counts[11] += u64::from(capped);
+    counts[12] += u64::from(capped && cycles > 0);
+    counts[13] += flips;
+    counts[14] += near_flips;
+}
+
+pub(super) fn start_passes() {
+    PASSES.with(|p| {
+        let mut p = p.borrow_mut();
+        fold_passes(&p);
+        p.clear();
+    });
+}
+
+pub(super) fn record_pass_set(mut set: PassSet) {
+    set.sort_unstable();
+    PASSES.with(|p| p.borrow_mut().push(set));
+}
+
+pub(crate) fn take_pass_sets() -> [u64; 15] {
+    start_passes();
+    std::mem::take(&mut *PASS_SETS.lock().expect("pass sets lock"))
+}

@@ -1265,3 +1265,186 @@ fn probe_thrown_ledger() {
         f.modal_check_failed
     );
 }
+
+/// The cycling reading (`hooks::take_cycling`) on the window drop's 30
+/// frames and the thrown block's 50 at 1e-2: counts only, the state
+/// unchanged. Run with one test thread; a pool thread's last solve may stay
+/// unfolded (a few solves at most).
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_cycling_reading() {
+    use glam::DVec2;
+    let print = |scene: &str, c: [u64; 6]| {
+        println!(
+            "cycling {scene}: solves with a held contact {}, iterates {}, set changes {}, cycles {}, settled at the first iterate {} ({:.1} %), solves with a cycle {} ({:.2} %)",
+            c[0],
+            c[1],
+            c[2],
+            c[3],
+            c[4],
+            100.0 * c[4] as f64 / c[0].max(1) as f64,
+            c[5],
+            100.0 * c[5] as f64 / c[0].max(1) as f64
+        );
+    };
+    // Within one resolution: the pressed contacts and their stick status at
+    // the end of each pass (`hooks::take_pass_sets`).
+    let print_passes = |scene: &str, c: [u64; 15]| {
+        println!(
+            "passes {scene}: resolutions {}, passes {}, changes between passes {} (of the pressed contacts {}), cycles {}, resolutions with a cycle {}; by passes 1: {}, 2: {}, 3-5: {}, 6-10: {}, more: {}; at the cap {} (with a cycle {}); stick flips {} (near the cone's edge {})",
+            c[0],
+            c[1],
+            c[2],
+            c[3],
+            c[4],
+            c[5],
+            c[6],
+            c[7],
+            c[8],
+            c[9],
+            c[10],
+            c[11],
+            c[12],
+            c[13],
+            c[14]
+        );
+    };
+    let passes = |scene: &str| {
+        print_passes(
+            scene,
+            crate::spacetime::total_lagrangian::hooks::take_pass_sets(),
+        );
+    };
+    crate::spacetime::total_lagrangian::hooks::take_cycling();
+    crate::spacetime::total_lagrangian::hooks::take_pass_sets();
+    let mut sim = window_drop(1e-2);
+    for _ in 0..30 {
+        sim.step();
+    }
+    print(
+        "window drop",
+        crate::spacetime::total_lagrangian::hooks::take_cycling(),
+    );
+    let between = crate::spacetime::total_lagrangian::hooks::take_between();
+    println!(
+        "cycling window drop between solves: {} compared, {} with the first set changed",
+        between[0], between[1]
+    );
+    passes("window drop");
+    let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+    let mut sim = Simulation::empty(config);
+    let elastic = Elastic::ILLUSTRATIVE;
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(
+            &elastic, &config,
+        )))
+        .0;
+    let floor = config.boundary_thickness as f32;
+    let tag = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(8, 4))
+            .at(Vec2::new(20.0, floor + 3.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&elastic, &config),
+    );
+    for frame in 1..=50 {
+        if frame == 11 {
+            sim.kick_total_lagrangian_body(tag, DVec2::new(0.3, 0.6));
+        }
+        sim.step();
+    }
+    print(
+        "thrown block 1e-2",
+        crate::spacetime::total_lagrangian::hooks::take_cycling(),
+    );
+    let between = crate::spacetime::total_lagrangian::hooks::take_between();
+    println!(
+        "cycling thrown block between solves: {} compared, {} with the first set changed",
+        between[0], between[1]
+    );
+    passes("thrown block 1e-2");
+    let illustrative = |config: &SimConfig, sim: &mut Simulation| {
+        sim.register_material(Box::new(CorotatedMaterial::from_physical(
+            &Elastic::ILLUSTRATIVE,
+            config,
+        )))
+        .0
+    };
+    let block = |config: &SimConfig, id: u32, (w, h): (i32, i32), x: f32| {
+        SpawnRegion::for_sim(config)
+            .box_of(IVec2::new(w, h))
+            .at(Vec2::new(
+                x,
+                config.boundary_thickness as f32 + 0.5 * h as f32,
+            ))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&Elastic::ILLUSTRATIVE, config)
+    };
+    // A block sliding at 1 m/s on a Coulomb floor (mu 0.3) to rest: the
+    // stick and slip statuses change across the passes, if anywhere, most
+    // at the stop (`v0 / (mu g)` = 0.34 s, frame ~20): read frame by frame.
+    for tolerance in [1e-1, 1e-2] {
+        let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+        config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
+        let mut sim = Simulation::empty(config);
+        let id = illustrative(&config, &mut sim);
+        let _block = sim.add_body(block(&config, id, (8, 4), 10.0));
+        sim.add_boundary_condition(Box::new(crate::boundary::FrictionBoundary::new(
+            config.boundary_thickness,
+            0.3,
+        )));
+        for v in sim.particles_mut().v.iter_mut() {
+            *v = Vec2::new(1.0 / 0.01, 0.0);
+        }
+        let mut total = [0u64; 15];
+        crate::spacetime::total_lagrangian::hooks::take_pass_sets();
+        for frame in 1..=40 {
+            sim.step();
+            let c = crate::spacetime::total_lagrangian::hooks::take_pass_sets();
+            let speed = sim.particles().v.iter().map(|v| v.x).sum::<f32>()
+                / sim.particles().len() as f32
+                * 0.01;
+            print_passes(
+                &format!("sliding block {tolerance:e} frame {frame} (mean speed {speed:.3e} m/s)"),
+                c,
+            );
+            for (t, x) in total.iter_mut().zip(c) {
+                *t += x;
+            }
+        }
+        print(
+            &format!("sliding block {tolerance:e}"),
+            crate::spacetime::total_lagrangian::hooks::take_cycling(),
+        );
+        crate::spacetime::total_lagrangian::hooks::take_between();
+        print_passes(&format!("sliding block {tolerance:e} total"), total);
+    }
+    // Two blocks meeting at 0.25 m/s on a frictionless floor: body-body
+    // contact pairs.
+    for tolerance in [1e-1, 1e-2] {
+        let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+        config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
+        let mut sim = Simulation::empty(config);
+        let id = illustrative(&config, &mut sim);
+        let left = sim.add_body(block(&config, id, (6, 4), 8.0));
+        let _right = sim.add_body(block(&config, id, (6, 4), 18.0));
+        let tags = sim.particles().user_tag.clone();
+        for (v, &tag) in sim.particles_mut().v.iter_mut().zip(&tags) {
+            if tag == left {
+                *v = Vec2::new(0.25 / 0.01, 0.0);
+            }
+        }
+        for _ in 0..30 {
+            sim.step();
+        }
+        print(
+            &format!("two blocks {tolerance:e}"),
+            crate::spacetime::total_lagrangian::hooks::take_cycling(),
+        );
+        crate::spacetime::total_lagrangian::hooks::take_between();
+        passes(&format!("two blocks {tolerance:e}"));
+    }
+}

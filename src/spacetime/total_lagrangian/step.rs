@@ -682,6 +682,8 @@ pub(crate) fn contact_step(
     // The passes solve from one start: its parts are computed by the first
     // pass's solve and reused by the others (`Factors::start`).
     factors.start = Some(None);
+    #[cfg(all(test, feature = "experimental"))]
+    hooks::start_passes();
     let Solution {
         u,
         v_n,
@@ -733,6 +735,7 @@ pub(crate) fn contact_step(
             solution.report.newton += failed_newton;
             solution.report.gmres += failed_gmres;
         }
+        factors.keep_pass_solution(&solution.u);
         // Each contact's own tolerance on what it leaves
         // (`contact_allowance`).
         let allowed = |c: &Contact, shares: &[Share]| -> f64 {
@@ -765,6 +768,8 @@ pub(crate) fn contact_step(
             .iter()
             .map(|c| (c.multiplier, c.tangential))
             .collect();
+        #[cfg(all(test, feature = "experimental"))]
+        let mut pass_set = Vec::new();
         contacts.retain_mut(|c| {
             let (g, shares) = contact_geometry(grid, x, used, &solution.u, c);
             let scale = allowed(c, &shares);
@@ -796,6 +801,17 @@ pub(crate) fn contact_step(
                     .max((size - c.multiplier).abs() / (k * scale))
                     .max((along - c.tangential).abs() / (k_t * scale));
             }
+            #[cfg(all(test, feature = "experimental"))]
+            if size > 0.0 {
+                // Near the cone's edge: the status flips within a relative
+                // 1e-8 of the trial `lambda_t - k_t g_t` before its clamp
+                // (round-off class); a slipping `along` sits on the edge.
+                let trial = c.tangential - k_t * g_t;
+                let near = mu.frictional()
+                    && mu.sticks(trial * (1.0 + 1e-8), size)
+                        != mu.sticks(trial * (1.0 - 1e-8), size);
+                pass_set.push((c.key, mu.frictional() && mu.sticks(along, size), near));
+            }
             c.multiplier = size;
             c.tangential = along;
             // A released contact (no push, gap open) stays in the set
@@ -807,6 +823,8 @@ pub(crate) fn contact_step(
             // Newton step never ran.
             true
         });
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::record_pass_set(pass_set);
         // In velocity, the conditions found reaching at the step's start;
         // otherwise every particle against every plane, at a point.
         let everywhere: Vec<Contact> = if velocity {

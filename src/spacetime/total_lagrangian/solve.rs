@@ -189,6 +189,9 @@ pub(crate) struct StartParts {
     /// every pass of the piece, so the later passes read them instead of
     /// evaluating them again, bit for bit.
     forces: Vec<KeptForce>,
+    /// The last pass's solution (`Factors::keep_pass_solution`): a later
+    /// pass's start.
+    previous: Option<Vec<f64>>,
 }
 
 /// An internal force kept with its iterate: the iterate, the force, and
@@ -198,6 +201,14 @@ pub(crate) struct StartParts {
 type KeptForce = (Vec<f64>, Vec<f64>, Option<Vec<(DMat2, DMat2, DMat2)>>);
 
 impl Factors {
+    /// Keeps a pass's solution with the piece's start parts, for a later
+    /// pass's start (`StartParts::previous`).
+    pub(crate) fn keep_pass_solution(&mut self, u: &[f64]) {
+        if let Some(Some(parts)) = self.start.as_mut() {
+            parts.previous = Some(u.to_vec());
+        }
+    }
+
     /// Takes in `other`'s Jacobian factors, keeping the `JACOBIAN_FACTORS`
     /// most recently used of both: the step controller keeps one try's
     /// cache, and the other tries' factors (their own lengths') would
@@ -1009,6 +1020,8 @@ pub(crate) fn solve(
     let mut r = residual(&u);
     #[cfg(all(test, feature = "experimental"))]
     hooks::add_evaluation(0);
+    #[cfg(all(test, feature = "experimental"))]
+    hooks::start_pressed();
     // The residual's scale: the forces of the step's own physics, its
     // inertia, its weight and the stress it starts with. Not the residual
     // of a start: a free flight far from the solution made that scale so
@@ -1070,6 +1083,7 @@ pub(crate) fn solve(
             floor,
             force_round_off,
             forces: kept_forces.borrow().clone(),
+            previous: None,
         }));
     }
     collecting.set(false);
@@ -1083,22 +1097,43 @@ pub(crate) fn solve(
     // the solution far behind once the step is several periods of the
     // body's vibration long.
     let zero = vec![0.0; grid.len];
+    // A later pass of the same piece: the last pass's solution, compared
+    // with the start `dt v_n` in place of the linear start (the multipliers
+    // moved a little between passes, the solution with them). The residuals
+    // decide, as between the two first starts. Measured on the Plasticine
+    // window drop: Newton's line-search trials 2442 to 2262 on its
+    // first-touch frame, the energy at frame 90 moved by 5e-7 J/m (below the
+    // state's sensitivity to Newton's own end tolerance, 2.7e-6 J/m).
+    let previous = reused.as_ref().and_then(|kept| kept.previous.clone());
     #[cfg(all(test, feature = "experimental"))]
-    hooks::add_evaluation(2);
-    let linear: Vec<f64> = band
-        .solve(&residual(&zero))
-        .iter()
-        .zip(&grid.active)
-        .map(|(e, &on)| if on { -e } else { 0.0 })
-        .collect();
-    #[cfg(all(test, feature = "experimental"))]
-    let starts = (admissible(&u), admissible(&linear));
-    if admissible(&linear) {
+    let mut starts = (admissible(&u), false);
+    if let Some(previous) = previous {
+        if admissible(&previous) {
+            let r_previous = residual(&previous);
+            if !admissible(&u) || largest(&r_previous) < largest(&r) {
+                (u, r) = (previous, r_previous);
+            }
+        }
+    } else {
         #[cfg(all(test, feature = "experimental"))]
         hooks::add_evaluation(2);
-        let r_linear = residual(&linear);
-        if !admissible(&u) || largest(&r_linear) < largest(&r) {
-            (u, r) = (linear, r_linear);
+        let linear: Vec<f64> = band
+            .solve(&residual(&zero))
+            .iter()
+            .zip(&grid.active)
+            .map(|(e, &on)| if on { -e } else { 0.0 })
+            .collect();
+        #[cfg(all(test, feature = "experimental"))]
+        {
+            starts = (admissible(&u), admissible(&linear));
+        }
+        if admissible(&linear) {
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::add_evaluation(2);
+            let r_linear = residual(&linear);
+            if !admissible(&u) || largest(&r_linear) < largest(&r) {
+                (u, r) = (linear, r_linear);
+            }
         }
     }
     report.start_residual = largest(&r) / scale;
@@ -1726,6 +1761,10 @@ pub(crate) fn solve(
         // taken inactive), applied exactly; the internal force alone by
         // finite differences.
         let held = branches(&u);
+        #[cfg(all(test, feature = "experimental"))]
+        if !held.is_empty() {
+            hooks::record_pressed(held.iter().map(|b| b.pressed).collect());
+        }
         let lin = linearised_at(&u);
         let jacobian = |d: &[f64]| jacobian_at(&u, (&held, lin.as_deref()), d);
         #[cfg(all(test, feature = "experimental"))]
@@ -1978,6 +2017,10 @@ pub(crate) fn solve(
     let jacobian_before_responses = jacobian_clock.get();
     if wants_responses && report.converged && !contacts.is_empty() {
         let held = branches(&u);
+        #[cfg(all(test, feature = "experimental"))]
+        if !held.is_empty() {
+            hooks::record_pressed(held.iter().map(|b| b.pressed).collect());
+        }
         let lin = linearised_at(&u);
         let jacobian = |d: &[f64]| jacobian_at(&u, (&held, lin.as_deref()), d);
         let base = push_with(&u, Some(&held), None);
