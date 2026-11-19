@@ -929,10 +929,14 @@ impl Simulation {
         self.deposit_total_lagrangian_heat(&mut state, &heat);
         frame.energy = self.total_lagrangian_energy(&state);
         // The linearisation's residual: the energy's change less the heat a
-        // damped flight made (none otherwise, the heat's change then zero).
+        // damped flight made (none otherwise, the heat's change then zero),
+        // and less the work put in from outside since the last frame (a kick,
+        // the muscles'), which the balance books on its own.
         if frame.modal || frame.modal_rest {
-            frame.modal_energy_change =
-                frame.energy - state.frame.energy + (state.heat - state.frame.heat);
+            frame.modal_energy_change = frame.energy - state.frame.energy
+                + (state.heat - state.frame.heat)
+                - (state.external_work - state.frame.external_total)
+                - (state.active_work - state.frame.active_total);
         } else if frame.flown > 0.0 {
             frame.modal_energy_change = flown_change;
         }

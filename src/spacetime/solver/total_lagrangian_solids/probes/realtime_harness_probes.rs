@@ -1198,7 +1198,13 @@ fn probe_thrown_ledger() {
         .and_then(|t| t.parse().ok())
         .unwrap_or(1e-1);
     let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
-    config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
+    // `EMERGE_THROWN_MODAL`: the modal flight with the sub-frame handoff.
+    let path = TotalLagrangianConfig::new(tolerance);
+    config.total_lagrangian = Some(if std::env::var_os("EMERGE_THROWN_MODAL").is_some() {
+        path.with_subframe_handoff()
+    } else {
+        path
+    });
     let mut sim = Simulation::empty(config);
     let elastic = Elastic::ILLUSTRATIVE;
     let id = sim
@@ -1227,7 +1233,7 @@ fn probe_thrown_ledger() {
         floors += f.at_floor;
         breaches += f.ledger_breaches;
         println!(
-            "thrown ledger {tolerance:e} frame {frame}: energy {:.9e}, heat {:.3e}, balance {:.6e}, external {:.6e}, contact work {:.6e}, bound {:.3e}, steps {}, at floor {}, breaches {}, reaching {}, modal {}",
+            "thrown ledger {tolerance:e} frame {frame}: energy {:.9e}, heat {:.3e}, balance {:.6e}, external {:.6e}, contact work {:.6e}, bound {:.3e}, steps {}, at floor {}, breaches {}, reaching {}, modal {} (flown {:.3e} s, modal energy change {:.3e})",
             f.energy,
             f.heat,
             f.balance,
@@ -1238,12 +1244,24 @@ fn probe_thrown_ledger() {
             f.at_floor,
             f.ledger_breaches,
             f.reaching,
-            f.modal
+            f.modal,
+            f.flown,
+            f.modal_energy_change
         );
     }
     let f = sim.total_lagrangian_frame().expect("on");
     println!(
         "thrown ledger {tolerance:e} total: start {:.9e}, energy {:.9e}, balance {:.6e}, external {:.6e}, contact work sum {contact:.6e}, bound sum {bound:.6e}, at floor {floors}, breaches {breaches}",
         f.start_energy, f.energy, f.balance, f.external_total
+    );
+    println!(
+        "thrown ledger {tolerance:e} modal: frames {}, hand backs {}, refused {} (law {}, yielded {}, bound {}), check failed {}",
+        f.modal_frames,
+        f.hand_backs,
+        f.modal_refused,
+        f.modal_refused_law,
+        f.modal_refused_yielded,
+        f.modal_refused_bound,
+        f.modal_check_failed
     );
 }
