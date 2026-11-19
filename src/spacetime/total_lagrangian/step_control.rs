@@ -1263,6 +1263,13 @@ pub fn controlled_step(
                 #[cfg(all(test, feature = "experimental"))]
                 hooks::add_try(reaching, 2);
                 #[cfg(all(test, feature = "experimental"))]
+                hooks::add_try_class(
+                    reaching,
+                    whole_reports.iter().any(|r| r.contacts > 0),
+                    2,
+                    false,
+                );
+                #[cfg(all(test, feature = "experimental"))]
                 {
                     last_refused = None;
                 }
@@ -1277,6 +1284,13 @@ pub fn controlled_step(
                 hooks::add_return_split(returns.0, returns.1, true);
                 #[cfg(all(test, feature = "experimental"))]
                 hooks::add_try(reaching, 0);
+                #[cfg(all(test, feature = "experimental"))]
+                hooks::add_try_class(
+                    reaching,
+                    whole_reports.iter().any(|r| r.contacts > 0),
+                    0,
+                    at_floor,
+                );
                 x.copy_from_slice(&halves.x);
                 solids.copy_from_slice(&halves.solids);
                 v.copy_from_slice(&halves.v);
@@ -1315,6 +1329,13 @@ pub fn controlled_step(
             hooks::add_return_split(returns.0, returns.1, false);
             #[cfg(all(test, feature = "experimental"))]
             hooks::add_try(reaching, 1);
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::add_try_class(
+                reaching,
+                whole_reports.iter().any(|r| r.contacts > 0),
+                1,
+                false,
+            );
             // A second refusal in a row: the next try from the order the two
             // observed (`observed_order`), when asked.
             #[cfg(all(test, feature = "experimental"))]

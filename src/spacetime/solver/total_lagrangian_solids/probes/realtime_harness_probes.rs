@@ -767,3 +767,349 @@ fn vibration_count(sim: &Simulation, k: usize) {
         );
     });
 }
+
+/// One frame's controller counts for the K counts: kept steps, refusals,
+/// steps at the estimator's floor, Newton, and the tries by branch (free,
+/// held, reaching) and outcome (kept, refused on error, refused
+/// unconverged, kept at the floor), `hooks::take_try_classes`.
+fn k_frame_line(sim: &Simulation, frame: usize) -> (u32, String) {
+    let f = sim.total_lagrangian_frame().expect("the path is on");
+    let c = crate::spacetime::total_lagrangian::hooks::take_try_classes();
+    let tries: u32 = c.iter().map(|k| k[0] + k[1] + k[2]).sum();
+    (
+        tries,
+        format!(
+            "frame {frame}: kept {}, refused {}, at floor {}, Newton {}; free {:?}, held {:?}, reaching {:?}",
+            f.steps, f.rejected, f.at_floor, f.newton, c[0], c[1], c[2]
+        ),
+    )
+}
+
+/// Counts only: per frame, the
+/// controller's tries by branch and outcome, on the thrown block of
+/// `tests/total_lagrangian_path.rs` (`a_thrown_block_keeps_its_ledger_closed`:
+/// tolerance 1e-1, 8 x 4 cells, kicked at frame 10) and on the live window's
+/// drop (`examples/cpu/tl_window_lawful.rs`: Plasticine, 2 cells through,
+/// 10 cm, forecast activation, sub-frame handoff, tolerance 1e-2). Frames
+/// with one try or fewer are not printed.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_k3_k5_tries_by_branch() {
+    use glam::DVec2;
+    crate::spacetime::total_lagrangian::hooks::take_try_classes();
+    let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-1));
+    let mut sim = Simulation::empty(config);
+    let elastic = Elastic::ILLUSTRATIVE;
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(
+            &elastic, &config,
+        )))
+        .0;
+    let floor = config.boundary_thickness as f32;
+    let tag = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(8, 4))
+            .at(Vec2::new(20.0, floor + 1.0 + 2.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&elastic, &config),
+    );
+    let mut totals = [0u32; 2];
+    for frame in 1..=50 {
+        if frame == 11 {
+            sim.kick_total_lagrangian_body(tag, DVec2::new(0.3, 0.6));
+        }
+        sim.step();
+        let (tries, line) = k_frame_line(&sim, frame);
+        totals[0] += tries;
+        if tries > 1 {
+            println!("thrown block {line}");
+        }
+    }
+    println!("thrown block: {} tries over 50 frames", totals[0]);
+
+    let (thickness, drop, across) = (0.04f32, 0.10f32, 2i32);
+    let cell = thickness / across as f32;
+    let mut config = SimConfig::earth(10 * across as usize, cell, 1.0 / 60.0);
+    let mut path = TotalLagrangianConfig::new(1e-2);
+    path.settings.forecast_activation = true;
+    config.total_lagrangian = Some(path.with_subframe_handoff());
+    let mut sim = Simulation::empty(config);
+    let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    material.relaxation = Some(record.spectrum);
+    let id = sim.register_material(Box::new(material)).0;
+    let floor = config.boundary_thickness as f32;
+    let _block = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(2 * across, across))
+            .at(Vec2::new(
+                5.0 * across as f32,
+                floor + drop / cell + across as f32 / 2.0,
+            ))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    for frame in 1..=90 {
+        sim.step();
+        let (tries, line) = k_frame_line(&sim, frame);
+        totals[1] += tries;
+        if tries > 1 {
+            println!("window drop {line}");
+        }
+    }
+    println!("window drop: {} tries over 90 frames", totals[1]);
+}
+
+/// The live window's drop (`examples/cpu/tl_window_lawful.rs`): an 8 x 4 cm
+/// block of Plasticine (Crandall 1970, fresh), 2 cells through, dropped
+/// 10 cm, forecast activation and the sub-frame handoff, at `tolerance`.
+fn window_drop(tolerance: f64) -> Simulation {
+    let (thickness, drop, across) = (0.04f32, 0.10f32, 2i32);
+    let cell = thickness / across as f32;
+    let mut config = SimConfig::earth(10 * across as usize, cell, 1.0 / 60.0);
+    let mut path = TotalLagrangianConfig::new(tolerance);
+    path.settings.forecast_activation = true;
+    config.total_lagrangian = Some(path.with_subframe_handoff());
+    let mut sim = Simulation::empty(config);
+    let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    material.relaxation = Some(record.spectrum);
+    let id = sim.register_material(Box::new(material)).0;
+    let floor = config.boundary_thickness as f32;
+    let _block = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(2 * across, across))
+            .at(Vec2::new(
+                5.0 * across as f32,
+                floor + drop / cell + across as f32 / 2.0,
+            ))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    sim
+}
+
+/// The settling of the live window's drop, counts only: (a) every try pair of frames
+/// 13 to 29 against its 64-substep reference (`hooks::set_effectivity`), the
+/// raw rows printed for the class split; (b) the state at frames 30 and 90:
+/// the centroid's height above the floor, the energy, the heat, and the
+/// tries. Tolerance `EMERGE_WINDOW_TOLERANCE` (1e-2 otherwise); the
+/// effectivity is sampled only when `EMERGE_WINDOW_EFFECTIVITY` is set.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_window_settling() {
+    let tolerance = std::env::var("EMERGE_WINDOW_TOLERANCE")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(1e-2);
+    let sample = std::env::var_os("EMERGE_WINDOW_EFFECTIVITY").is_some();
+    let hooks = crate::spacetime::total_lagrangian::hooks::take_effectivity;
+    hooks();
+    let mut sim = window_drop(tolerance);
+    let (cell_m, floor_cells) = (
+        f64::from(sim.config.grid_cell_size),
+        sim.config.boundary_thickness as f64,
+    );
+    let mut tries = 0u32;
+    for frame in 1..=90u32 {
+        let on = sample && (13..=29).contains(&frame);
+        crate::spacetime::total_lagrangian::hooks::set_effectivity(u32::from(on), 0);
+        crate::spacetime::total_lagrangian::hooks::set_effectivity_frame(frame);
+        sim.step();
+        let f = sim.total_lagrangian_frame().expect("the path is on");
+        tries += f.steps + f.rejected;
+        if frame == 30 || frame == 90 {
+            let p = sim.particles();
+            let (mut mass, mut y) = (0.0f64, 0.0f64);
+            for (&m, x) in p.mass.iter().zip(&p.x) {
+                mass += f64::from(m);
+                y += f64::from(m) * f64::from(x.y);
+            }
+            let height = (y / mass - floor_cells) * cell_m;
+            println!(
+                "window settling at {tolerance:e}, frame {frame}: centroid {height:.9e} m above the floor, energy {:.9e} J/m, heat {:.9e} J/m, tries so far {tries}",
+                f.energy, f.heat
+            );
+        }
+    }
+    crate::spacetime::total_lagrangian::hooks::set_effectivity(0, 0);
+    for row in hooks() {
+        println!(
+            "settling row: frame {}, reaching {}, held {}, target {:.6e}, compared {:.6e}, halves_error {:.6e}",
+            row.frame, row.switching, row.held, row.target, row.compared, row.halves_error
+        );
+    }
+}
+
+/// The live window's drop timed frame by frame (a TIMING run: only on a quiet machine): per frame with more than one try,
+/// its wall time, tries, and the path's own profile (`TotalLagrangianFrame::timing`).
+#[test]
+#[ignore = "timing probe: run alone on a quiet machine with --ignored --nocapture"]
+fn probe_window_drop_timing() {
+    let mut sim = window_drop(1e-2);
+    let mut total = 0.0f64;
+    for frame in 1..=30u32 {
+        let clock = std::time::Instant::now();
+        sim.step();
+        let wall = clock.elapsed().as_secs_f64();
+        total += wall;
+        let f = sim.total_lagrangian_frame().expect("the path is on");
+        let tries = f.steps + f.rejected;
+        if tries > 1 {
+            println!(
+                "window timing frame {frame}: wall {:.1} ms, tries {tries}, {:.2} ms per try, Newton {}, GMRES {}; profile {:?}",
+                wall * 1e3,
+                wall * 1e3 / f64::from(tries),
+                f.newton,
+                f.gmres,
+                f.timing
+            );
+        }
+    }
+    println!("window timing: 30 frames in {:.1} ms", total * 1e3);
+}
+
+/// The internal force's evaluations of the live window's drop by caller
+/// (`hooks::take_evaluations`), per frame with more than one try, against
+/// the frame's own count (`Timing::internal_evaluations`): counts only.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_window_evaluations() {
+    crate::spacetime::total_lagrangian::hooks::take_evaluations();
+    let mut sim = window_drop(1e-2);
+    for frame in 1..=30u32 {
+        sim.step();
+        let e = crate::spacetime::total_lagrangian::hooks::take_evaluations();
+        let f = sim.total_lagrangian_frame().expect("the path is on");
+        let tries = f.steps + f.rejected;
+        if tries > 1 {
+            println!(
+                "window evaluations frame {frame}: tries {tries}, total {} (counted {}), start {}, scale {}, starts compared {}, line search full {}, backtracked {}",
+                f.timing.internal_evaluations,
+                e.iter().sum::<u64>(),
+                e[0],
+                e[1],
+                e[2],
+                e[3],
+                e[4]
+            );
+        }
+    }
+}
+
+/// A fingerprint of every frame's particle positions and velocities (their
+/// bits) and the frame's energy, folded over the frames: two runs that agree
+/// bit for bit print the same number.
+fn fold_frame(hash: &mut u64, sim: &Simulation) {
+    let mut mix = |bits: u64| {
+        *hash ^= bits;
+        *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
+    };
+    let p = sim.particles();
+    for (x, v) in p.x.iter().zip(&p.v) {
+        for value in [x.x, x.y, v.x, v.y] {
+            mix(u64::from(value.to_bits()));
+        }
+    }
+    let f = sim.total_lagrangian_frame().expect("the path is on");
+    mix(f.energy.to_bits());
+    mix(f.heat.to_bits());
+}
+
+/// The state fingerprints of the live window's drop (30 frames), the thrown
+/// block (50 frames, kicked at 11) and the two equal bars (20 frames at
+/// 1e-2), with the internal force evaluations each took: the identity check
+/// of a bit-identical lever (run with and without its knob). Counts only.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_state_fingerprints() {
+    use glam::DVec2;
+    let basis = 0xcbf2_9ce4_8422_2325u64;
+    let mut hash = basis;
+    let mut evaluations = 0u64;
+    let mut sim = window_drop(1e-2);
+    for _ in 0..30 {
+        sim.step();
+        evaluations += sim
+            .total_lagrangian_frame()
+            .expect("on")
+            .timing
+            .internal_evaluations;
+        fold_frame(&mut hash, &sim);
+    }
+    println!("fingerprint window drop: {hash:016x}, internal evaluations {evaluations}");
+
+    let (mut hash, mut evaluations) = (basis, 0u64);
+    let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-1));
+    let mut sim = Simulation::empty(config);
+    let elastic = Elastic::ILLUSTRATIVE;
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(
+            &elastic, &config,
+        )))
+        .0;
+    let floor = config.boundary_thickness as f32;
+    let tag = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(8, 4))
+            .at(Vec2::new(20.0, floor + 3.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&elastic, &config),
+    );
+    for frame in 1..=50 {
+        if frame == 11 {
+            sim.kick_total_lagrangian_body(tag, DVec2::new(0.3, 0.6));
+        }
+        sim.step();
+        evaluations += sim
+            .total_lagrangian_frame()
+            .expect("on")
+            .timing
+            .internal_evaluations;
+        fold_frame(&mut hash, &sim);
+    }
+    println!("fingerprint thrown block: {hash:016x}, internal evaluations {evaluations}");
+
+    let (mut hash, mut evaluations) = (basis, 0u64);
+    let mut config = SimConfig::earth(80, 0.01, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+    let mut sim = Simulation::empty(config);
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(
+            &elastic, &config,
+        )))
+        .0;
+    let floor = config.boundary_thickness as f32;
+    let bar = |x: f32| {
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(24, 2))
+            .at(Vec2::new(x, floor + 1.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&elastic, &config)
+    };
+    let striker = sim.add_body(bar(20.0));
+    let _struck = sim.add_body(bar(50.0));
+    let tags: Vec<u32> = sim.particles().user_tag.clone();
+    for (v, &t) in sim.particles_mut().v.iter_mut().zip(&tags) {
+        if t == striker {
+            *v = Vec2::new(25.0, 0.0);
+        }
+    }
+    for _ in 0..20 {
+        sim.step();
+        evaluations += sim
+            .total_lagrangian_frame()
+            .expect("on")
+            .timing
+            .internal_evaluations;
+        fold_frame(&mut hash, &sim);
+    }
+    println!("fingerprint equal bars: {hash:016x}, internal evaluations {evaluations}");
+}

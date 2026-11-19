@@ -895,3 +895,36 @@ pub(crate) fn take_rows_check() -> RowsCheck {
         .take()
         .unwrap_or_default()
 }
+
+/// The tries split by branch for the K counts: free (no point beyond a
+/// wall, no contact held), held (a contact held, no point beyond a wall),
+/// reaching (a point beyond a wall at a try's end); each kept, rejected on
+/// its error, rejected unconverged, and kept at the estimator's floor.
+static TRY_CLASSES: std::sync::Mutex<[[u32; 4]; 3]> = std::sync::Mutex::new([[0; 4]; 3]);
+
+pub(super) fn add_try_class(reaching: bool, held: bool, outcome: usize, at_floor: bool) {
+    let class = if reaching { 2 } else { usize::from(held) };
+    let mut counts = TRY_CLASSES.lock().expect("try classes lock");
+    counts[class][outcome] += 1;
+    if at_floor {
+        counts[class][3] += 1;
+    }
+}
+
+pub(crate) fn take_try_classes() -> [[u32; 4]; 3] {
+    std::mem::take(&mut *TRY_CLASSES.lock().expect("try classes lock"))
+}
+
+/// The internal force's evaluations by caller (`solve`), for the cost
+/// counts: 0 the start's residual, 1 the scale's force at zero, 2 the
+/// starts compared (zero and the linear start), 3 a line-search trial at
+/// the full step, 4 a backtracked trial.
+static EVALUATIONS: std::sync::Mutex<[u64; 5]> = std::sync::Mutex::new([0; 5]);
+
+pub(super) fn add_evaluation(kind: usize) {
+    EVALUATIONS.lock().expect("evaluations lock")[kind] += 1;
+}
+
+pub(crate) fn take_evaluations() -> [u64; 5] {
+    std::mem::take(&mut *EVALUATIONS.lock().expect("evaluations lock"))
+}

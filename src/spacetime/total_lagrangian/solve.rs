@@ -184,7 +184,18 @@ pub(crate) struct StartParts {
     internal: f64,
     floor: f64,
     force_round_off: f64,
+    /// The internal forces the first pass evaluated before its Newton (at
+    /// the start `dt v_n` and at zero, `KeptForce`): the same inputs in
+    /// every pass of the piece, so the later passes read them instead of
+    /// evaluating them again, bit for bit.
+    forces: Vec<KeptForce>,
 }
+
+/// An internal force kept with its iterate: the iterate, the force, and
+/// each point's first Piola stress, `F_n+1` and the law's stress when the
+/// evaluation recorded them (`solve`'s `last_stresses`), restored on a hit
+/// so a linearisation at that iterate reads them as after an evaluation.
+type KeptForce = (Vec<f64>, Vec<f64>, Option<Vec<(DMat2, DMat2, DMat2)>>);
 
 impl Factors {
     /// Takes in `other`'s Jacobian factors, keeping the `JACOBIAN_FACTORS`
@@ -512,7 +523,7 @@ pub(crate) fn solve(
     // The iterate and, per point, the first Piola stress, `F_n+1` and the law's stress.
     type Kept = Option<(Vec<f64>, Vec<(DMat2, DMat2, DMat2)>)>;
     let last_stresses: std::cell::RefCell<Kept> = std::cell::RefCell::new(None);
-    let internal = |u: &[f64]| -> Vec<f64> {
+    let evaluate_internal = |u: &[f64]| -> Vec<f64> {
         evaluations.set(evaluations.get() + 1);
         #[cfg(all(test, feature = "experimental"))]
         if super::residual_split::on() && lagrangian {
@@ -639,6 +650,47 @@ pub(crate) fn solve(
             }
         });
         *last_stresses.borrow_mut() = Some((u.to_vec(), firsts));
+        force
+    };
+    // The piece's start forces (`StartParts::forces`): read when the
+    // iterate matches bit for bit, filled by the first pass until its start
+    // parts are kept. A probe that samples every evaluation turns it off,
+    // and `EMERGE_PROBE_NO_START_FORCES` (test builds) for the identity check.
+    let kept_forces: std::cell::RefCell<Vec<KeptForce>> = std::cell::RefCell::new(
+        reused
+            .as_ref()
+            .map_or_else(Vec::new, |kept| kept.forces.clone()),
+    );
+    let collecting = Cell::new(reused.is_none());
+    #[cfg(all(test, feature = "experimental"))]
+    let keeping =
+        !super::residual_split::on() && std::env::var_os("EMERGE_PROBE_NO_START_FORCES").is_none();
+    #[cfg(not(all(test, feature = "experimental")))]
+    let keeping = true;
+    let same = |a: &[f64], b: &[f64]| {
+        a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+    };
+    let internal = |u: &[f64]| -> Vec<f64> {
+        if keeping
+            && let Some((_, force, points)) =
+                kept_forces.borrow().iter().find(|kept| same(&kept.0, u))
+        {
+            if let Some(points) = points {
+                *last_stresses.borrow_mut() = Some((u.to_vec(), points.clone()));
+            }
+            return force.clone();
+        }
+        let force = evaluate_internal(u);
+        if keeping && collecting.get() {
+            let points = last_stresses
+                .borrow()
+                .as_ref()
+                .filter(|(at, _)| same(at, u))
+                .map(|(_, points)| points.clone());
+            kept_forces
+                .borrow_mut()
+                .push((u.to_vec(), force.clone(), points));
+        }
         force
     };
     // The walls' push on the particles held on their planes (`step`),
@@ -955,6 +1007,8 @@ pub(crate) fn solve(
     };
     report.timing.factorizations = factorizations;
     let mut r = residual(&u);
+    #[cfg(all(test, feature = "experimental"))]
+    hooks::add_evaluation(0);
     // The residual's scale: the forces of the step's own physics, its
     // inertia, its weight and the stress it starts with. Not the residual
     // of a start: a free flight far from the solution made that scale so
@@ -963,7 +1017,11 @@ pub(crate) fn solve(
     // falling 86 percent in that one step).
     let internal_start = match &reused {
         Some(kept) => kept.internal,
-        None => largest(&internal(&vec![0.0; grid.len])),
+        None => {
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::add_evaluation(1);
+            largest(&internal(&vec![0.0; grid.len]))
+        }
     };
     let scale = (inertia / dt * inertial)
         .max(largest(&external))
@@ -1011,8 +1069,10 @@ pub(crate) fn solve(
             internal: internal_start,
             floor,
             force_round_off,
+            forces: kept_forces.borrow().clone(),
         }));
     }
+    collecting.set(false);
     // Two starts, the better one kept, after Gast et al. 2015 (section 3.1,
     // "we compute both initial guesses and choose the one which produces
     // the smaller value of E"). Adapted: their second start is the
@@ -1023,6 +1083,8 @@ pub(crate) fn solve(
     // the solution far behind once the step is several periods of the
     // body's vibration long.
     let zero = vec![0.0; grid.len];
+    #[cfg(all(test, feature = "experimental"))]
+    hooks::add_evaluation(2);
     let linear: Vec<f64> = band
         .solve(&residual(&zero))
         .iter()
@@ -1032,6 +1094,8 @@ pub(crate) fn solve(
     #[cfg(all(test, feature = "experimental"))]
     let starts = (admissible(&u), admissible(&linear));
     if admissible(&linear) {
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::add_evaluation(2);
         let r_linear = residual(&linear);
         if !admissible(&u) || largest(&r_linear) < largest(&r) {
             (u, r) = (linear, r_linear);
@@ -1783,6 +1847,8 @@ pub(crate) fn solve(
             while t >= SHORTEST_STEP {
                 let trial: Vec<f64> = u.iter().zip(&delta).map(|(a, b)| a + t * b).collect();
                 if admissible(&trial) {
+                    #[cfg(all(test, feature = "experimental"))]
+                    hooks::add_evaluation(if t == 1.0 { 3 } else { 4 });
                     let rt = residual(&trial);
                     // A NaN merit fails the comparison and backtracks.
                     if merit(&rt) <= merit_now + ARMIJO_C1 * t * slope {
