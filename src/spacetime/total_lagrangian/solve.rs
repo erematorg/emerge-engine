@@ -205,6 +205,68 @@ pub(crate) struct StartParts {
 type KeptForce = (Vec<f64>, Vec<f64>, Option<Vec<(DMat2, DMat2, DMat2)>>);
 
 impl Factors {
+    /// The Jacobian factor a solve with inertia coefficient `coefficient`
+    /// and held `springs` preconditions with, moved to the front and
+    /// stamped with the clock: this system's own if kept, else the nearest
+    /// kept one of the same springs within `rho = 4` in the coefficient
+    /// (the bound derived at `solve`'s call), else `build`'s, kept first and
+    /// the oldest dropped past `JACOBIAN_FACTORS`. Returns whether it was
+    /// built. The one definition of the selection.
+    pub(crate) fn select(
+        &mut self,
+        coefficient: f64,
+        springs: Vec<Spring>,
+        build: impl FnOnce(&[Spring]) -> Band,
+    ) -> bool {
+        let exact = self
+            .jacobian
+            .iter()
+            .position(|(c, held, _, _)| *c == coefficient && *held == springs);
+        let near = || {
+            self.jacobian
+                .iter()
+                .enumerate()
+                .filter(|(_, (_, held, _, _))| *held == springs)
+                .map(|(i, (c, _, _, _))| (i, (c / coefficient).max(coefficient / c)))
+                .filter(|&(_, ratio)| ratio <= 4.0 * (1.0 + 4.0 * f64::EPSILON))
+                .min_by(|a, b| a.1.total_cmp(&b.1))
+                .map(|(i, _)| i)
+        };
+        let built = match exact.or_else(near) {
+            Some(0) => false,
+            Some(found) => {
+                let entry = self.jacobian.remove(found);
+                self.jacobian.insert(0, entry);
+                false
+            }
+            None => {
+                #[cfg(all(test, feature = "experimental"))]
+                if hooks::control_trace() {
+                    let same_springs = self.jacobian.iter().any(|(_, b, _, _)| *b == springs);
+                    let same_coefficient =
+                        self.jacobian.iter().any(|(c, _, _, _)| *c == coefficient);
+                    let nearest = self
+                        .jacobian
+                        .iter()
+                        .map(|(c, _, _, _)| (c / coefficient).max(coefficient / c))
+                        .fold(f64::INFINITY, f64::min);
+                    println!(
+                        "  factor: coefficient {coefficient:.6e} (seen {same_coefficient}), springs {} (seen {same_springs}), kept {}, nearest kept ratio {nearest:.3e}",
+                        springs.len(),
+                        self.jacobian.len()
+                    );
+                }
+                let band = build(&springs);
+                self.jacobian.insert(0, (coefficient, springs, band, 0));
+                self.jacobian.truncate(JACOBIAN_FACTORS);
+                true
+            }
+        };
+        self.clock += 1;
+        self.jacobian[0].3 = self.clock;
+        built
+    }
+
     /// Keeps a pass's solution with the piece's start parts, for a later
     /// pass's start (`StartParts::previous`).
     pub(crate) fn keep_pass_solution(&mut self, u: &[f64]) {
@@ -951,56 +1013,14 @@ pub(crate) fn solve(
     #[cfg(all(test, feature = "experimental"))]
     let exact_candidate = hooks::gmres_replay()
         .then(|| grid.approximate_jacobian((mass, v0, solids), eps, coefficient, &springs));
-    let exact = factors
-        .jacobian
-        .iter()
-        .position(|(c, built, _, _)| *c == coefficient && *built == springs);
-    let near = || {
-        factors
-            .jacobian
-            .iter()
-            .enumerate()
-            .filter(|(_, (_, built, _, _))| *built == springs)
-            .map(|(i, (c, _, _, _))| (i, (c / coefficient).max(coefficient / c)))
-            .filter(|&(_, ratio)| ratio <= 4.0 * (1.0 + 4.0 * f64::EPSILON))
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
-    };
-    match exact.or_else(near) {
-        Some(0) => {}
-        Some(found) => {
-            let entry = factors.jacobian.remove(found);
-            factors.jacobian.insert(0, entry);
-        }
-        None => {
-            #[cfg(all(test, feature = "experimental"))]
-            if hooks::control_trace() {
-                let same_springs = factors.jacobian.iter().any(|(_, b, _, _)| *b == springs);
-                let same_coefficient = factors
-                    .jacobian
-                    .iter()
-                    .any(|(c, _, _, _)| *c == coefficient);
-                let nearest = factors
-                    .jacobian
-                    .iter()
-                    .map(|(c, _, _, _)| (c / coefficient).max(coefficient / c))
-                    .fold(f64::INFINITY, f64::min);
-                println!(
-                    "  factor: coefficient {coefficient:.6e} (seen {same_coefficient}), springs {} (seen {same_springs}), kept {}, nearest kept ratio {nearest:.3e}",
-                    springs.len(),
-                    factors.jacobian.len()
-                );
-            }
-            let band = grid.approximate_jacobian((mass, v0, solids), eps, coefficient, &springs);
-            #[cfg(all(test, feature = "experimental"))]
-            hooks::record_factor(coefficient);
-            factorizations += 1;
-            factors.jacobian.insert(0, (coefficient, springs, band, 0));
-            factors.jacobian.truncate(JACOBIAN_FACTORS);
-        }
+    let built = factors.select(coefficient, springs, |springs| {
+        grid.approximate_jacobian((mass, v0, solids), eps, coefficient, springs)
+    });
+    if built {
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::record_factor(coefficient);
+        factorizations += 1;
     }
-    factors.clock += 1;
-    factors.jacobian[0].3 = factors.clock;
     let band = &factors.jacobian[0].2;
     #[cfg(all(test, feature = "experimental"))]
     let exact_band = exact_candidate.filter(|_| factors.jacobian[0].0 != coefficient);
