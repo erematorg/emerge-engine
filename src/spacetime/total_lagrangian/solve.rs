@@ -204,6 +204,11 @@ pub(crate) struct StartParts {
     /// when its Newton ended on an evaluation: a later pass starting there
     /// reads it instead of evaluating it again, bit for bit.
     previous_force: Option<KeptForce>,
+    /// The particles' linearisation the last pass made last, at its
+    /// solution when the multipliers' responses linearised there: a later
+    /// pass starting there reads it instead of linearising again, bit for
+    /// bit (`linearised_at`).
+    previous_linear: Option<(Vec<f64>, Vec<Linearised>)>,
 }
 
 /// An internal force kept with its iterate: the iterate, the force, and
@@ -1169,6 +1174,7 @@ pub(crate) fn solve(
             forces: kept_forces.borrow().clone(),
             previous: None,
             previous_force: None,
+            previous_linear: None,
         }));
     }
     collecting.set(false);
@@ -1468,14 +1474,29 @@ pub(crate) fn solve(
     #[cfg(not(all(test, feature = "experimental")))]
     let exact = true;
     let (linearise_clock, push_clock) = (Cell::new(0.0), Cell::new(0.0));
+    let kept_linear = reused
+        .as_ref()
+        .and_then(|kept| kept.previous_linear.clone());
+    let last_linear: std::cell::RefCell<Option<(Vec<f64>, Vec<Linearised>)>> =
+        std::cell::RefCell::new(None);
     // Each particle's linearisation at `u`, once per Newton iterate; `None`
     // when the product is taken by differences.
     let linearised_at = |u: &[f64]| -> Option<Vec<Linearised>> {
         if !exact {
             return None;
         }
+        // The last pass's last linearisation, at this very iterate (bit for
+        // bit): the same values, read (`StartParts::previous_linear`).
+        if keeping
+            && let Some((at, lin)) = kept_linear.as_ref()
+            && same(at, u)
+        {
+            return Some(lin.clone());
+        }
         #[cfg(all(test, feature = "experimental"))]
         hooks::add_part(5, 1.0);
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::record_linearise_input(u);
         let start = Instant::now();
         let unit = [
             DMat2::from_cols(DVec2::X, DVec2::ZERO),
@@ -1489,7 +1510,7 @@ pub(crate) fn solve(
             (at.len() == u.len() && at.iter().zip(u).all(|(a, b)| a.to_bits() == b.to_bits()))
                 .then_some(points)
         });
-        let out = (0..n)
+        let out: Vec<Linearised> = (0..n)
             .into_par_iter()
             .map(|p| {
                 if v0[p] <= 0.0 {
@@ -1538,6 +1559,9 @@ pub(crate) fn solve(
             })
             .collect();
         timed(&linearise_clock, start);
+        if keeping {
+            *last_linear.borrow_mut() = Some((u.to_vec(), out.clone()));
+        }
         Some(out)
     };
     // The internal force's derivative along `d` from the linearisations:
@@ -2232,6 +2256,12 @@ pub(crate) fn solve(
             .filter(|(kept_at, _)| same(kept_at, &u))
             .map(|(_, points)| points.clone());
         parts.previous_force = Some((at, force, points));
+    }
+    if let (Some(Some(parts)), Some((at, lin))) =
+        (factors.start.as_mut(), last_linear.borrow_mut().take())
+        && same(&at, &u)
+    {
+        parts.previous_linear = Some((at, lin));
     }
     Solution {
         u,

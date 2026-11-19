@@ -929,7 +929,9 @@ fn probe_window_settling() {
         sim.step();
         let f = sim.total_lagrangian_frame().expect("the path is on");
         tries += f.steps + f.rejected;
-        if frame == 30 || frame == 90 {
+        // `EMERGE_WINDOW_EVERY_FRAME`: every frame's line, to find where two
+        // tolerances part.
+        if frame == 30 || frame == 90 || std::env::var_os("EMERGE_WINDOW_EVERY_FRAME").is_some() {
             let p = sim.particles();
             let (mut mass, mut y) = (0.0f64, 0.0f64);
             for (&m, x) in p.mass.iter().zip(&p.x) {
@@ -938,8 +940,15 @@ fn probe_window_settling() {
             }
             let height = (y / mass - floor_cells) * cell_m;
             println!(
-                "window settling at {tolerance:e}, frame {frame}: centroid {height:.9e} m above the floor, energy {:.9e} J/m, heat {:.9e} J/m, tries so far {tries}",
-                f.energy, f.heat
+                "window settling at {tolerance:e}, frame {frame}: centroid {height:.9e} m above the floor, energy {:.9e} J/m, heat {:.9e} J/m, tries so far {tries}; parts kinetic {:.6e} stored {:.6e} gravity {:.6e}; plastic {:.3e} relaxation {:.3e} contact work {:.3e}",
+                f.energy,
+                f.heat,
+                f.parts[0],
+                f.parts[1],
+                f.parts[2],
+                f.plastic_work,
+                f.relaxation_heat,
+                f.contact_work
             );
         }
     }
@@ -1504,6 +1513,11 @@ fn probe_internal_repeats() {
             &format!("window drop frame {frame}"),
             hooks::take_internal_repeats(),
         );
+        let l = hooks::take_linearise_repeats();
+        println!(
+            "linearisations window drop frame {frame}: {}, repeated in the same solve {}, repeated from another solve {} (as the solve's first linearisation {}, later {})",
+            l[0], l[1], l[2], l[3], l[4]
+        );
         println!(
             "repeats window drop frame {frame} by (first piece, repeating piece): {:?}",
             hooks::take_repeated_pieces()
@@ -1605,4 +1619,130 @@ fn probe_reused_halves() {
         sim.step();
     }
     print("two blocks 1e-2");
+}
+
+/// Count-only: the tries by branch (`hooks::take_try_classes`: free, held,
+/// reaching; each kept, refused on its error, refused unconverged, kept at
+/// the floor) on the window drop at 1e-2 and 1e-3 and the thrown block, to
+/// see where the refusals sit.
+#[test]
+#[ignore = "probe: refusals by branch, counts"]
+fn probe_refusals_by_branch() {
+    use crate::spacetime::total_lagrangian::hooks;
+    use glam::DVec2;
+    let print = |scene: &str| {
+        let c = hooks::take_try_classes();
+        for (name, row) in ["free", "held", "reaching"].iter().zip(c) {
+            println!(
+                "refusals {scene} {name}: kept {}, refused on error {}, refused unconverged {}, kept at floor {}",
+                row[0], row[1], row[2], row[3]
+            );
+        }
+    };
+    hooks::take_try_classes();
+    for tolerance in [1e-2, 1e-3] {
+        let mut sim = window_drop(tolerance);
+        for _ in 0..90 {
+            sim.step();
+        }
+        print(&format!("window {tolerance:e}"));
+    }
+    let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+    let mut sim = Simulation::empty(config);
+    let elastic = Elastic::ILLUSTRATIVE;
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(
+            &elastic, &config,
+        )))
+        .0;
+    let floor = config.boundary_thickness as f32;
+    let tag = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(8, 4))
+            .at(Vec2::new(20.0, floor + 3.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&elastic, &config),
+    );
+    for frame in 1..=50 {
+        if frame == 11 {
+            sim.kick_total_lagrangian_body(tag, DVec2::new(0.3, 0.6));
+        }
+        sim.step();
+    }
+    print("thrown block 1e-2");
+}
+
+/// Count-only: every try of the window drop (90 frames, at 1e-2 and 1e-3)
+/// written to `EMERGE_ANATOMY_OUT` (default the working directory's
+/// `anatomy_<tolerance>.csv`), for the held refusals' anatomy: `dt,
+/// error_over_goal, rows, rest, order, unclamped, held, reaching, outcome`.
+#[test]
+#[ignore = "probe: held refusals' anatomy, writes CSV"]
+fn probe_held_anatomy() {
+    use crate::spacetime::total_lagrangian::hooks;
+    use std::io::Write;
+    let dir = std::env::var("EMERGE_ANATOMY_OUT").unwrap_or_else(|_| ".".into());
+    for tolerance in [1e-2, 1e-3] {
+        hooks::set_anatomy(true);
+        let mut sim = window_drop(tolerance);
+        for _ in 0..90 {
+            sim.step();
+        }
+        let rows = hooks::take_anatomy();
+        hooks::set_anatomy(false);
+        let path = format!("{dir}/anatomy_{tolerance:e}.csv");
+        let mut out = std::fs::File::create(&path).expect("anatomy file");
+        writeln!(
+            out,
+            "dt,error_over_goal,rows,rest,order,unclamped,held,reaching,outcome"
+        )
+        .expect("write");
+        for r in &rows {
+            let line: Vec<String> = r.iter().map(|x| format!("{x:e}")).collect();
+            writeln!(out, "{}", line.join(",")).expect("write");
+        }
+        println!(
+            "anatomy window {tolerance:e}: {} tries written to {path}",
+            rows.len()
+        );
+    }
+}
+
+/// Count-only: the window's kept pairs classed reaching, per tolerance
+/// (`EMERGE_REACHING_TOLERANCES`, comma separated): how many, how many with
+/// no point free and approaching at the start, their deepest point beyond a
+/// wall at the kept end and their kinetic part against the target.
+#[test]
+#[ignore = "probe: kept reaching pairs on the window, counts"]
+fn probe_kept_reaching() {
+    use crate::spacetime::total_lagrangian::hooks;
+    let tolerances: Vec<f64> = std::env::var("EMERGE_REACHING_TOLERANCES")
+        .unwrap_or_else(|_| "1e-2,1e-3".into())
+        .split(',')
+        .filter_map(|t| t.trim().parse().ok())
+        .collect();
+    for tolerance in tolerances {
+        hooks::take_kept_reaching();
+        let mut sim = window_drop(tolerance);
+        for _ in 0..90 {
+            sim.step();
+        }
+        let rows = hooks::take_kept_reaching();
+        let unexplained: Vec<&[f64; 6]> = rows.iter().filter(|r| r[4] == 0.0).collect();
+        let deepest = |v: &[&[f64; 6]]| v.iter().map(|r| r[1]).fold(0.0f64, f64::max);
+        let kinetic = |v: &[&[f64; 6]]| v.iter().map(|r| r[2]).fold(0.0f64, f64::max);
+        let all: Vec<&[f64; 6]> = rows.iter().collect();
+        println!(
+            "kept reaching {tolerance:e}: {} pairs (deepest {:.3e} m, kinetic/target max {:.3e}); with no point approaching at the start {} (deepest {:.3e} m, kinetic/target max {:.3e}, longest dt {:.3e} s)",
+            rows.len(),
+            deepest(&all),
+            kinetic(&all),
+            unexplained.len(),
+            deepest(&unexplained),
+            kinetic(&unexplained),
+            unexplained.iter().map(|r| r[0]).fold(0.0f64, f64::max)
+        );
+    }
 }

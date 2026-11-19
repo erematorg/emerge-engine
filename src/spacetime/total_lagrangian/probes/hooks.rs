@@ -903,6 +903,12 @@ pub(crate) fn take_rows_check() -> RowsCheck {
 static TRY_CLASSES: std::sync::Mutex<[[u32; 4]; 3]> = std::sync::Mutex::new([[0; 4]; 3]);
 
 pub(super) fn add_try_class(reaching: bool, held: bool, outcome: usize, at_floor: bool) {
+    if let Some(records) = ANATOMY.lock().expect("anatomy lock").as_mut()
+        && let Some(last) = records.last_mut()
+        && last[8].is_nan()
+    {
+        last[8] = outcome as f64;
+    }
     let class = if reaching { 2 } else { usize::from(held) };
     let mut counts = TRY_CLASSES.lock().expect("try classes lock");
     counts[class][outcome] += 1;
@@ -1222,6 +1228,7 @@ pub(super) fn start_solve_inputs(
     fold_solve_repeats();
     PIECE.with(|p| p.set((p.get().0, None)));
     let id = SOLVE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    LINEARISE_IN_SOLVE.with(|c| c.set(0));
     SOLVE_INPUTS.with(|s| s.set((id, h.finish())));
 }
 
@@ -1308,4 +1315,95 @@ pub(super) fn record_reuse_check((state, systems): (bool, bool)) {
 /// exact replays, guard fallbacks).
 pub(crate) fn take_reused() -> [u64; 6] {
     std::mem::take(&mut *REUSED.lock().expect("reused lock"))
+}
+
+/// The held refusals' anatomy (`step_control`): per try, when on, `[dt,
+/// error / goal, rows / goal^2, rest / (divisor^2 goal^2), order, unclamped
+/// deadbeat ratio, held, reaching, outcome]` (outcome 0 kept, 1 refused on
+/// its error, 2 refused unconverged; set by `add_try_class`).
+static ANATOMY: std::sync::Mutex<Option<Vec<[f64; 9]>>> = std::sync::Mutex::new(None);
+
+pub(crate) fn set_anatomy(on: bool) {
+    *ANATOMY.lock().expect("anatomy lock") = on.then(Vec::new);
+}
+
+pub(super) fn anatomy_try(fields: [f64; 8]) {
+    if let Some(records) = ANATOMY.lock().expect("anatomy lock").as_mut() {
+        let mut row = [f64::NAN; 9];
+        row[..8].copy_from_slice(&fields);
+        records.push(row);
+    }
+}
+
+pub(crate) fn take_anatomy() -> Vec<[f64; 9]> {
+    ANATOMY
+        .lock()
+        .expect("anatomy lock")
+        .replace(Vec::new())
+        .unwrap_or_default()
+}
+
+/// The kept pairs classed reaching (`step_control`): `[dt, deepest point
+/// beyond a wall at the kept end, kinetic part / target, elastic part /
+/// target, a point free and approaching at the start, a point beyond at the
+/// start]`.
+static KEPT_REACHING: std::sync::Mutex<Vec<[f64; 6]>> = std::sync::Mutex::new(Vec::new());
+
+pub(super) fn kept_reaching(row: [f64; 6]) {
+    KEPT_REACHING.lock().expect("kept reaching lock").push(row);
+}
+
+pub(crate) fn take_kept_reaching() -> Vec<[f64; 6]> {
+    std::mem::take(&mut *KEPT_REACHING.lock().expect("kept reaching lock"))
+}
+
+/// The linearisations' inputs hashed bit for bit as `record_internal_input`
+/// hashes the force's (the solve's start, `dt`, mode, and `u`): counts of
+/// linearisations, repeats within a solve, repeats from another solve.
+static LINEARISE_SEEN: std::sync::Mutex<Option<std::collections::HashMap<u64, u64>>> =
+    std::sync::Mutex::new(None);
+static LINEARISE_REPEATS: std::sync::Mutex<[u64; 5]> = std::sync::Mutex::new([0; 5]);
+
+thread_local! {
+    /// This solve's linearisations so far (`start_solve_inputs` resets it).
+    static LINEARISE_IN_SOLVE: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
+pub(super) fn record_linearise_input(u: &[f64]) {
+    use std::hash::{Hash, Hasher};
+    let (id, context) = SOLVE_INPUTS.with(std::cell::Cell::get);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    context.hash(&mut h);
+    for e in u {
+        e.to_bits().hash(&mut h);
+    }
+    let key = h.finish();
+    let first_in_solve = LINEARISE_IN_SOLVE.with(|c| {
+        let n = c.get();
+        c.set(n + 1);
+        n == 0
+    });
+    let mut seen = LINEARISE_SEEN.lock().expect("linearise lock");
+    let mut counts = LINEARISE_REPEATS.lock().expect("linearise repeats lock");
+    counts[0] += 1;
+    match seen.get_or_insert_with(Default::default).entry(key) {
+        std::collections::hash_map::Entry::Occupied(first) => {
+            if *first.get() == id {
+                counts[1] += 1;
+            } else {
+                counts[2] += 1;
+                // [3]: the repeat is the solve's first linearisation (its
+                // start iterate); [4]: a later one.
+                counts[if first_in_solve { 3 } else { 4 }] += 1;
+            }
+        }
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert(id);
+        }
+    }
+}
+
+pub(crate) fn take_linearise_repeats() -> [u64; 5] {
+    *LINEARISE_SEEN.lock().expect("linearise lock") = None;
+    std::mem::take(&mut *LINEARISE_REPEATS.lock().expect("linearise repeats lock"))
 }

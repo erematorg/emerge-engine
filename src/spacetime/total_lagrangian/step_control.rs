@@ -1268,7 +1268,7 @@ pub fn controlled_step(
             // unchanged.
             let goal = (control.safety * target).max(f64::MIN_POSITIVE);
             // Eqs. 64 and 66.
-            let ratio = if reaching_or_asked || rows_energy <= 0.0 || error.is_infinite() {
+            let unclamped = if reaching_or_asked || rows_energy <= 0.0 || error.is_infinite() {
                 (1.0 / relative.max(f64::MIN_POSITIVE)).powf(1.0 / (order + 1.0))
             } else {
                 summed_order_step(
@@ -1277,14 +1277,28 @@ pub fn controlled_step(
                     order + 1.0,
                 )
                 .sqrt()
-            }
-            .clamp(0.5, 5.0);
+            };
+            let ratio = unclamped.clamp(0.5, 5.0);
             // Refused by the contact's scale, the retry takes that scale.
             let next = match longest {
                 Some(limit) if dt > limit => limit.max(floor),
                 _ => (ratio * dt).clamp(floor, control.largest),
             };
             let at_floor = error > target && dt <= floor;
+            // The held refusals' anatomy (`hooks::anatomy_try`): this try's
+            // step, estimate and model parts against the goal; its outcome is
+            // attached where the try is classed (`hooks::add_try_class`).
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::anatomy_try([
+                dt,
+                error / goal,
+                rows_energy / (goal * goal),
+                rest_part / (divisor * divisor * goal * goal),
+                order,
+                unclamped,
+                f64::from(u8::from(whole_reports.iter().any(|r| r.contacts > 0))),
+                f64::from(u8::from(reaching)),
+            ]);
             #[cfg(all(test, feature = "experimental"))]
             if std::env::var_os("EMERGE_PROBE_CONTROL_TRACE").is_some() || hooks::control_trace() {
                 // `EMERGE_PROBE_CONTROL_SWITCH`, a measurement: the points
@@ -1505,6 +1519,37 @@ pub fn controlled_step(
                         .filter(|r| !r.converged && !r.stagnated)
                         .count(),
                 );
+                // The kept pairs' contract reading (`hooks::kept_reaching`):
+                // the deepest point beyond a wall at the kept end, and whether
+                // some point was free at the start and reaching a wall over
+                // the step at its start velocity (an impact inside the step).
+                #[cfg(all(test, feature = "experimental"))]
+                if reaching {
+                    let depth = |x: &[DVec2]| {
+                        x.iter()
+                            .flat_map(|q| {
+                                set.planes
+                                    .iter()
+                                    .map(move |p| -(p.inward * (q[p.axis] - p.after(dt).at)))
+                            })
+                            .fold(0.0f64, f64::max)
+                    };
+                    let approaching = start.x.iter().zip(&start.v).any(|(q, w)| {
+                        set.planes.iter().any(|p| {
+                            let gap = p.inward * (q[p.axis] - p.at);
+                            let reach = p.inward * (w[p.axis] - p.speed) * dt;
+                            gap > 0.0 && gap + reach < 0.0
+                        })
+                    });
+                    hooks::kept_reaching([
+                        dt,
+                        depth(&halves.x),
+                        parts.0 / target,
+                        parts.1 / target,
+                        f64::from(u8::from(approaching)),
+                        f64::from(u8::from(start_beyond.iter().any(|&b| b))),
+                    ]);
+                }
                 x.copy_from_slice(&halves.x);
                 solids.copy_from_slice(&halves.solids);
                 v.copy_from_slice(&halves.v);
