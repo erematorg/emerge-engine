@@ -872,6 +872,13 @@ fn window_drop(tolerance: f64) -> Simulation {
     let mut config = SimConfig::earth(10 * across as usize, cell, 1.0 / 60.0);
     let mut path = TotalLagrangianConfig::new(tolerance);
     path.settings.forecast_activation = true;
+    // `EMERGE_WINDOW_NEWTON`, a measurement knob: Newton's end tolerance.
+    if let Some(newton) = std::env::var("EMERGE_WINDOW_NEWTON")
+        .ok()
+        .and_then(|t| t.parse().ok())
+    {
+        path.settings.newton_tolerance = newton;
+    }
     config.total_lagrangian = Some(path.with_subframe_handoff());
     let mut sim = Simulation::empty(config);
     let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
@@ -959,13 +966,16 @@ fn probe_window_drop_timing() {
         total += wall;
         let f = sim.total_lagrangian_frame().expect("the path is on");
         let tries = f.steps + f.rejected;
+        let walls = crate::spacetime::total_lagrangian::hooks::take_try_walls();
         if tries > 1 {
             println!(
-                "window timing frame {frame}: wall {:.1} ms, tries {tries}, {:.2} ms per try, Newton {}, GMRES {}; profile {:?}",
+                "window timing frame {frame}: wall {:.1} ms, tries {tries}, {:.2} ms per try, Newton {}, GMRES {}; whole tries {:.1} ms, halves {:.1} ms; profile {:?}",
                 wall * 1e3,
                 wall * 1e3 / f64::from(tries),
                 f.newton,
                 f.gmres,
+                walls[0] * 1e3,
+                walls[1] * 1e3,
                 f.timing
             );
         }
@@ -988,7 +998,8 @@ fn probe_window_evaluations() {
         let tries = f.steps + f.rejected;
         if tries > 1 {
             println!(
-                "window evaluations frame {frame}: tries {tries}, total {} (counted {}), start {}, scale {}, starts compared {}, line search full {}, backtracked {}",
+                "window evaluations frame {frame}: tries {tries}, differenced tangents {}, total {} (counted {}), start {}, scale {}, starts compared {}, line search full {}, backtracked {}",
+                crate::spacetime::total_lagrangian::hooks::take_differenced_tangents(),
                 f.timing.internal_evaluations,
                 e.iter().sum::<u64>(),
                 e[0],
@@ -1112,4 +1123,127 @@ fn probe_state_fingerprints() {
         fold_frame(&mut hash, &sim);
     }
     println!("fingerprint equal bars: {hash:016x}, internal evaluations {evaluations}");
+}
+
+/// The thrown block of `tests/total_lagrangian_path.rs` at tolerance
+/// `EMERGE_THROWN_TOLERANCE` (1e-1 otherwise): its state at frame 50 (the
+/// centroid in cells, its mean velocity, the energy and heat) and the tries,
+/// the judge of a control change against a finer tolerance. Counts only.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_thrown_state() {
+    use glam::DVec2;
+    let tolerance = std::env::var("EMERGE_THROWN_TOLERANCE")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(1e-1);
+    let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
+    let mut sim = Simulation::empty(config);
+    let elastic = Elastic::ILLUSTRATIVE;
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(
+            &elastic, &config,
+        )))
+        .0;
+    let floor = config.boundary_thickness as f32;
+    let tag = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(8, 4))
+            .at(Vec2::new(20.0, floor + 3.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&elastic, &config),
+    );
+    let mut tries = 0u32;
+    for frame in 1..=50 {
+        if frame == 11 {
+            sim.kick_total_lagrangian_body(tag, DVec2::new(0.3, 0.6));
+        }
+        sim.step();
+        let f = sim.total_lagrangian_frame().expect("on");
+        tries += f.steps + f.rejected;
+    }
+    let p = sim.particles();
+    let (mut mass, mut x, mut v) = (0.0f64, DVec2::ZERO, DVec2::ZERO);
+    for ((&m, xp), vp) in p.mass.iter().zip(&p.x).zip(&p.v) {
+        let m = f64::from(m);
+        mass += m;
+        x += xp.as_dvec2() * m;
+        v += vp.as_dvec2() * m;
+    }
+    let f = sim.total_lagrangian_frame().expect("on");
+    println!(
+        "thrown state at {tolerance:e}, frame 50: centroid ({:.9e}, {:.9e}) cells, velocity ({:.6e}, {:.6e}), energy {:.9e} J/m, heat {:.9e}, tries {tries}",
+        x.x / mass,
+        x.y / mass,
+        v.x / mass,
+        v.y / mass,
+        f.energy,
+        f.heat
+    );
+}
+
+/// The thrown block's ledger frame by frame at `EMERGE_THROWN_TOLERANCE`
+/// (1e-1 otherwise): the energy, the balance (`energy + heat - start -
+/// active - external`), the external work, the frame's contact work, the
+/// declared bound (residual work plus contact work bound), steps at the
+/// floor, ledger breaches and reaching steps, and their sums. Counts only.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_thrown_ledger() {
+    use glam::DVec2;
+    let tolerance = std::env::var("EMERGE_THROWN_TOLERANCE")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(1e-1);
+    let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
+    let mut sim = Simulation::empty(config);
+    let elastic = Elastic::ILLUSTRATIVE;
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(
+            &elastic, &config,
+        )))
+        .0;
+    let floor = config.boundary_thickness as f32;
+    let tag = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(8, 4))
+            .at(Vec2::new(20.0, floor + 3.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&elastic, &config),
+    );
+    let (mut contact, mut bound, mut floors, mut breaches) = (0.0f64, 0.0f64, 0u32, 0u32);
+    for frame in 1..=50 {
+        if frame == 11 {
+            sim.kick_total_lagrangian_body(tag, DVec2::new(0.3, 0.6));
+        }
+        sim.step();
+        let f = sim.total_lagrangian_frame().expect("on");
+        contact += f.contact_work;
+        bound += f.residual_work + f.contact_work_bound;
+        floors += f.at_floor;
+        breaches += f.ledger_breaches;
+        println!(
+            "thrown ledger {tolerance:e} frame {frame}: energy {:.9e}, heat {:.3e}, balance {:.6e}, external {:.6e}, contact work {:.6e}, bound {:.3e}, steps {}, at floor {}, breaches {}, reaching {}, modal {}",
+            f.energy,
+            f.heat,
+            f.balance,
+            f.external_total,
+            f.contact_work,
+            f.residual_work + f.contact_work_bound,
+            f.steps,
+            f.at_floor,
+            f.ledger_breaches,
+            f.reaching,
+            f.modal
+        );
+    }
+    let f = sim.total_lagrangian_frame().expect("on");
+    println!(
+        "thrown ledger {tolerance:e} total: start {:.9e}, energy {:.9e}, balance {:.6e}, external {:.6e}, contact work sum {contact:.6e}, bound sum {bound:.6e}, at floor {floors}, breaches {breaches}",
+        f.start_energy, f.energy, f.balance, f.external_total
+    );
 }

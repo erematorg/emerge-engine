@@ -281,11 +281,14 @@ fn probe_bars_rows_projection() {
     let tolerance = bars_tolerance();
     let (mut sim, striker, speed) = equal_bars(tolerance);
     hooks::set_rows_check(true);
-    let mut steps = 0u32;
+    let (mut steps, mut at_floor) = (0u32, 0u32);
     for _ in 0..20 {
         sim.step();
-        steps += sim.total_lagrangian_frame().expect("the path is on").steps;
+        let frame = sim.total_lagrangian_frame().expect("the path is on");
+        steps += frame.steps;
+        at_floor += frame.at_floor;
     }
+    println!("bars at floor: {at_floor} kept steps at the estimator's floor");
     let check = hooks::take_rows_check();
     let shares: Vec<f64> = check
         .shares

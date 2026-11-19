@@ -928,3 +928,27 @@ pub(super) fn add_evaluation(kind: usize) {
 pub(crate) fn take_evaluations() -> [u64; 5] {
     std::mem::take(&mut *EVALUATIONS.lock().expect("evaluations lock"))
 }
+
+/// The calls to the step stress's tangent by central differences
+/// (`Elastic::step_stress_tangent_by_differences`), for the cost counts.
+static DIFFERENCED_TANGENTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(super) fn add_differenced_tangent() {
+    DIFFERENCED_TANGENTS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn take_differenced_tangents() -> u64 {
+    DIFFERENCED_TANGENTS.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The tries' wall times, s, summed: 0 the whole tries, 1 the halves
+/// (`controlled_step`), for the critical path of a pair run at once.
+static TRY_WALLS: std::sync::Mutex<[f64; 2]> = std::sync::Mutex::new([0.0; 2]);
+
+pub(super) fn add_try_wall(which: usize, seconds: f64) {
+    TRY_WALLS.lock().expect("try walls lock")[which] += seconds;
+}
+
+pub(crate) fn take_try_walls() -> [f64; 2] {
+    std::mem::take(&mut *TRY_WALLS.lock().expect("try walls lock"))
+}

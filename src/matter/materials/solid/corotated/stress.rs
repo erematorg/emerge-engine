@@ -194,6 +194,153 @@ pub(crate) fn corotated_second_pk_tangent(c: DMat2, dc: DMat2, lambda: f64, mu: 
         - c_inv * dc * c_inv * (lambda * j * (j - 1.0))
 }
 
+/// The corotated law's stress derivatives at one `C`, with `J`, `t = tr U`,
+/// `U`, `U^-1`, `C^-1` and `alpha` formed once for every direction and both
+/// parts (`corotated_second_pk_tangent` and
+/// `corotated_second_pk_second_derivative` form them per call): the same
+/// expressions, so the values agree with those functions to round-off.
+pub(crate) struct CorotatedAt {
+    /// `None` at `J <= MIN_J`, where the stress and its derivatives are zero.
+    at: Option<(f64, f64, DMat2, DMat2, DMat2, f64)>,
+}
+
+impl CorotatedAt {
+    pub(crate) fn new(c: DMat2) -> Self {
+        let j = c.determinant().max(0.0).sqrt();
+        if j <= f64::from(MIN_J) {
+            return Self { at: None };
+        }
+        let t = (c.x_axis.x + c.y_axis.y + 2.0 * j).sqrt();
+        let u = (c + DMat2::from_diagonal(DVec2::splat(j))) * t.recip();
+        let alpha = t / (2.0 * j) + 0.5 / t;
+        Self {
+            at: Some((j, t, u, u.inverse(), c.inverse(), alpha)),
+        }
+    }
+
+    /// `corotated_second_pk_tangent` at this `C` along `dc`.
+    pub(crate) fn tangent(&self, dc: DMat2, lambda: f64, mu: f64) -> DMat2 {
+        let Some((j, t, u, u_inv, c_inv, alpha)) = self.at else {
+            return DMat2::ZERO;
+        };
+        let du = dc * alpha - (u * dc + dc * u) * (0.5 / j) + u * dc * u * (0.5 / (j * t));
+        let dj = 0.5 * j * (c_inv * dc).trace2();
+        u_inv * du * u_inv * (2.0 * mu) + c_inv * (lambda * (2.0 * j - 1.0) * dj)
+            - c_inv * dc * c_inv * (lambda * j * (j - 1.0))
+    }
+
+    /// `corotated_second_pk_second_derivative` at this `C`, along each `y` of
+    /// `ys` with `x` fixed: the parts depending on `x` alone formed once.
+    pub(crate) fn second_along<const N: usize>(
+        &self,
+        ys: [DMat2; N],
+        x: DMat2,
+        lambda: f64,
+        mu: f64,
+    ) -> [DMat2; N] {
+        let Some((j, t, u, u_inv, c_inv, alpha)) = self.at else {
+            return [DMat2::ZERO; N];
+        };
+        let sylvester =
+            |d: DMat2| d * alpha - (u * d + d * u) * (0.5 / j) + u * d * u * (0.5 / (j * t));
+        let dx = sylvester(x);
+        let c_inv_x = c_inv * x;
+        let j_x = 0.5 * j * c_inv_x.trace2();
+        let (uxu, ux_xu, cxc) = (u * x * u, u * x + x * u, c_inv * x * c_inv);
+        ys.map(|y| {
+            let dy = sylvester(y);
+            let j_y = 0.5 * j * (c_inv * y).trace2();
+            let t_y = dy.trace2();
+            let alpha_y = t_y / (2.0 * j) - t * j_y / (2.0 * j * j) - t_y / (2.0 * t * t);
+            let c_inv_y = -(c_inv * y * c_inv);
+            let u_inv_y = -(u_inv * dy * u_inv);
+            let dx_y = x * alpha_y - (dy * x + x * dy) * (0.5 / j)
+                + ux_xu * (j_y / (2.0 * j * j))
+                + (dy * x * u + u * x * dy) * (0.5 / (j * t))
+                - uxu * ((j_y * t + j * t_y) / (2.0 * j * j * t * t));
+            let j_x_y = 0.5 * j_y * c_inv_x.trace2() + 0.5 * j * (c_inv_y * x).trace2();
+            (u_inv_y * dx * u_inv + u_inv * dx_y * u_inv + u_inv * dx * u_inv_y) * (2.0 * mu)
+                + (c_inv * (2.0 * j_y * j_x)
+                    + c_inv * ((2.0 * j - 1.0) * j_x_y)
+                    + c_inv_y * ((2.0 * j - 1.0) * j_x))
+                    * lambda
+                - (cxc * ((2.0 * j - 1.0) * j_y)
+                    + (c_inv_y * x * c_inv + c_inv * x * c_inv_y) * (j * (j - 1.0)))
+                    * lambda
+        })
+    }
+}
+
+/// The trace of a 2 x 2 matrix.
+trait Trace2 {
+    fn trace2(&self) -> f64;
+}
+
+impl Trace2 for DMat2 {
+    fn trace2(&self) -> f64 {
+        self.x_axis.x + self.y_axis.y
+    }
+}
+
+/// The second derivative of the corotated law's second Piola-Kirchhoff
+/// stress in `C`: the derivative of `corotated_second_pk_tangent(c, x)` along
+/// `y`, `D2(C)[y, x]`, in `f64` for the total Lagrangian step.
+///
+/// Derived here from `corotated_second_pk_tangent`'s form:
+/// - `T(C)[x] = 2 mu U^-1 X U^-1 + lambda (2J - 1) j_x C^-1 - lambda J (J - 1)
+///   C^-1 x C^-1`, with `X = dU[x] = alpha x - (U x + x U) / (2J) + U x U /
+///   (2 J t)`, `alpha = t / (2J) + 1 / (2t)` and `j_x = J/2 tr(C^-1 x)`;
+/// - along `y`, with `U' = dU[y]`, `J' = j_y`, `t' = tr U'`, `(C^-1)' = -C^-1 y
+///   C^-1` and `(U^-1)' = -U^-1 U' U^-1`: `alpha' = t' / (2J) - t J' / (2 J^2) -
+///   t' / (2 t^2)`;
+/// - `X' = alpha' x - (U' x + x U') / (2J) + (U x + x U) J' / (2 J^2) + (U' x U
+///   + U x U') / (2 J t) - U x U (J' t + J t') / (2 J^2 t^2)`;
+/// - `j_x' = J'/2 tr(C^-1 x) + J/2 tr((C^-1)' x)`, and the product rule on each
+///   term of `T`.
+///
+/// Symmetric in `(x, y)` (a third derivative of the stored energy), the check
+/// its test makes. Zero at `J <= MIN_J`, like the stress. The oracle of
+/// `CorotatedAt::second_along`, which the step uses.
+#[cfg(test)]
+pub(crate) fn corotated_second_pk_second_derivative(
+    c: DMat2,
+    y: DMat2,
+    x: DMat2,
+    lambda: f64,
+    mu: f64,
+) -> DMat2 {
+    let j = c.determinant().max(0.0).sqrt();
+    if j <= f64::from(MIN_J) {
+        return DMat2::ZERO;
+    }
+    let t = (c.x_axis.x + c.y_axis.y + 2.0 * j).sqrt();
+    let u = (c + DMat2::from_diagonal(DVec2::splat(j))) * t.recip();
+    let (u_inv, c_inv) = (u.inverse(), c.inverse());
+    let trace = |m: DMat2| m.x_axis.x + m.y_axis.y;
+    let alpha = t / (2.0 * j) + 0.5 / t;
+    let sylvester =
+        |d: DMat2| d * alpha - (u * d + d * u) * (0.5 / j) + u * d * u * (0.5 / (j * t));
+    let (dx, dy) = (sylvester(x), sylvester(y));
+    let (j_x, j_y) = (0.5 * j * trace(c_inv * x), 0.5 * j * trace(c_inv * y));
+    let t_y = trace(dy);
+    let alpha_y = t_y / (2.0 * j) - t * j_y / (2.0 * j * j) - t_y / (2.0 * t * t);
+    let c_inv_y = -(c_inv * y * c_inv);
+    let u_inv_y = -(u_inv * dy * u_inv);
+    let dx_y = x * alpha_y - (dy * x + x * dy) * (0.5 / j)
+        + (u * x + x * u) * (j_y / (2.0 * j * j))
+        + (dy * x * u + u * x * dy) * (0.5 / (j * t))
+        - u * x * u * ((j_y * t + j * t_y) / (2.0 * j * j * t * t));
+    let j_x_y = 0.5 * j_y * trace(c_inv * x) + 0.5 * j * trace(c_inv_y * x);
+    (u_inv_y * dx * u_inv + u_inv * dx_y * u_inv + u_inv * dx * u_inv_y) * (2.0 * mu)
+        + (c_inv * (2.0 * j_y * j_x)
+            + c_inv * ((2.0 * j - 1.0) * j_x_y)
+            + c_inv_y * ((2.0 * j - 1.0) * j_x))
+            * lambda
+        - (c_inv * x * c_inv * ((2.0 * j - 1.0) * j_y)
+            + (c_inv_y * x * c_inv + c_inv * x * c_inv_y) * (j * (j - 1.0)))
+            * lambda
+}
+
 /// Analytic Jacobian-vector product of `corotated_elastic_stress`'s
 /// Kirchhoff stress w.r.t. `F`: given `F` and a perturbation `dF`, returns
 /// `dTau`. Product rule on `2*mu*(F-R)*F^T + lambda*(J-1)*J*I` using

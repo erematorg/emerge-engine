@@ -711,7 +711,14 @@ impl Elastic {
         if hooks::split() || hooks::trapezoid() {
             return dcs.map(|dc| self.step_stress_tangent_by_differences(c0, c1, dt, dc));
         }
-        if self.is_relaxing() {
+        // A solid with relaxation branches: the law's derived tangent plus the
+        // branches' (`Relaxation::step_stress_tangents`); central differences
+        // of the whole step stress for a law without a derived tangent (the
+        // branches' would otherwise be counted twice), and as the derived
+        // one's test oracle.
+        let derived_branches =
+            self.is_relaxing() && self.second_pk_tangent(c1, DMat2::ZERO).is_some();
+        if self.is_relaxing() && !derived_branches {
             return dcs.map(|dc| self.step_stress_tangent_by_differences(c0, c1, dt, dc));
         }
         // The active fiber's stress is taken at the midpoint (`step_stress`):
@@ -731,7 +738,7 @@ impl Elastic {
                 (s_mid, g, self.second_pk(c1))
             })
         };
-        dcs.map(|dc| {
+        let mut out = dcs.map(|dc| {
             let Some(d_mid) = self.second_pk_tangent(mid, 0.5 * dc) else {
                 // Differences of the whole step stress, the fiber's with it.
                 return self.step_stress_tangent_by_differences(c0, c1, dt, dc);
@@ -756,7 +763,16 @@ impl Elastic {
             } else {
                 law
             }
-        })
+        });
+        if derived_branches {
+            let branches = self
+                .relaxation
+                .step_stress_tangents(c0, c1, dt, self.lame(), dcs);
+            for (o, b) in out.iter_mut().zip(branches) {
+                *o += b;
+            }
+        }
+        out
     }
 
     /// The derivative of `second_pk` at `c` along `d`, `matter`'s derived
@@ -799,6 +815,8 @@ impl Elastic {
         dt: f64,
         dc: DMat2,
     ) -> DMat2 {
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::add_differenced_tangent();
         let size = |m: DMat2| {
             m.x_axis
                 .x

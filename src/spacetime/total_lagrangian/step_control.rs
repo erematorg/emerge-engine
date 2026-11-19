@@ -210,6 +210,22 @@ fn held_rows_energy((start, whole, halves): (&State, &State, &State), mass: &[f6
         }
         let dv_g = band.solve(&rhs);
         let on_grid = 0.5 * dot(&dv_g, &rhs);
+        // The difference's size against the round-off of the start's
+        // velocities (`q = |dv|_M / (eps |v_start|_M)`), printed for the
+        // tries whose kinetic gap is above round-off.
+        let start_kinetic: f64 = mass
+            .iter()
+            .zip(&start.v)
+            .map(|(&m, v)| 0.5 * m * v.length_squared())
+            .sum();
+        let gap = (particles - on_grid).abs() / particles.max(f64::MIN_POSITIVE);
+        if gap > 1e-10 {
+            let q = (particles / start_kinetic.max(f64::MIN_POSITIVE)).sqrt() / f64::EPSILON;
+            println!(
+                "rows check large gap: kinetic gap {gap:.3e}, q {q:.3e}, gap q^2 {:.3e}",
+                gap * q * q
+            );
+        }
         let largest = moved
             .iter()
             .fold(0.0f64, |l, r| l.max(r.abs()))
@@ -788,8 +804,25 @@ pub fn controlled_step(
             // the probes' reads after the whole step's solve between them.
             let sequential = tries_in_sequence();
             let since = std::time::Instant::now();
+            #[cfg(not(all(test, feature = "experimental")))]
             let whole_try = || run(&start, 1, dt);
+            #[cfg(not(all(test, feature = "experimental")))]
             let halves_try = || run(&start, pieces, dt);
+            // Each try's wall time (`hooks::take_try_walls`), test builds.
+            #[cfg(all(test, feature = "experimental"))]
+            let whole_try = || {
+                let clock = std::time::Instant::now();
+                let out = run(&start, 1, dt);
+                hooks::add_try_wall(0, clock.elapsed().as_secs_f64());
+                out
+            };
+            #[cfg(all(test, feature = "experimental"))]
+            let halves_try = || {
+                let clock = std::time::Instant::now();
+                let out = run(&start, pieces, dt);
+                hooks::add_try_wall(1, clock.elapsed().as_secs_f64());
+                out
+            };
             #[cfg(all(test, feature = "experimental"))]
             let ((whole, whole_reports, _), (lobatto, returns_whole), (halves, halves_reports, _)) =
                 tries(
