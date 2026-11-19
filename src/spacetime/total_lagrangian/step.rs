@@ -982,6 +982,10 @@ pub(crate) fn contact_step(
                 );
             }
         }
+        #[cfg(all(test, feature = "experimental"))]
+        if !settled && (passes == 400 || failed) {
+            hooks::add_unsettled_exit(passes == 400, deepest);
+        }
         if settled || passes == 400 || failed {
             // Stopped at the cap with a contact still beyond its
             // tolerance, the step solves its contact conditions no more

@@ -1317,6 +1317,14 @@ fn probe_cycling_reading() {
     };
     crate::spacetime::total_lagrangian::hooks::take_cycling();
     crate::spacetime::total_lagrangian::hooks::take_pass_sets();
+    let unsettled = |scene: &str| {
+        let u = crate::spacetime::total_lagrangian::hooks::take_unsettled();
+        println!(
+            "unsettled {scene}: cap exits {}, failed exits {}, largest deepest {:.3e}, kept unconverged {}",
+            u.0, u.1, u.2, u.3
+        );
+    };
+    crate::spacetime::total_lagrangian::hooks::take_unsettled();
     let mut sim = window_drop(1e-2);
     for _ in 0..30 {
         sim.step();
@@ -1331,6 +1339,7 @@ fn probe_cycling_reading() {
         between[0], between[1]
     );
     passes("window drop");
+    unsettled("window drop");
     let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
     config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
     let mut sim = Simulation::empty(config);
@@ -1365,6 +1374,7 @@ fn probe_cycling_reading() {
         between[0], between[1]
     );
     passes("thrown block 1e-2");
+    unsettled("thrown block 1e-2");
     let illustrative = |config: &SimConfig, sim: &mut Simulation| {
         sim.register_material(Box::new(CorotatedMaterial::from_physical(
             &Elastic::ILLUSTRATIVE,
@@ -1411,6 +1421,21 @@ fn probe_cycling_reading() {
                 &format!("sliding block {tolerance:e} frame {frame} (mean speed {speed:.3e} m/s)"),
                 c,
             );
+            let f = sim.total_lagrangian_frame().expect("the path is on");
+            let kinetic: f64 = sim
+                .particles()
+                .v
+                .iter()
+                .zip(&sim.particles().mass)
+                .map(|(v, &m)| 0.5 * f64::from(m) * f64::from(v.length_squared()))
+                .sum();
+            println!(
+                "rest sliding block {tolerance:e} frame {frame}: kinetic {kinetic:.6e} (sim units), energy {:.9e}, heat {:.9e}, balance {:.3e}, flips per resolution {:.4}",
+                f.energy,
+                f.heat,
+                f.balance,
+                c[13] as f64 / c[0].max(1) as f64
+            );
             for (t, x) in total.iter_mut().zip(c) {
                 *t += x;
             }
@@ -1421,6 +1446,7 @@ fn probe_cycling_reading() {
         );
         crate::spacetime::total_lagrangian::hooks::take_between();
         print_passes(&format!("sliding block {tolerance:e} total"), total);
+        unsettled(&format!("sliding block {tolerance:e}"));
     }
     // Two blocks meeting at 0.25 m/s on a frictionless floor: body-body
     // contact pairs.
@@ -1446,5 +1472,41 @@ fn probe_cycling_reading() {
         );
         crate::spacetime::total_lagrangian::hooks::take_between();
         passes(&format!("two blocks {tolerance:e}"));
+        unsettled(&format!("two blocks {tolerance:e}"));
+    }
+}
+
+/// Count-only: the internal-force evaluations whose inputs repeat bit for
+/// bit (`hooks::take_internal_repeats`), on the window drop's first-touch
+/// frame and over its 30 frames, and on the thrown block.
+#[test]
+#[ignore = "probe: repeated internal-force evaluations, counts"]
+fn probe_internal_repeats() {
+    use crate::spacetime::total_lagrangian::hooks;
+    let print = |scene: &str, c: [u64; 7]| {
+        println!(
+            "repeats {scene}: evaluations {}, repeated in the same solve {}, repeated from another solve {} ({:.2} % in all); solves {}, fully repeated {} ({} evaluations), partly {}",
+            c[0],
+            c[1],
+            c[2],
+            100.0 * (c[1] + c[2]) as f64 / c[0].max(1) as f64,
+            c[3],
+            c[4],
+            c[6],
+            c[5]
+        );
+    };
+    let mut sim = window_drop(1e-2);
+    hooks::take_internal_repeats();
+    for frame in 1..=30 {
+        sim.step();
+        print(
+            &format!("window drop frame {frame}"),
+            hooks::take_internal_repeats(),
+        );
+        println!(
+            "repeats window drop frame {frame} by (first piece, repeating piece): {:?}",
+            hooks::take_repeated_pieces()
+        );
     }
 }

@@ -1114,3 +1114,159 @@ pub(crate) fn take_pass_sets() -> [u64; 15] {
     start_passes();
     std::mem::take(&mut *PASS_SETS.lock().expect("pass sets lock"))
 }
+
+/// Count-only: the contact passes' exits with a contact beyond its
+/// tolerance (`step`), at the pass cap or on a failed solve, with the
+/// largest `deepest` (the worst condition over its tolerance); and the
+/// solves the step controller kept unconverged (at its floor).
+static UNSETTLED: std::sync::Mutex<(u64, u64, f64, u64)> = std::sync::Mutex::new((0, 0, 0.0, 0));
+
+pub(super) fn add_unsettled_exit(capped: bool, deepest: f64) {
+    let mut u = UNSETTLED.lock().expect("unsettled lock");
+    if capped {
+        u.0 += 1;
+    } else {
+        u.1 += 1;
+    }
+    u.2 = u.2.max(deepest);
+}
+
+pub(super) fn add_kept_unconverged(count: usize) {
+    UNSETTLED.lock().expect("unsettled lock").3 += count as u64;
+}
+
+/// (cap exits, failed exits, largest `deepest` among them, kept
+/// unconverged solves).
+pub(crate) fn take_unsettled() -> (u64, u64, f64, u64) {
+    std::mem::take(&mut *UNSETTLED.lock().expect("unsettled lock"))
+}
+
+/// The count-only reading of repeated internal-force evaluations: each
+/// evaluation's inputs hashed bit for bit (the solve's start `x`, `v`, `F`,
+/// `dt` and mode, and the unknowns `u`). The particles' material state is
+/// not hashed: within a run, a step start with the same `x`, `v` and `F`
+/// is taken to carry the same state. Counts: evaluations, repeats of an
+/// input seen earlier in the same solve, repeats of an input first seen in
+/// another solve.
+/// Piece = (pieces of the try, index): (1, 0) a whole try, (2, 0) and
+/// (2, 1) its halves.
+type Piece = (usize, usize);
+static INPUTS_SEEN: std::sync::Mutex<Option<std::collections::HashMap<u64, (u64, Piece)>>> =
+    std::sync::Mutex::new(None);
+/// The fully repeated solves by (the piece first seen, the repeating piece).
+static REPEATED_PIECES: std::sync::Mutex<std::collections::BTreeMap<(Piece, Piece), u64>> =
+    std::sync::Mutex::new(std::collections::BTreeMap::new());
+/// Then, per solve with at least one evaluation: solves, solves whose every
+/// evaluation repeated an earlier one, solves with some repeated, and the
+/// evaluations of the fully repeated solves.
+static INTERNAL_REPEATS: std::sync::Mutex<[u64; 7]> = std::sync::Mutex::new([0; 7]);
+static SOLVE_IDS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+thread_local! {
+    static SOLVE_INPUTS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+    /// This thread's current solve: (evaluations, repeated).
+    static SOLVE_REPEATS: std::cell::Cell<(u64, u64)> = const { std::cell::Cell::new((0, 0)) };
+    /// This thread's current piece (`set_piece`), and the piece its solve's
+    /// first repeated evaluation was first seen in.
+    static PIECE: std::cell::Cell<(Piece, Option<Piece>)> = const { std::cell::Cell::new(((0, 0), None)) };
+}
+
+pub(super) fn set_piece(piece: Piece) {
+    fold_solve_repeats();
+    PIECE.with(|p| p.set((piece, None)));
+}
+
+fn fold_solve_repeats() {
+    let (evaluations, repeated) = SOLVE_REPEATS.with(|s| s.replace((0, 0)));
+    if evaluations == 0 {
+        return;
+    }
+    let mut counts = INTERNAL_REPEATS.lock().expect("repeats lock");
+    counts[3] += 1;
+    if repeated == evaluations {
+        counts[4] += 1;
+        counts[6] += evaluations;
+        let (piece, first) = PIECE.with(std::cell::Cell::get);
+        if let Some(first) = first {
+            *REPEATED_PIECES
+                .lock()
+                .expect("pieces lock")
+                .entry((first, piece))
+                .or_default() += 1;
+        }
+    } else if repeated > 0 {
+        counts[5] += 1;
+    }
+}
+
+pub(super) fn start_solve_inputs(
+    x: &[glam::DVec2],
+    v: &[glam::DVec2],
+    f: &[glam::DMat2],
+    dt: f64,
+    mode: (bool, bool),
+) {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    for p in x.iter().chain(v) {
+        p.x.to_bits().hash(&mut h);
+        p.y.to_bits().hash(&mut h);
+    }
+    for m in f {
+        for e in m.to_cols_array() {
+            e.to_bits().hash(&mut h);
+        }
+    }
+    dt.to_bits().hash(&mut h);
+    mode.hash(&mut h);
+    fold_solve_repeats();
+    PIECE.with(|p| p.set((p.get().0, None)));
+    let id = SOLVE_IDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    SOLVE_INPUTS.with(|s| s.set((id, h.finish())));
+}
+
+pub(super) fn record_internal_input(u: &[f64]) {
+    use std::hash::{Hash, Hasher};
+    let (id, context) = SOLVE_INPUTS.with(std::cell::Cell::get);
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    context.hash(&mut h);
+    for e in u {
+        e.to_bits().hash(&mut h);
+    }
+    let key = h.finish();
+    let mut seen = INPUTS_SEEN.lock().expect("inputs lock");
+    let mut counts = INTERNAL_REPEATS.lock().expect("repeats lock");
+    counts[0] += 1;
+    let repeated = seen.get_or_insert_with(Default::default).contains_key(&key);
+    SOLVE_REPEATS.with(|s| {
+        let (e, r) = s.get();
+        s.set((e + 1, r + u64::from(repeated)));
+    });
+    match seen.get_or_insert_with(Default::default).entry(key) {
+        std::collections::hash_map::Entry::Occupied(first) => {
+            let (first_id, first_piece) = *first.get();
+            PIECE.with(|p| {
+                let (piece, seen) = p.get();
+                p.set((piece, seen.or(Some(first_piece))));
+            });
+            if first_id == id {
+                counts[1] += 1;
+            } else {
+                counts[2] += 1;
+            }
+        }
+        std::collections::hash_map::Entry::Vacant(slot) => {
+            slot.insert((id, PIECE.with(std::cell::Cell::get).0));
+        }
+    }
+}
+
+pub(crate) fn take_repeated_pieces() -> std::collections::BTreeMap<(Piece, Piece), u64> {
+    std::mem::take(&mut *REPEATED_PIECES.lock().expect("pieces lock"))
+}
+
+pub(crate) fn take_internal_repeats() -> [u64; 7] {
+    fold_solve_repeats();
+    *INPUTS_SEEN.lock().expect("inputs lock") = None;
+    std::mem::take(&mut *INTERNAL_REPEATS.lock().expect("repeats lock"))
+}

@@ -651,6 +651,8 @@ pub fn controlled_step(
                 planes: &moved,
                 ..set
             };
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::set_piece((pieces, piece));
             let mut report = step_total_lagrangian_contact(
                 layout,
                 Particles {
@@ -1324,6 +1326,13 @@ pub fn controlled_step(
                     0,
                     at_floor,
                 );
+                #[cfg(all(test, feature = "experimental"))]
+                hooks::add_kept_unconverged(
+                    halves_reports
+                        .iter()
+                        .filter(|r| !r.converged && !r.stagnated)
+                        .count(),
+                );
                 x.copy_from_slice(&halves.x);
                 solids.copy_from_slice(&halves.solids);
                 v.copy_from_slice(&halves.v);
@@ -1592,6 +1601,13 @@ pub fn controlled_step(
             continue;
         }
         if error <= target || at_floor {
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::add_kept_unconverged(
+                reports
+                    .iter()
+                    .filter(|r| !r.converged && !r.stagnated)
+                    .count(),
+            );
             x.copy_from_slice(&kept.x);
             solids.copy_from_slice(&kept.solids);
             v.copy_from_slice(&kept.v);

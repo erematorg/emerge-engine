@@ -192,6 +192,10 @@ pub(crate) struct StartParts {
     /// The last pass's solution (`Factors::keep_pass_solution`): a later
     /// pass's start.
     previous: Option<Vec<f64>>,
+    /// The internal force the last pass evaluated last, at its solution
+    /// when its Newton ended on an evaluation: a later pass starting there
+    /// reads it instead of evaluating it again, bit for bit.
+    previous_force: Option<KeptForce>,
 }
 
 /// An internal force kept with its iterate: the iterate, the force, and
@@ -343,6 +347,8 @@ pub(crate) fn solve(
         statics,
         gauge: gauge_axis,
     } = *inputs;
+    #[cfg(all(test, feature = "experimental"))]
+    hooks::start_solve_inputs(x, v, f, dt, (lagrangian, statics));
     assert!(
         statics || gauge_axis.is_none(),
         "the gauge belongs to the static mode"
@@ -667,11 +673,18 @@ pub(crate) fn solve(
     // iterate matches bit for bit, filled by the first pass until its start
     // parts are kept. A probe that samples every evaluation turns it off,
     // and `EMERGE_PROBE_NO_START_FORCES` (test builds) for the identity check.
-    let kept_forces: std::cell::RefCell<Vec<KeptForce>> = std::cell::RefCell::new(
-        reused
-            .as_ref()
-            .map_or_else(Vec::new, |kept| kept.forces.clone()),
-    );
+    let kept_forces: std::cell::RefCell<Vec<KeptForce>> =
+        std::cell::RefCell::new(reused.as_ref().map_or_else(Vec::new, |kept| {
+            kept.forces
+                .iter()
+                .chain(&kept.previous_force)
+                .cloned()
+                .collect()
+        }));
+    // The last evaluated internal force with its iterate, kept with the
+    // start parts for the next pass (`StartParts::previous_force`).
+    let last_force: std::cell::RefCell<Option<(Vec<f64>, Vec<f64>)>> =
+        std::cell::RefCell::new(None);
     let collecting = Cell::new(reused.is_none());
     #[cfg(all(test, feature = "experimental"))]
     let keeping =
@@ -691,7 +704,12 @@ pub(crate) fn solve(
             }
             return force.clone();
         }
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::record_internal_input(u);
         let force = evaluate_internal(u);
+        if keeping {
+            *last_force.borrow_mut() = Some((u.to_vec(), force.clone()));
+        }
         if keeping && collecting.get() {
             let points = last_stresses
                 .borrow()
@@ -1084,6 +1102,7 @@ pub(crate) fn solve(
             force_round_off,
             forces: kept_forces.borrow().clone(),
             previous: None,
+            previous_force: None,
         }));
     }
     collecting.set(false);
@@ -2136,6 +2155,17 @@ pub(crate) fn solve(
         hooks::add_part(7, 1.0);
         hooks::add_part(8, solve_clock.elapsed().as_secs_f64());
         hooks::add_part(9, f64::from(report.newton));
+    }
+    if let (Some(Some(parts)), Some((at, force))) =
+        (factors.start.as_mut(), last_force.borrow_mut().take())
+        && same(&at, &u)
+    {
+        let points = last_stresses
+            .borrow()
+            .as_ref()
+            .filter(|(kept_at, _)| same(kept_at, &u))
+            .map(|(_, points)| points.clone());
+        parts.previous_force = Some((at, force, points));
     }
     Solution {
         u,
