@@ -1270,3 +1270,42 @@ pub(crate) fn take_internal_repeats() -> [u64; 7] {
     *INPUTS_SEEN.lock().expect("inputs lock") = None;
     std::mem::take(&mut *INTERNAL_REPEATS.lock().expect("repeats lock"))
 }
+
+/// The reused halves (`step_control`'s `kept_half`): whole tries taken
+/// from a refused pair's first half, and with `EMERGE_PROBE_SHADOW_REUSE`
+/// the shadow checks run, their mismatches in what the step carries
+/// forward, and their factors holding other systems.
+static REUSED: std::sync::Mutex<[u64; 6]> = std::sync::Mutex::new([0; 6]);
+
+pub(super) fn shadow_reuse() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("EMERGE_PROBE_SHADOW_REUSE").is_some())
+}
+
+pub(super) fn no_reuse() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("EMERGE_PROBE_NO_REUSE").is_some())
+}
+
+/// A kept half matched by its step: replayed exactly (`[4]`) or not
+/// (`[5]`, the guard's fallbacks to running the try).
+pub(super) fn add_reuse_guard(exact: bool) {
+    REUSED.lock().expect("reused lock")[if exact { 4 } else { 5 }] += 1;
+}
+
+pub(super) fn add_reused_try() {
+    REUSED.lock().expect("reused lock")[0] += 1;
+}
+
+pub(super) fn record_reuse_check((state, systems): (bool, bool)) {
+    let mut r = REUSED.lock().expect("reused lock");
+    r[1] += 1;
+    r[2] += u64::from(!state);
+    r[3] += u64::from(!systems);
+}
+
+/// (reused tries, shadow checks, state mismatches, factor mismatches,
+/// exact replays, guard fallbacks).
+pub(crate) fn take_reused() -> [u64; 6] {
+    std::mem::take(&mut *REUSED.lock().expect("reused lock"))
+}

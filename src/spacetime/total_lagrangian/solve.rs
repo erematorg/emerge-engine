@@ -165,7 +165,15 @@ pub(crate) struct Factors {
     /// them (nothing kept), `Some(None)` at their start (`step.rs` sets it,
     /// the first pass's solve fills it), then reused by the later passes.
     pub(crate) start: Option<Option<StartParts>>,
+    /// While `Some`, every selection (`select`) is logged: the coefficient
+    /// asked, the coefficient chosen, the springs, whether it was built.
+    /// The step controller logs a halves try's first piece, to take it for
+    /// a whole try at its length (`Factors::replay`).
+    pub(crate) log: Option<Vec<Selection>>,
 }
+
+/// One logged selection (`Factors::log`).
+pub(crate) type Selection = (f64, f64, Vec<Spring>, bool);
 
 /// What a solve computes from the step's start alone: the grid velocity
 /// and its right-hand side, the projection's residual, the external force,
@@ -264,7 +272,45 @@ impl Factors {
         };
         self.clock += 1;
         self.jacobian[0].3 = self.clock;
+        if let Some(log) = self.log.as_mut() {
+            let front = &self.jacobian[0];
+            log.push((coefficient, front.0, front.1.clone(), built));
+        }
         built
+    }
+
+    /// Replays a piece's logged selections (`log`), made from other
+    /// factors, on these: each one through `select`, a band built there
+    /// taken from `source` (the piece's factors after it, the band it used).
+    /// True when every selection is the logged one, the same factor chosen
+    /// with the same band bit for bit: the piece computed with exactly
+    /// these numbers, and these factors are those it would have left had it
+    /// started from them. A factor the piece built that these already hold
+    /// passes when its band is the same (it was built from the same start
+    /// by an earlier try). False at the first difference, and where these
+    /// would have to build a factor the piece found kept (its band, built
+    /// from another state, is not the one a build here would make).
+    pub(crate) fn replay(&mut self, log: &[Selection], source: &Factors) -> bool {
+        for (coefficient, chosen, springs, built) in log {
+            let Some(band) = source
+                .jacobian
+                .iter()
+                .find(|(c, held, _, _)| c.to_bits() == chosen.to_bits() && held == springs)
+                .map(|entry| entry.2.clone())
+            else {
+                return false;
+            };
+            let rebuilt = self.select(*coefficient, springs.clone(), |_| band.clone());
+            let front = &self.jacobian[0];
+            if (rebuilt && !built)
+                || front.0.to_bits() != chosen.to_bits()
+                || front.1 != *springs
+                || !front.2.same_bits(&band)
+            {
+                return false;
+            }
+        }
+        true
     }
 
     /// Keeps a pass's solution with the piece's start parts, for a later

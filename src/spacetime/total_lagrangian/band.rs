@@ -21,6 +21,18 @@ pub(crate) struct Band {
 }
 
 impl Band {
+    /// Whether two factors are the same numbers, bit for bit.
+    pub(crate) fn same_bits(&self, other: &Band) -> bool {
+        let bits = |a: &[f64], b: &[f64]| {
+            a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+        };
+        self.n == other.n
+            && self.width == other.width
+            && self.order == other.order
+            && bits(&self.data, &other.data)
+            && bits(&self.upper, &other.upper)
+    }
+
     /// Adds `value` at the unknowns `(k, m)`, kept on the lower triangle.
     pub(crate) fn add(&mut self, k: usize, m: usize, value: f64) {
         let (i, j) = (self.order[k], self.order[m]);

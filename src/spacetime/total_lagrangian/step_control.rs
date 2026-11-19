@@ -406,6 +406,14 @@ struct State {
     cache: Option<LagrangianCache>,
 }
 
+/// A try's outcome: its end state, its pieces' reports, whether it met a
+/// contact.
+type Try = (State, Vec<StepReport>, bool);
+
+/// A halves try's first piece as it ran (`kept_half`): its end state, its
+/// report without its timing, its contact flag, its factor selections.
+type KeptHalf = (State, StepReport, bool, Vec<super::solve::Selection>);
+
 /// `a s + b t`, the states' linear combination (positions, velocities and
 /// deformation gradients alike; the cache is not combined).
 fn combine(a: f64, s: &State, b: f64, t: &State) -> State {
@@ -421,6 +429,84 @@ fn combine(a: f64, s: &State, b: f64, t: &State) -> State {
 /// A rejected pair's band factors kept in the step's cache (`Factors::
 /// absorb`), so the next try, which starts from it, reuses them instead of
 /// building its own again.
+/// The shadow check of a reused half (`kept_half`): whether a kept try and
+/// the same try run again agree bit for bit on what the step carries
+/// forward (positions, velocities, deformation gradients, the solids'
+/// states, the cache's heat, contacts, per-particle contact energy and
+/// planes, the multipliers' responses, the reports without their timings,
+/// the contact flag), and separately whether their Jacobian factors hold
+/// the same systems.
+#[cfg(all(test, feature = "experimental"))]
+fn same_try(kept: &Try, ran: &Try) -> (bool, bool) {
+    let bits2 = |a: &[DVec2], b: &[DVec2]| {
+        a.len() == b.len()
+            && a.iter()
+                .zip(b)
+                .all(|(p, q)| p.x.to_bits() == q.x.to_bits() && p.y.to_bits() == q.y.to_bits())
+    };
+    let bitsm = |a: &[DMat2], b: &[DMat2]| {
+        a.len() == b.len()
+            && a.iter().zip(b).all(|(p, q)| {
+                p.to_cols_array()
+                    .iter()
+                    .zip(q.to_cols_array())
+                    .all(|(x, y)| x.to_bits() == y.to_bits())
+            })
+    };
+    let report = |r: &StepReport| {
+        let mut r = *r;
+        r.timing = Timing::default();
+        r.phases = [0.0; 5];
+        r.trace_id = 0;
+        format!("{r:?}")
+    };
+    let (a, b) = (&kept.0, &ran.0);
+    let caches = match (&a.cache, &b.cache) {
+        (Some(p), Some(q)) => {
+            p.heat.len() == q.heat.len()
+                && p.heat
+                    .iter()
+                    .zip(&q.heat)
+                    .all(|(x, y)| x.to_bits() == y.to_bits())
+                && format!("{:?}", p.contacts) == format!("{:?}", q.contacts)
+                && format!("{:?}", p.kept) == format!("{:?}", q.kept)
+                && format!("{:?}", p.planes) == format!("{:?}", q.planes)
+                && format!("{:?}", p.factors.responses) == format!("{:?}", q.factors.responses)
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    let state = bits2(&a.x, &b.x)
+        && bits2(&a.v, &b.v)
+        && bitsm(&a.f, &b.f)
+        && format!("{:?}", a.solids) == format!("{:?}", b.solids)
+        && caches
+        && kept.1.len() == ran.1.len()
+        && kept
+            .1
+            .iter()
+            .zip(&ran.1)
+            .all(|(p, q)| report(p) == report(q))
+        && kept.2 == ran.2;
+    let factors = match (&a.cache, &b.cache) {
+        (Some(p), Some(q)) => {
+            p.factors.clock == q.factors.clock
+                && p.factors.jacobian.len() == q.factors.jacobian.len()
+                && p.factors.jacobian.iter().zip(&q.factors.jacobian).all(
+                    |((c, s, band, used), (d, t, other, use_d))| {
+                        c.to_bits() == d.to_bits()
+                            && s == t
+                            && used == use_d
+                            && band.same_bits(other)
+                    },
+                )
+        }
+        (None, None) => true,
+        _ => false,
+    };
+    (state, factors)
+}
+
 fn keep_factors(start: &mut State, tries: [&State; 2]) {
     if let Some(cache) = start.cache.as_mut() {
         for tried in tries {
@@ -625,10 +711,14 @@ pub fn controlled_step(
         (moving.max(0.0).sqrt(), elastic.max(0.0).sqrt())
     };
     let mut solves = 0u32;
+    // The first of a halves try's two pieces as it ran (its state, its
+    // report without its timing, its contact flag): a whole try at that
+    // length from the same start computes exactly it (`kept_half`).
+    let half_slot: std::sync::Mutex<Option<KeptHalf>> = std::sync::Mutex::new(None);
     // One try: its own copy of the start (state and cache), so tries run
     // at once compute what they compute one after the other. Its solves
     // and wall time are counted by the caller.
-    let run = |start: &State, pieces: usize, dt: f64| -> (State, Vec<StepReport>, bool) {
+    let run = |start: &State, pieces: usize, dt: f64| -> Try {
         let mut s = start.clone();
         let mut reports = Vec::with_capacity(pieces);
         let mut contact = false;
@@ -651,6 +741,14 @@ pub fn controlled_step(
                 planes: &moved,
                 ..set
             };
+            // The first of two pieces logs its factor selections
+            // (`kept_half`).
+            if pieces == 2
+                && piece == 0
+                && let Some(cache) = s.cache.as_mut()
+            {
+                cache.factors.log = Some(Vec::new());
+            }
             #[cfg(all(test, feature = "experimental"))]
             hooks::set_piece((pieces, piece));
             let mut report = step_total_lagrangian_contact(
@@ -733,6 +831,15 @@ pub fn controlled_step(
             }
             contact |= report.push > 0.0 || report.contacts > 0;
             reports.push(report);
+            if pieces == 2
+                && piece == 0
+                && let Some(log) = s.cache.as_mut().and_then(|c| c.factors.log.take())
+            {
+                let mut first = report;
+                first.timing = Timing::default();
+                first.phases = [0.0; 5];
+                *half_slot.lock().expect("half slot") = Some((s.clone(), first, contact, log));
+            }
         }
         (s, reports, contact)
     };
@@ -788,6 +895,21 @@ pub fn controlled_step(
     // next is a retry (`observed_order`, test builds).
     #[cfg(all(test, feature = "experimental"))]
     let mut last_refused: Option<(f64, f64)> = None;
+    // A refused pair's first half, keyed by its step's bits: the next
+    // whole try, from the same start, is that piece when its step is
+    // exactly that one (a refusal halving the step, `0.5 dt`, exact in
+    // floating point). Its inputs are the same (the start, the step, the
+    // planes at the start, the cache's contacts and multipliers) except
+    // the start's Jacobian factors, which absorbed the refused pair's
+    // (`keep_factors`); a factor is the preconditioner, and a solve may
+    // take a kept one near its own (`Factors::select`), so they can change
+    // its iterations. The piece's selections are therefore replayed on the
+    // start's factors (`Factors::replay`): taken only when each is the one
+    // the piece made, with the same band, and then with the factors the
+    // whole try would have left. Otherwise the whole try runs. Measured on
+    // the Plasticine window drop's first-touch frame: 280 whole tries of
+    // 1263 solves.
+    let mut kept_half: Option<(u64, KeptHalf)> = None;
     loop {
         let dt = *tau;
         // The try pair's wall time, for the trace below.
@@ -806,15 +928,58 @@ pub fn controlled_step(
             // the probes' reads after the whole step's solve between them.
             let sequential = tries_in_sequence();
             let since = std::time::Instant::now();
+            let reused = kept_half
+                .take()
+                .filter(|(bits, _)| *bits == dt.to_bits())
+                .and_then(|(_, (mut state, report, contact, log))| {
+                    let mut factors = start.cache.as_ref()?.factors.clone();
+                    let exact = state
+                        .cache
+                        .as_ref()
+                        .is_some_and(|kept| factors.replay(&log, &kept.factors));
+                    #[cfg(all(test, feature = "experimental"))]
+                    hooks::add_reuse_guard(exact);
+                    if !exact {
+                        return None;
+                    }
+                    let kept = state.cache.as_mut()?;
+                    kept.factors.jacobian = factors.jacobian;
+                    kept.factors.clock = factors.clock;
+                    Some((state, vec![report], contact))
+                });
+            // A probe reading the whole try's own solve (a sampled
+            // estimate, the returns watched) runs it.
+            // `EMERGE_PROBE_NO_REUSE` runs it always, for the identity check.
+            #[cfg(all(test, feature = "experimental"))]
+            let reused = reused.filter(|_| {
+                sampled.is_none()
+                    && !crate::matter::materials::solid::j2_hencky::watching_returns()
+                    && !hooks::no_reuse()
+            });
             #[cfg(not(all(test, feature = "experimental")))]
-            let whole_try = || run(&start, 1, dt);
+            let whole_try = || match reused {
+                Some(kept) => kept,
+                None => run(&start, 1, dt),
+            };
             #[cfg(not(all(test, feature = "experimental")))]
             let halves_try = || run(&start, pieces, dt);
             // Each try's wall time (`hooks::take_try_walls`), test builds.
             #[cfg(all(test, feature = "experimental"))]
             let whole_try = || {
                 let clock = std::time::Instant::now();
-                let out = run(&start, 1, dt);
+                let out = match reused {
+                    Some(kept) => {
+                        // `EMERGE_PROBE_SHADOW_REUSE`: the whole try run as
+                        // well, and what the step carries forward compared.
+                        if hooks::shadow_reuse() {
+                            let ran = run(&start, 1, dt);
+                            hooks::record_reuse_check(same_try(&kept, &ran));
+                        }
+                        hooks::add_reused_try();
+                        kept
+                    }
+                    None => run(&start, 1, dt),
+                };
                 hooks::add_try_wall(0, clock.elapsed().as_secs_f64());
                 out
             };
@@ -842,6 +1007,12 @@ pub fn controlled_step(
             let ((whole, whole_reports, _), (), (halves, halves_reports, _)) =
                 tries(sequential, whole_try, || {}, halves_try);
             clocked(since);
+            let fresh_half = half_slot
+                .lock()
+                .expect("half slot")
+                .take()
+                .filter(|_| pieces == 2)
+                .map(|kept| ((0.5 * dt).to_bits(), kept));
             solves += 1 + pieces as u32;
             // The pair's returns, whole then halves (`hooks::add_return_split`).
             #[cfg(all(test, feature = "experimental"))]
@@ -1312,6 +1483,7 @@ pub fn controlled_step(
                 rejected += 1;
                 unconverged += 1;
                 *tau = (0.5 * dt).max(floor);
+                kept_half = fresh_half;
                 continue;
             }
             if error <= target || at_floor {
@@ -1391,6 +1563,7 @@ pub fn controlled_step(
             keep_factors(&mut start, [&whole, &halves]);
             rejected += 1;
             *tau = next.min(dt).max(floor);
+            kept_half = fresh_half;
             continue;
         }
         // The pair at once unless in sequence. The third try is needed only

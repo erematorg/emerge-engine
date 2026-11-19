@@ -1510,3 +1510,99 @@ fn probe_internal_repeats() {
         );
     }
 }
+
+/// Count-only: the reused halves (`hooks::take_reused`) per scene; with
+/// `EMERGE_PROBE_SHADOW_REUSE` each reused try is also run and compared.
+#[test]
+#[ignore = "probe: reused halves and their shadow checks, counts"]
+fn probe_reused_halves() {
+    use crate::spacetime::total_lagrangian::hooks;
+    use glam::DVec2;
+    let print = |scene: &str| {
+        let r = hooks::take_reused();
+        let e = hooks::take_internal_repeats();
+        println!(
+            "reused {scene}: reused tries {}, shadow checks {}, state mismatches {}, factor mismatches {}, exact replays {}, guard fallbacks {}; evaluations {}",
+            r[0], r[1], r[2], r[3], r[4], r[5], e[0]
+        );
+    };
+    hooks::take_reused();
+    hooks::take_internal_repeats();
+    let mut sim = window_drop(1e-2);
+    for frame in 1..=30 {
+        sim.step();
+        if frame == 9 {
+            print("window drop frame 9");
+        }
+    }
+    print("window drop frames 10-30");
+    let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+    let mut sim = Simulation::empty(config);
+    let elastic = Elastic::ILLUSTRATIVE;
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(
+            &elastic, &config,
+        )))
+        .0;
+    let floor = config.boundary_thickness as f32;
+    let tag = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(8, 4))
+            .at(Vec2::new(20.0, floor + 3.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&elastic, &config),
+    );
+    for frame in 1..=50 {
+        if frame == 11 {
+            sim.kick_total_lagrangian_body(tag, DVec2::new(0.3, 0.6));
+        }
+        sim.step();
+    }
+    print("thrown block 1e-2");
+    let block = |config: &SimConfig, sim: &mut Simulation, (w, h): (i32, i32), x: f32| {
+        let id = sim
+            .register_material(Box::new(CorotatedMaterial::from_physical(&elastic, config)))
+            .0;
+        sim.add_body(
+            SpawnRegion::for_sim(config)
+                .box_of(IVec2::new(w, h))
+                .at(Vec2::new(
+                    x,
+                    config.boundary_thickness as f32 + 0.5 * h as f32,
+                ))
+                .spacing(0.5)
+                .material(id)
+                .mass_from(&elastic, config),
+        )
+    };
+    let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+    let mut sim = Simulation::empty(config);
+    let _block = block(&config, &mut sim, (8, 4), 10.0);
+    sim.add_boundary_condition(Box::new(crate::boundary::FrictionBoundary::new(
+        config.boundary_thickness,
+        0.3,
+    )));
+    for v in sim.particles_mut().v.iter_mut() {
+        *v = Vec2::new(1.0 / 0.01, 0.0);
+    }
+    for _ in 0..40 {
+        sim.step();
+    }
+    print("sliding block 1e-2");
+    let mut sim = Simulation::empty(config);
+    let left = block(&config, &mut sim, (6, 4), 8.0);
+    let _right = block(&config, &mut sim, (6, 4), 18.0);
+    let tags = sim.particles().user_tag.clone();
+    for (v, &t) in sim.particles_mut().v.iter_mut().zip(&tags) {
+        if t == left {
+            *v = Vec2::new(0.25 / 0.01, 0.0);
+        }
+    }
+    for _ in 0..30 {
+        sim.step();
+    }
+    print("two blocks 1e-2");
+}
