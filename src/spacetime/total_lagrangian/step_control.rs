@@ -51,6 +51,14 @@ use super::*;
 /// body at rest and unstrained, where the first two terms vanish, still
 /// gets a scale. No constant is chosen.
 ///
+/// The sources inside the bodies enter the same way, added by the caller to
+/// `kinetic_and_stored`: what they can do over the body's own extent, never their
+/// present value, so a body at rest and unstrained without gravity whose
+/// muscles will pull still gets a scale. For a muscle fiber, its maximal
+/// isometric stress times its reference volume, the work of the fiber's
+/// largest force over the body's own length along it (the gravity term's
+/// `m |g| L` with the fiber's force for the weight).
+///
 /// Measured before (`probe_translated_scene_step_sequence`): with the
 /// start's total energy, the potential from the grid's corner, the same
 /// 4-cell drop moved by 1 m took 30 steps instead of 800 and ended 8 mm
@@ -539,6 +547,32 @@ fn floor_knobs() -> (usize, bool) {
     (2, false)
 }
 
+/// Whether the controller reads eq. 69's per-condition impacting status
+/// (`StepReport::impacting`): in test builds `EMERGE_PROBE_IMPACT_STATUS`,
+/// under evaluation; off otherwise until judged.
+#[cfg(all(test, feature = "experimental"))]
+fn impact_status() -> bool {
+    std::env::var_os("EMERGE_PROBE_IMPACT_STATUS").is_some()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn impact_status() -> bool {
+    false
+}
+
+/// Whether an impacting pair whose tries agree on the impact is judged on
+/// velocities too (Acary RR-7151 Prop. 3 case 1): in test builds
+/// `EMERGE_PROBE_IMPACT_VELOCITY`, under evaluation; off otherwise.
+#[cfg(all(test, feature = "experimental"))]
+fn impact_velocity() -> bool {
+    std::env::var_os("EMERGE_PROBE_IMPACT_VELOCITY").is_some()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn impact_velocity() -> bool {
+    false
+}
+
 /// The estimator a path uses, or in test builds the one
 /// `EMERGE_PROBE_ESTIMATOR` names (`klapproth`, `acary`): a measurement's
 /// knob.
@@ -864,8 +898,12 @@ pub fn controlled_step(
         .map(|p| mass[p] * start.x[p].length_squared())
         .sum::<f64>()
         .sqrt();
+    // A scene with no energy scale at all (nothing moves, nothing strained,
+    // nothing acting) has no error the estimate could resolve at any step:
+    // the floor is then the largest step, which such a scene takes.
     let floor = (4.0 * f64::EPSILON * positions / (control.safety * target).max(f64::MIN_POSITIVE))
-        .max(4.0 * f64::EPSILON * control.largest);
+        .max(4.0 * f64::EPSILON * control.largest)
+        .min(control.largest);
     let [k1, k2, k3] = control.substeps.map(|k| k as f64);
     // Eq. 32 for the counts `a < b`: the combination that cancels the
     // `tau^2` term, and the `tau^(1/2)` term it keeps.
@@ -1058,10 +1096,23 @@ pub fn controlled_step(
                     rigid / all.max(f64::MIN_POSITIVE)
                 );
             }
-            // Eqs. 68-70: free at the start, beyond at the end, in either.
+            // Eqs. 68-70: free at the start, beyond at the end, in either;
+            // or, per condition, not held at a piece's start and held at its
+            // end in any try (`StepReport::impacting`): held conditions keep
+            // their points on the plane, so an impact they take never shows
+            // as a point beyond it. Why: Acary sec. 5.2, the velocity error
+            // of a step with an impact one try sees and the other does not
+            // is O(1) for any dt (Prop. 3 case 2); measured, a block thrown
+            // at 3 m/s, its estimate 11.3 targets, all kinetic, at the
+            // floor 1.6e-14 s, contacts 4 against 3 and 2 in the halves.
             let reaching = [beyond(&whole.x, dt), beyond(&halves.x, dt)]
                 .iter()
                 .any(|end| end.iter().zip(&start_beyond).any(|(&e, &s)| e && !s))
+                || (impact_status()
+                    && whole_reports
+                        .iter()
+                        .chain(&halves_reports)
+                        .any(|r| r.impacting))
                 || (by_contacts
                     && halves_reports
                         .iter()
@@ -1149,11 +1200,92 @@ pub fn controlled_step(
             }
             // Eq. 67 at order 0 (positions only), else eq. 63 at order 2.
             // On positions only on every try when asked (`position_error`).
+            // The reaching pair's contract (`EMERGE_PROBE_REACH_CONTRACT`,
+            // test builds, under evaluation): eq. 67's positions-only
+            // estimate is Acary's for an impact inside the step, so it is
+            // taken only when some point free at the start reaches a plane
+            // over the step at its start velocity (`gap + (v - w) n dt < 0`,
+            // the velocity condition's own test, no acceleration term), and
+            // only when the kept end keeps each free point's contract:
+            // - free and not reaching at its start velocity: no deeper than
+            //   its allowance beyond the plane (no contact holds it, so it
+            //   must not cross);
+            // - free and reaching: no deeper than the overshoot its start
+            //   velocity alone gives, `-(gap + (v - w) n dt)`, plus its
+            //   allowance.
+            // A pair breaking it is refused (its error taken as infinite,
+            // the step halved); at the estimator's floor it is kept and
+            // counted. A reaching pair with no impact at the start velocity
+            // takes the order-2 estimate. Why: both tries can cross a plane
+            // in the same free flight (no contact candidate, the two ends
+            // equal), the positions-only estimate then near zero: measured,
+            // a soft block thrown at 3 m/s, its 1/60 s step kept with 43
+            // points across the floor and an estimate of 9e-13 of the
+            // target, then a floor lock at 1.6e-14 s.
+            // Allowance: the free point's form of `contact_allowance`, its
+            // relative motion's part (`contact_tolerance |v_n - w| dt`) and
+            // the gap's round-off (`8 eps (|x| + |at|)`); a free point is
+            // in no solve, so the solve's resolution term does not apply.
+            // Adaptation, declared: held or beyond points are left to the
+            // contacts that hold them; their sinking past their start is
+            // counted, not decided.
             #[cfg(all(test, feature = "experimental"))]
-            let reaching_or_asked = reaching || super::position_error::on();
+            let contract = (reaching && hooks::reach_contract_on()).then(|| {
+                let (mut impact, mut broken, mut sank) = (false, false, 0u64);
+                for p in 0..start.x.len() {
+                    for plane in set.planes.iter() {
+                        let gap = plane.inward * (start.x[p][plane.axis] - plane.at);
+                        let rate = plane.inward * (start.v[p][plane.axis] - plane.speed);
+                        let end = plane.after(dt).at;
+                        let depth = -(plane.inward * (halves.x[p][plane.axis] - end));
+                        let allowance = (settings.contact_tolerance * rate.abs() * dt)
+                            .max(8.0 * f64::EPSILON * (halves.x[p][plane.axis].abs() + end.abs()));
+                        if gap < 0.0 {
+                            if depth > -gap + allowance {
+                                sank += 1;
+                            }
+                            continue;
+                        }
+                        let reached = gap + rate * dt;
+                        if reached < 0.0 {
+                            impact = true;
+                            broken |= depth > -reached + allowance;
+                        } else {
+                            broken |= depth > allowance;
+                        }
+                    }
+                }
+                hooks::add_reach_contract(4, sank);
+                (impact, broken)
+            });
+            #[cfg(all(test, feature = "experimental"))]
+            let (reaching_waived, contract_broken) = match contract {
+                Some((impact, broken)) => (impact && !broken, broken),
+                None => (reaching, false),
+            };
             #[cfg(not(all(test, feature = "experimental")))]
-            let reaching_or_asked = reaching;
-            let (error, order) = if reaching_or_asked {
+            let reaching_waived = reaching;
+            #[cfg(all(test, feature = "experimental"))]
+            let reaching_or_asked = reaching_waived || super::position_error::on();
+            #[cfg(not(all(test, feature = "experimental")))]
+            let reaching_or_asked = reaching_waived;
+            // On an impacting pair whose tries end holding the same
+            // conditions (`StepReport::held_digest`), the impact is forecast
+            // alike in both, `I* = I_k`, and the velocity error is O(h)
+            // (Acary RR-7151 Prop. 3 case 1): the whole difference is then
+            // the estimate, eq. 67's raw difference on velocities as on
+            // positions. Only tries that disagree on the impact have an O(1)
+            // velocity error (case 2) and keep the positions only. Why:
+            // measured, a soft block whose corner touched a wall on nearly
+            // every pair, each kept on positions only with its kinetic part
+            // up to 8.8 targets, one particle crushed to det F < 0 over a
+            // few hundred pairs. Test builds: `EMERGE_PROBE_IMPACT_VELOCITY`.
+            let agreeing = impact_velocity()
+                && whole_reports.last().map(|r| r.held_digest)
+                    == halves_reports.last().map(|r| r.held_digest);
+            let (error, order) = if reaching_or_asked && agreeing {
+                ((parts.0 * parts.0 + parts.1 * parts.1).sqrt(), 0.0)
+            } else if reaching_or_asked {
                 (parts.1, 0.0)
             } else {
                 (pair_error, 2.0)
@@ -1246,6 +1378,13 @@ pub fn controlled_step(
                 Some(limit) if dt > limit && dt > floor => f64::INFINITY,
                 _ => error,
             };
+            // A broken reaching contract refuses the pair (above).
+            #[cfg(all(test, feature = "experimental"))]
+            let error = if contract_broken {
+                f64::INFINITY
+            } else {
+                error
+            };
             let relative = error / (control.safety * target).max(f64::MIN_POSITIVE);
             // The proposal: the step at which the pair's estimate, each part
             // scaled at its own order (Acary RR-7151 sec. 5.3, eqs. 68-70,
@@ -1285,6 +1424,18 @@ pub fn controlled_step(
                 _ => (ratio * dt).clamp(floor, control.largest),
             };
             let at_floor = error > target && dt <= floor;
+            #[cfg(all(test, feature = "experimental"))]
+            if let Some((impact, broken)) = contract {
+                hooks::add_reach_contract(
+                    match (broken, at_floor, impact) {
+                        (true, false, _) => 0,
+                        (true, true, _) => 1,
+                        (false, _, true) => 2,
+                        (false, _, false) => 3,
+                    },
+                    1,
+                );
+            }
             // The held refusals' anatomy (`hooks::anatomy_try`): this try's
             // step, estimate and model parts against the goal; its outcome is
             // attached where the try is classed (`hooks::add_try_class`).
@@ -1299,6 +1450,49 @@ pub fn controlled_step(
                 f64::from(u8::from(whole_reports.iter().any(|r| r.contacts > 0))),
                 f64::from(u8::from(reaching)),
             ]);
+            // `EMERGE_PROBE_REACH_POINTS`, a measurement: on a reaching pair,
+            // each point whose beyond status differs between the start and
+            // either end, against each plane it ends beyond: its start gap,
+            // its start normal velocity relative to the plane, the gap its
+            // start velocity reaches over the step (`gap + (v - w) n dt`,
+            // no acceleration term), and its depth beyond at each end.
+            #[cfg(all(test, feature = "experimental"))]
+            if reaching && std::env::var_os("EMERGE_PROBE_REACH_POINTS").is_some() {
+                let (end_whole, end_halves) = (beyond(&whole.x, dt), beyond(&halves.x, dt));
+                println!(
+                    "  reach points: dt {dt:.6e}, error {:.3e} of the target, start beyond {}, whole end {}, halves end {}",
+                    error / target.max(f64::MIN_POSITIVE),
+                    start_beyond.iter().filter(|&&b| b).count(),
+                    end_whole.iter().filter(|&&b| b).count(),
+                    end_halves.iter().filter(|&&b| b).count()
+                );
+                for p in 0..start.x.len() {
+                    if start_beyond[p] == end_whole[p] && start_beyond[p] == end_halves[p] {
+                        continue;
+                    }
+                    for plane in set.planes.iter() {
+                        let gap = plane.inward * (start.x[p][plane.axis] - plane.at);
+                        let rate = plane.inward * (start.v[p][plane.axis] - plane.speed);
+                        let depth =
+                            |s: &State| -(plane.inward * (s.x[p][plane.axis] - plane.after(dt).at));
+                        if depth(&whole) <= 0.0 && depth(&halves) <= 0.0 && gap >= 0.0 {
+                            continue;
+                        }
+                        println!(
+                            "    point {p} (mass {:.3e}): start gap {gap:.6e} m, v_n {rate:.6e} m/s, reached gap {:.6e} m, depth whole {:.6e} m, depth halves {:.6e} m, status start/whole/halves {}/{}/{}",
+                            mass[p],
+                            gap + rate * dt,
+                            depth(&whole),
+                            depth(&halves),
+                            u8::from(start_beyond[p]),
+                            u8::from(end_whole[p]),
+                            u8::from(end_halves[p])
+                        );
+                    }
+                }
+            }
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::check_deadline();
             #[cfg(all(test, feature = "experimental"))]
             if std::env::var_os("EMERGE_PROBE_CONTROL_TRACE").is_some() || hooks::control_trace() {
                 // `EMERGE_PROBE_CONTROL_SWITCH`, a measurement: the points
@@ -1430,7 +1624,7 @@ pub fn controlled_step(
                     String::new()
                 };
                 println!(
-                    "  try dt {dt:.3e}: error {:.3e} of the target (kinetic {:.2e}, elastic {:.2e}), reaching {reaching}, ratio {ratio:.3e}{}{switch}; pair wall {:.3} ms",
+                    "  try dt {dt:.3e}: error {:.3e} of the target (kinetic {:.2e}, elastic {:.2e}), reaching {reaching}, ratio {ratio:.3e}{}{switch}; pair wall {:.3} ms; solves (passes, newton, converged, stagnated, contacts) whole {:?} halves {:?}; Newton exits with no admissible trial {}; min det F start (points with volume) {:.6e} at {} (mass {:.3e}); refusing point (index, det at iterate, det at trial, v0) {:?}; end admissions by plane {:?}, (largest start gap, largest end depth) {:?} m",
                     error / target,
                     parts.0 / target,
                     parts.1 / target,
@@ -1439,7 +1633,35 @@ pub fn controlled_step(
                     } else {
                         ""
                     },
-                    1e3 * pair_clock.elapsed().as_secs_f64()
+                    1e3 * pair_clock.elapsed().as_secs_f64(),
+                    whole_reports
+                        .iter()
+                        .map(|r| (r.passes, r.newton, r.converged, r.stagnated, r.contacts))
+                        .collect::<Vec<_>>(),
+                    halves_reports
+                        .iter()
+                        .map(|r| (r.passes, r.newton, r.converged, r.stagnated, r.contacts))
+                        .collect::<Vec<_>>(),
+                    hooks::take_inadmissible_exits(),
+                    (0..start.f.len())
+                        .filter(|&p| v0[p] > 0.0)
+                        .map(|p| start.f[p].determinant())
+                        .fold(f64::INFINITY, f64::min),
+                    (0..start.f.len())
+                        .filter(|&p| v0[p] > 0.0)
+                        .min_by(|&a, &b| start.f[a]
+                            .determinant()
+                            .total_cmp(&start.f[b].determinant()))
+                        .unwrap_or(0),
+                    (0..start.f.len())
+                        .filter(|&p| v0[p] > 0.0)
+                        .min_by(|&a, &b| start.f[a]
+                            .determinant()
+                            .total_cmp(&start.f[b].determinant()))
+                        .map_or(0.0, |p| mass[p]),
+                    hooks::take_inadmissible_point(),
+                    hooks::take_end_admissions_by_plane(),
+                    hooks::take_end_admission_gaps()
                 );
             }
             // A try Newton left unconverged is no solution of the step's

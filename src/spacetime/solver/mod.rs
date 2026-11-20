@@ -252,6 +252,10 @@ pub struct Simulation {
     /// `spawn_outline`) and material, recorded at its spawn for that path
     /// (empty when it is off).
     total_lagrangian_outlines: Vec<total_lagrangian_solids::SpawnedBody>,
+    /// The fluids enclosed in the bodies on that path, each its polygon of
+    /// particles and its density, kg/m^3
+    /// (`add_total_lagrangian_enclosure`).
+    total_lagrangian_enclosures: Vec<(Vec<usize>, f64)>,
     /// Scratch buffer for wake/sleep candidates -- pre-allocated once, cleared per substep.
     /// Pattern from ziran2020 MpmSimulationBase: scratch_xp/scratch_vp member fields.
     scratch_indices: Vec<usize>,

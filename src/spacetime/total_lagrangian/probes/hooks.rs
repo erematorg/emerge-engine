@@ -34,6 +34,31 @@ pub(super) fn control_trace() -> bool {
     CONTROL_TRACE.load(std::sync::atomic::Ordering::Relaxed)
 }
 
+/// A probe's wall-clock deadline for the calling thread's steps, checked
+/// after every try of the step controller (`controlled_step`): a frame
+/// stalled at the estimator's floor never returns, so a budget read
+/// between frames never fires (measured, a scene 9 h in one frame).
+/// Past it the try panics with `DEADLINE_PANIC`, for the probe to catch.
+pub(crate) const DEADLINE_PANIC: &str = "probe deadline passed inside a frame";
+
+thread_local! {
+    static DEADLINE: std::cell::Cell<Option<std::time::Instant>> =
+        const { std::cell::Cell::new(None) };
+}
+
+pub(crate) fn set_deadline(at: Option<std::time::Instant>) {
+    DEADLINE.with(|d| d.set(at));
+}
+
+pub(super) fn check_deadline() {
+    if DEADLINE
+        .with(|d| d.get())
+        .is_some_and(|at| std::time::Instant::now() > at)
+    {
+        panic!("{DEADLINE_PANIC}");
+    }
+}
+
 /// The contacts' gap tolerance without its resolution floor
 /// (`contact::gap_resolution`), as it was before it, to compare: a
 /// process-wide switch, set between frames, or on for the whole run when
@@ -1154,6 +1179,20 @@ pub(crate) fn take_unsettled() -> (u64, u64, f64, u64) {
 /// is taken to carry the same state. Counts: evaluations, repeats of an
 /// input seen earlier in the same solve, repeats of an input first seen in
 /// another solve.
+/// The repeated-input recorders (`record_internal_input`,
+/// `record_linearise_input`, `set_piece`), off unless a probe turns them on
+/// (`set_repeats`): each hashes a solve's inputs and keeps every hash, a
+/// cost in time and memory no other test should pay.
+static REPEATS_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_repeats(on: bool) {
+    REPEATS_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn repeats_on() -> bool {
+    REPEATS_ON.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Piece = (pieces of the try, index): (1, 0) a whole try, (2, 0) and
 /// (2, 1) its halves.
 type Piece = (usize, usize);
@@ -1178,6 +1217,9 @@ thread_local! {
 }
 
 pub(super) fn set_piece(piece: Piece) {
+    if !repeats_on() {
+        return;
+    }
     fold_solve_repeats();
     PIECE.with(|p| p.set((piece, None)));
 }
@@ -1212,6 +1254,9 @@ pub(super) fn start_solve_inputs(
     dt: f64,
     mode: (bool, bool),
 ) {
+    if !repeats_on() {
+        return;
+    }
     use std::hash::{Hash, Hasher};
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for p in x.iter().chain(v) {
@@ -1233,6 +1278,9 @@ pub(super) fn start_solve_inputs(
 }
 
 pub(super) fn record_internal_input(u: &[f64]) {
+    if !repeats_on() {
+        return;
+    }
     use std::hash::{Hash, Hasher};
     let (id, context) = SOLVE_INPUTS.with(std::cell::Cell::get);
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1349,7 +1397,18 @@ pub(crate) fn take_anatomy() -> Vec<[f64; 9]> {
 /// start]`.
 static KEPT_REACHING: std::sync::Mutex<Vec<[f64; 6]>> = std::sync::Mutex::new(Vec::new());
 
+/// The kept-reaching recorder, off unless its probe turns it on: it keeps
+/// a row per kept reaching pair.
+static KEPT_REACHING_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(crate) fn set_kept_reaching(on: bool) {
+    KEPT_REACHING_ON.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
 pub(super) fn kept_reaching(row: [f64; 6]) {
+    if !KEPT_REACHING_ON.load(std::sync::atomic::Ordering::Relaxed) {
+        return;
+    }
     KEPT_REACHING.lock().expect("kept reaching lock").push(row);
 }
 
@@ -1370,6 +1429,9 @@ thread_local! {
 }
 
 pub(super) fn record_linearise_input(u: &[f64]) {
+    if !repeats_on() {
+        return;
+    }
     use std::hash::{Hash, Hasher};
     let (id, context) = SOLVE_INPUTS.with(std::cell::Cell::get);
     let mut h = std::collections::hash_map::DefaultHasher::new();
@@ -1406,4 +1468,91 @@ pub(super) fn record_linearise_input(u: &[f64]) {
 pub(crate) fn take_linearise_repeats() -> [u64; 5] {
     *LINEARISE_SEEN.lock().expect("linearise lock") = None;
     std::mem::take(&mut *LINEARISE_REPEATS.lock().expect("linearise repeats lock"))
+}
+
+/// The reaching pair's contract (`EMERGE_PROBE_REACH_CONTRACT`), counts
+/// over the run: [pairs it refused, pairs kept at the estimator's floor in
+/// breach, positions-only waivers granted, reaching pairs taken at order
+/// 2 (no impact at the start velocity), held or beyond points that sank
+/// past their start beyond the free-point allowance (a measurement, not a
+/// decision)].
+static REACH_CONTRACT: [std::sync::atomic::AtomicU64; 5] = [
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+    std::sync::atomic::AtomicU64::new(0),
+];
+
+pub(crate) fn add_reach_contract(which: usize, count: u64) {
+    REACH_CONTRACT[which].fetch_add(count, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn take_reach_contract() -> [u64; 5] {
+    std::array::from_fn(|k| REACH_CONTRACT[k].swap(0, std::sync::atomic::Ordering::Relaxed))
+}
+
+/// Whether the reaching pair's contract decides (`EMERGE_PROBE_REACH_CONTRACT`).
+pub(crate) fn reach_contract_on() -> bool {
+    std::env::var_os("EMERGE_PROBE_REACH_CONTRACT").is_some()
+}
+
+/// Wall conditions admitted at a piece's end (`end_admission`), over the run.
+static END_ADMISSIONS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Per wall plane index (0..8), the admissions since the last take.
+static END_ADMISSIONS_BY_PLANE: [std::sync::atomic::AtomicU64; 8] =
+    [const { std::sync::atomic::AtomicU64::new(0) }; 8];
+
+/// The admitted conditions' (largest start gap, largest end depth) since
+/// the last take, m.
+static END_ADMISSION_GAPS: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((0.0, 0.0));
+
+pub(crate) fn add_end_admission(plane: usize, start_gap: f64, depth: f64) {
+    END_ADMISSIONS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    END_ADMISSIONS_BY_PLANE[plane.min(7)].fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut g = END_ADMISSION_GAPS.lock().expect("admission gaps");
+    g.0 = g.0.max(start_gap);
+    g.1 = g.1.max(depth);
+}
+
+pub(crate) fn take_end_admission_gaps() -> (f64, f64) {
+    std::mem::take(&mut *END_ADMISSION_GAPS.lock().expect("admission gaps"))
+}
+
+pub(crate) fn take_end_admissions_by_plane() -> [u64; 8] {
+    std::array::from_fn(|k| {
+        END_ADMISSIONS_BY_PLANE[k].swap(0, std::sync::atomic::Ordering::Relaxed)
+    })
+}
+
+pub(crate) fn take_end_admissions() -> u64 {
+    END_ADMISSIONS.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Newton backtrackings that ended with no admissible trial (`t < 1e-12`).
+static INADMISSIBLE_EXITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+pub(crate) fn add_inadmissible_exit() {
+    INADMISSIBLE_EXITS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn take_inadmissible_exits() -> u64 {
+    INADMISSIBLE_EXITS.swap(0, std::sync::atomic::Ordering::Relaxed)
+}
+
+/// The last Newton exit's refusing point (`add_inadmissible_exit`):
+/// (index, det F at the iterate, det F at the smallest trial, v0).
+static INADMISSIBLE_POINT: std::sync::Mutex<Option<(usize, f64, f64, f64)>> =
+    std::sync::Mutex::new(None);
+
+pub(crate) fn set_inadmissible_point(point: (usize, f64, f64, f64)) {
+    *INADMISSIBLE_POINT.lock().expect("inadmissible point") = Some(point);
+}
+
+pub(crate) fn take_inadmissible_point() -> Option<(usize, f64, f64, f64)> {
+    INADMISSIBLE_POINT
+        .lock()
+        .expect("inadmissible point")
+        .take()
 }

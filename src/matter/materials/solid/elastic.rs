@@ -66,6 +66,13 @@ pub struct NeoHookeanMaterial {
     /// values in `materials::heat_capacity`. Set after construction, as
     /// `NewtonianFluidMaterial::specific_heat_j_kg_k` is.
     pub specific_heat_j_kg_k: f32,
+    /// The measured active properties of a muscle fiber in this material
+    /// (`hill_muscle`): its particles' activations then drive a fiber stress
+    /// along their `activation_dir`. `None` (the default): passive. Read by
+    /// the total Lagrangian solid path only, on its own neo-Hookean law; the
+    /// explicit path refuses a material that carries one rather than ignore
+    /// it. Not `active_stress_coeff`, the explicit path's own isotropic term.
+    pub muscle: Option<crate::matter::materials::solid::hill_muscle::HillMuscle>,
 }
 
 impl NeoHookeanMaterial {
@@ -84,6 +91,7 @@ impl NeoHookeanMaterial {
             viscosity: 0.0,
             j_min: 0.01,
             specific_heat_j_kg_k: 0.0,
+            muscle: None,
         }
     }
 
@@ -302,6 +310,10 @@ impl MaterialModel for NeoHookeanMaterial {
 
     fn specific_heat_j_kg_k(&self) -> f32 {
         self.specific_heat_j_kg_k
+    }
+
+    fn muscle(&self) -> Option<crate::matter::materials::solid::hill_muscle::HillMuscle> {
+        self.muscle
     }
 
     fn params(&self) -> MaterialParams {

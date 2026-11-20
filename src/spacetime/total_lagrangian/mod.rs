@@ -74,6 +74,7 @@ mod diagnostics;
 #[path = "research/dirichlet.rs"]
 mod dirichlet;
 mod elastic;
+mod enclosure;
 #[cfg(feature = "experimental")]
 #[path = "probes/end_gap_refund.rs"]
 pub(crate) mod end_gap_refund;
@@ -131,6 +132,12 @@ pub(crate) use diagnostics::*;
 #[cfg(all(test, feature = "experimental"))]
 pub(crate) use dirichlet::*;
 pub use elastic::*;
+pub use enclosure::Enclosure;
+#[cfg(all(test, feature = "experimental"))]
+pub(crate) use enclosure::polygon_area;
+pub(crate) use enclosure::{
+    area_gradient, area_round_off, enclosure_allowance, enclosure_pressure,
+};
 #[cfg(all(test, feature = "experimental"))]
 pub(crate) use galerkin2::*;
 pub(crate) use krylov::*;
@@ -351,6 +358,19 @@ pub struct StepReport {
     pub ledger: (f64, f64, f64),
     /// The most particles held on a wall's plane at once (`step`).
     pub contacts: usize,
+    /// Some condition is held at the step's end (positive multiplier) and
+    /// was not at its start (absent from the start's held set): Acary
+    /// RR-7151 eq. 69's impacting status, `s_k = 0, s_k+1 = 1`.
+    /// Adaptation, declared: the status is read from the multiplier
+    /// (`lambda > 0`) instead of eq. 68's `g <= 0`, the two equivalent
+    /// under complementarity; a held condition keeps its gap at zero
+    /// within its allowance, so `g <= 0` would test round-off.
+    pub impacting: bool,
+    /// The set of conditions held at the step's end (positive multiplier),
+    /// as an order-free digest of their keys: two tries from one start that
+    /// end with equal digests took the same impacts (`step_control`, Acary
+    /// RR-7151 Prop. 3 case 1, `I* = I_k`).
+    pub held_digest: u64,
     /// The step's work, per unit density: the walls' push on the held
     /// particles and the weight's. With the ledger, the step's energy
     /// balance: the kinetic and stored changes sum to these two.

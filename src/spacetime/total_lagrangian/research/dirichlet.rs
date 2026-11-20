@@ -40,6 +40,7 @@ pub(crate) fn step_dirichlet(
         lagrangian: false,
         body: Some(body),
         friction: crate::spacetime::total_lagrangian::Friction::Uniform(0.0),
+        enclosures: &[],
         responses: false,
         bounded_friction: false,
         statics: false,

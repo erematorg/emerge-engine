@@ -171,6 +171,7 @@ impl Simulation {
                                 outlines: &s.outlines,
                                 corners: &s.corners,
                                 friction: Friction::Uniform(friction),
+                                enclosures: &s.enclosures,
                             },
                             &s.penalty,
                             &path.settings,
@@ -254,8 +255,11 @@ impl Simulation {
             .iter()
             .map(|&q| state.reference[q])
             .collect();
-        state.tolerance_energy =
-            tolerance_energy(kinetic_and_stored, gravity, [(body_mass, &outline[..])]);
+        state.tolerance_energy = tolerance_energy(
+            kinetic_and_stored + self.total_lagrangian_inner_work(&state),
+            gravity,
+            [(body_mass, &outline[..])],
+        );
         state.start_momentum = (0..n).fold(DVec2::ZERO, |sum, p| sum + state.mass[p] * state.v[p]);
         self.write_total_lagrangian_particles(&state);
         self.total_lagrangian = Some(state);

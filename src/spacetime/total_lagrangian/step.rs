@@ -27,6 +27,9 @@ pub struct LagrangianCache {
     /// The planes the last step's contacts index (`ContactPoint::plane`):
     /// the walls, or in velocity mode each condition's own copy.
     pub(crate) planes: Vec<Plane>,
+    /// Each enclosed fluid's pressure at the last step's end
+    /// (`ContactSet::enclosures`), the next step's start.
+    pub(crate) enclosure_pressures: Vec<f64>,
 }
 
 /// Whether two slices hold the same values bit for bit.
@@ -101,6 +104,7 @@ impl LagrangianCache {
             traces: Vec::new(),
             matter: (mass.to_vec(), v0.to_vec()),
             planes: Vec::new(),
+            enclosure_pressures: Vec::new(),
         }
     }
 }
@@ -146,6 +150,7 @@ pub(crate) fn step_total_lagrangian(
         traces: Vec::new(),
         matter: (mass.to_vec(), v0.to_vec()),
         planes: Vec::new(),
+        enclosure_pressures: Vec::new(),
     });
     let grid = &*grid;
     let mut phases = [clock.elapsed().as_secs_f64(), 0.0, 0.0, 0.0, 0.0];
@@ -164,6 +169,7 @@ pub(crate) fn step_total_lagrangian(
         lagrangian: true,
         body,
         friction: Friction::Uniform(0.0),
+        enclosures: &[],
         responses: false,
         bounded_friction: false,
         statics: false,
@@ -344,6 +350,52 @@ pub fn step_total_lagrangian_contact(
     )
 }
 
+/// Whether a piece's contact set is made consistent at its end: a wall
+/// condition the forecast left out (Acary RR-7151 eq. 18: `g + h U <= 0`,
+/// the start velocity alone) that the solve leaves across its wall beyond
+/// its tolerance joins the set, and the piece is solved again. Signorini's
+/// conditions hold at every point of the wall at the step's end (Dabaghi,
+/// Krejci, Petrov, Pousin and Renard 2016, eq. 2.3), the forecast only
+/// choosing the set the passes start from. Derived: an iterate that leaves
+/// a left-out condition across its wall breaks eq. 2.3 there, so it does
+/// not solve the discrete problem, and the piece is solved again with that
+/// condition held. The set grows only, a release still only through the
+/// multipliers' complementarity. Not covered: conditions between two
+/// bodies (`pairs`, the outlines' segments). Measured without
+/// it: a block settling at rest, points at `U ~ 0` left out in a half step
+/// fell `1/2 g (dt/2)^2` (3.4e-4 m) across the floor. Test builds:
+/// `EMERGE_PROBE_END_ADMIT`, under evaluation.
+#[cfg(all(test, feature = "experimental"))]
+fn end_admission() -> bool {
+    std::env::var_os("EMERGE_PROBE_END_ADMIT").is_some()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn end_admission() -> bool {
+    false
+}
+
+/// Whether a wall condition the forecast left out but the last step ended
+/// holding is held from this step's start, as a persistent contact (Acary
+/// RR-7151 eq. 42, index set `I(t)`; his Prop. 2 needs `I(t) = I_k` over the
+/// step for `e_v = O(h^2)`). The status is read from the multiplier, as for
+/// `StepReport::impacting`. Why: a point at rest on the floor starts with a
+/// gap of round-off size and no approach speed, so the forecast `g + h U <=
+/// 0` leaves it out; it falls `1/2 g h^2` and the end admission catches it,
+/// each piece alike. Measured, a block at rest: 4 floor conditions admitted
+/// at the end of every try, end depth 1.3 mm at `h` = 1/60 s, and the pair's
+/// estimate 1.08 of the target, all kinetic, the same from 1/60 s down to
+/// 9.6e-4 s. Test builds: `EMERGE_PROBE_PERSISTENT_HOLD`, under evaluation.
+#[cfg(all(test, feature = "experimental"))]
+fn persistent_hold() -> bool {
+    std::env::var_os("EMERGE_PROBE_PERSISTENT_HOLD").is_some()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn persistent_hold() -> bool {
+    false
+}
+
 /// `step_total_lagrangian_contact`, or with `statics` one load increment of
 /// the static mode (`solve`'s `Inputs::statics`; the caller,
 /// `settle_total_lagrangian_at_rest`, ramps the load). The contact passes
@@ -379,6 +431,7 @@ pub(crate) fn contact_step(
         outlines,
         corners,
         friction,
+        enclosures: enclosed,
     } = set;
     assert!(
         !friction.any() || mode == ContactMode::Velocity,
@@ -398,6 +451,7 @@ pub(crate) fn contact_step(
         heat,
         traces,
         planes: cached_planes,
+        enclosure_pressures,
         ..
     } = cache.get_or_insert_with(|| LagrangianCache {
         grid: contact_grid(layout, reference, (mass, v0), settings),
@@ -408,6 +462,7 @@ pub(crate) fn contact_step(
         traces: Vec::new(),
         matter: (mass.to_vec(), v0.to_vec()),
         planes: Vec::new(),
+        enclosure_pressures: Vec::new(),
     });
     let grid = &*grid;
     // The multipliers' (Uzawa) penalty, an iteration parameter: the
@@ -524,6 +579,9 @@ pub(crate) fn contact_step(
     // The conditions that may join the set in velocity, each holding its
     // points' normal displacement over the step.
     let mut candidates: Vec<Contact> = Vec::new();
+    // The wall conditions the forecast did not admit, each with its
+    // weighted start gap against its wall (`end_admission`).
+    let mut latent: Vec<(Contact, f64)> = Vec::new();
     if velocity {
         contacts.clear();
         // An outline's points are held through its weighted gaps, one per
@@ -598,6 +656,75 @@ pub(crate) fn contact_step(
                 }
             }
         }
+        // The end's consistency (`end_admission`): every wall condition the
+        // forecast left out, with the same own plane a forecast one takes.
+        if end_admission() && !at_wall {
+            let not_reaching = |key: ContactKey, gap: f64, rate: f64| {
+                reaches(key, gap, rate).is_none().then_some(false)
+            };
+            let left_out = reaching_conditions(
+                grid,
+                traces,
+                outlines,
+                (x, v, dt),
+                planes,
+                &mut own,
+                &not_reaching,
+            );
+            // An admitted condition takes the same own plane a forecast one
+            // does (held at its start position, the velocity condition), so
+            // the step's ledger stays exact. Measured: held instead against
+            // its wall at the step's end (`at_most_across`), the conditions
+            // admitted with a start gap stopped inside the step at position
+            // level, and the frame's balance left -2.4 J/m of 25 at a soft
+            // block's impact (round-off, 1e-8, held at the start). The
+            // stand-off this hold leaves (up to 5 cells measured) is an open
+            // gap, declared: removal needs an energy-consistent velocity
+            // update at the impact (Laursen and Love 2002), not yet built.
+            for c in left_out.into_iter().filter(|c| c.key.0 == 3) {
+                let wall = planes[c.key.2];
+                let start_gap: f64 = c
+                    .points
+                    .iter()
+                    .map(|(point, w)| w * wall.inward * (x[point.particle][wall.axis] - wall.at))
+                    .sum();
+                latent.push((c, start_gap));
+            }
+            for (index, plane) in planes.iter().enumerate() {
+                for (p, q) in x.iter().enumerate() {
+                    if penalty[p] <= 0.0 || on_outline[p] {
+                        continue;
+                    }
+                    let gap = plane.inward * (q[plane.axis] - plane.at);
+                    if reaches(
+                        (0, p, index),
+                        gap,
+                        plane.inward * (v[p][plane.axis] - plane.speed),
+                    )
+                    .is_some()
+                    {
+                        continue;
+                    }
+                    own.push(Plane {
+                        at: q[plane.axis] + plane.speed * dt,
+                        ..*plane
+                    });
+                    latent.push((
+                        Contact::at(
+                            ContactPoint {
+                                particle: p,
+                                plane: own.len() - 1,
+                                partner: None,
+                                segment: None,
+                                nodal: None,
+                            },
+                            (0, p, index),
+                        ),
+                        gap,
+                    ));
+                }
+            }
+        }
         for &(p, q, plane) in pairs {
             let separation = x[p][plane.axis] - x[q][plane.axis];
             let rate = plane.inward * (v[p][plane.axis] - v[q][plane.axis]);
@@ -649,6 +776,56 @@ pub(crate) fn contact_step(
             contacts.push(seeded);
         }
     }
+    // A left-out condition the last step ended holding: a persistent
+    // contact, held from the start on its own plane at its start position
+    // like a forecast one (`persistent_hold`), from its last multipliers.
+    if persistent_hold() {
+        latent.retain(
+            |(candidate, _)| match last_held.iter().find(|w| w.0 == candidate.key) {
+                Some(&(_, multiplier, tangential, _))
+                    if !contacts.iter().any(|c| c.key == candidate.key) =>
+                {
+                    let mut seeded = candidate.clone();
+                    seeded.multiplier = multiplier;
+                    seeded.tangential = tangential;
+                    contacts.push(seeded);
+                    false
+                }
+                _ => true,
+            },
+        );
+    }
+    // The enclosed fluids, each from the last step's pressure (a warm start:
+    // the converged pressure does not depend on it), with its penalty, an
+    // iteration parameter read on the area as the contacts' is on a gap:
+    // each point's P-wave stiffness and inertia `bulk + mu + 2 m / dt^2`
+    // (the contacts' `penalty`), so a uniform normal move `d` of the points
+    // (area change `P d`, `P` the perimeter) is answered by about each
+    // point's own penalty times `d`: `k_A = sum_i k_i / P^2`.
+    if enclosure_pressures.len() != enclosed.len() {
+        *enclosure_pressures = vec![0.0; enclosed.len()];
+    }
+    let mut enclosures: Vec<Enclosure> = enclosed
+        .iter()
+        .zip(enclosure_pressures.iter())
+        .map(|(e, &pressure)| {
+            let point_penalty: f64 = e
+                .points
+                .iter()
+                .map(|&q| {
+                    let mut reached = 0.0;
+                    grid.visit(q, 0, |k, w, _| reached += w * grid.lumped[k]);
+                    solids[q].bulk + solids[q].mu + 2.0 * reached / (dt * dt)
+                })
+                .sum();
+            let perimeter = e.perimeter(|q| x[q]);
+            Enclosure {
+                pressure,
+                penalty: point_penalty / (perimeter * perimeter),
+                ..e.clone()
+            }
+        })
+        .collect();
     let mut inputs = Inputs {
         x,
         v,
@@ -664,6 +841,7 @@ pub(crate) fn contact_step(
         lagrangian: true,
         body: None,
         friction,
+        enclosures: &[],
         responses: false,
         bounded_friction: false,
         statics,
@@ -692,7 +870,15 @@ pub(crate) fn contact_step(
         ..
     } = loop {
         let solving = std::time::Instant::now();
-        let mut solution = solve(grid, &inputs, contacts, factors);
+        let mut solution = solve(
+            grid,
+            &Inputs {
+                enclosures: &enclosures,
+                ..inputs
+            },
+            contacts,
+            factors,
+        );
         solve_seconds += solving.elapsed().as_secs_f64();
         timing.add(&solution.report.timing);
         for (total, part) in phases.iter_mut().zip(solution.report.phases).skip(1) {
@@ -725,7 +911,15 @@ pub(crate) fn contact_step(
             let failed_gmres = solution.report.gmres;
             inputs.bounded_friction = true;
             let solving = std::time::Instant::now();
-            solution = solve(grid, &inputs, contacts, factors);
+            solution = solve(
+                grid,
+                &Inputs {
+                    enclosures: &enclosures,
+                    ..inputs
+                },
+                contacts,
+                factors,
+            );
             solve_seconds += solving.elapsed().as_secs_f64();
             inputs.bounded_friction = false;
             timing.add(&solution.report.timing);
@@ -853,6 +1047,21 @@ pub(crate) fn contact_step(
                 moved = true;
             }
         }
+        // A condition the forecast left out that ends across its wall
+        // beyond its tolerance joins the set, and the piece is solved again
+        // with it (`end_admission`).
+        for (candidate, start_gap) in &latent {
+            if contacts.iter().any(|c| c.key == candidate.key) {
+                continue;
+            }
+            let (g, shares) = contact_geometry(grid, x, used, &solution.u, candidate);
+            if -(g + start_gap) > allowed(candidate, &shares) {
+                contacts.push(candidate.clone());
+                moved = true;
+                #[cfg(all(test, feature = "experimental"))]
+                hooks::add_end_admission(candidate.key.2, *start_gap, -(g + start_gap));
+            }
+        }
         most = most.max(contacts.len());
         passes += 1;
         // A Newton step on the multipliers is kept only if the solve it
@@ -883,7 +1092,27 @@ pub(crate) fn contact_step(
                 continue;
             }
         }
-        let settled = !moved && deepest <= 1.0;
+        // Each enclosed fluid's pressure takes its augmented-Lagrangian
+        // update, `lambda <- lambda - k (A(x_1) - A_0)` (unclamped), and
+        // the step settles only with every area within its tolerance.
+        let mut worst_area = 0.0f64;
+        for e in enclosures.iter_mut() {
+            let end = |q: usize| {
+                x[q] + DVec2::new(
+                    grid.read(&solution.u, q, 0).0,
+                    grid.read(&solution.u, q, 1).0,
+                )
+            };
+            let tolerance = enclosure_allowance(
+                e,
+                (x, v),
+                end,
+                (contact_tolerance, dt, solution.report.residual_allowed),
+            );
+            worst_area = worst_area.max(e.gap(end).abs() / tolerance);
+            e.pressure = enclosure_pressure(e, end);
+        }
+        let settled = !moved && deepest <= 1.0 && worst_area <= 1.0;
         // The set unchanged over this pass (none released, none joined),
         // the multipliers take a semismooth Newton step instead of
         // Uzawa's (`newton_on_multipliers`); the next solve then returns
@@ -1006,6 +1235,19 @@ pub(crate) fn contact_step(
     factors.start = None;
     timing.contact = passing.elapsed().as_secs_f64() - solve_seconds - timing.multipliers;
     report.contacts = most;
+    report.impacting = contacts
+        .iter()
+        .any(|c| c.multiplier > 0.0 && !last_held.iter().any(|held| held.0 == c.key));
+    report.held_digest = contacts
+        .iter()
+        .filter(|c| c.multiplier > 0.0)
+        .map(|c| {
+            use std::hash::{Hash, Hasher};
+            let mut h = std::collections::hash_map::DefaultHasher::new();
+            c.key.hash(&mut h);
+            h.finish()
+        })
+        .fold(0, |digest, key| digest ^ key);
     // The planes this step's contacts index, for the controller's split
     // (`step_control::held_rows_energy`).
     cached_planes.clear();
@@ -1034,6 +1276,23 @@ pub(crate) fn contact_step(
                 )
         })
         .sum();
+    // Each enclosure ended within its tolerance, so its pressure's work over
+    // the step, `p (A(x_1) - A_0)`, is at most `|p|` times it.
+    report.contact_work_bound += enclosures
+        .iter()
+        .map(|e| {
+            let end = |q: usize| x[q] + DVec2::new(grid.read(&u, q, 0).0, grid.read(&u, q, 1).0);
+            e.pressure.abs()
+                * enclosure_allowance(
+                    e,
+                    (x, v),
+                    end,
+                    (contact_tolerance, dt, report.residual_allowed),
+                )
+        })
+        .sum::<f64>();
+    enclosure_pressures.clear();
+    enclosure_pressures.extend(enclosures.iter().map(|e| e.pressure));
     #[cfg(all(test, feature = "experimental"))]
     contact::count_allowance_terms(
         grid,

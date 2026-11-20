@@ -266,6 +266,11 @@ path = "examples/cpu/tl_window_lawful.rs"
 required-features = ["render"]
 
 [[example]]
+name = "tl_window_muscle"
+path = "examples/cpu/tl_window_muscle.rs"
+required-features = ["render"]
+
+[[example]]
 name = "viscoelastic_cost_probe"
 path = "examples/cpu/viscoelastic_cost_probe.rs"
 

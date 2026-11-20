@@ -504,6 +504,19 @@ pub trait MaterialModel: Send + Sync + core::fmt::Debug + AsAny {
         0.0
     }
 
+    /// The measured active properties of a muscle fiber this material
+    /// carries (`solid::hill_muscle`), `None` (the default) when passive.
+    ///
+    /// Per instance and independent of the passive law: the fiber's active
+    /// stress adds to whatever stress the material's own law gives (Millard
+    /// et al. 2013 eq. 4, active plus passive), so any solid law can carry
+    /// one. Read by the total Lagrangian solid path, which adds the fiber to
+    /// the law it runs; the explicit path refuses a material that carries one
+    /// rather than ignore it.
+    fn muscle(&self) -> Option<crate::matter::materials::solid::hill_muscle::HillMuscle> {
+        None
+    }
+
     fn params(&self) -> MaterialParams {
         MaterialParams::default()
     }
@@ -628,6 +641,9 @@ macro_rules! forward_material_model_common {
         // back to the trait defaults ("undeclared").
         fn specific_heat_j_kg_k(&self) -> f32 {
             self.inner.specific_heat_j_kg_k()
+        }
+        fn muscle(&self) -> Option<crate::matter::materials::solid::hill_muscle::HillMuscle> {
+            self.inner.muscle()
         }
         fn optical_properties(&self) -> Option<crate::energy::radiation::OpticalCoefficientsSi> {
             self.inner.optical_properties()

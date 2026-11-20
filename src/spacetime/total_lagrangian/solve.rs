@@ -113,6 +113,9 @@ pub(crate) struct Inputs<'a> {
     pub(crate) body: Option<&'a [DVec2]>,
     /// The contacts' Coulomb friction coefficients (`contact_force`).
     pub(crate) friction: Friction<'a>,
+    /// The fluids enclosed in the bodies (`Enclosure`), each holding its
+    /// area through its pressure, always active.
+    pub(crate) enclosures: &'a [Enclosure],
     /// Whether the converged solve also returns its `Response`s.
     pub(crate) responses: bool,
     /// The friction's augmentation parameter held below Alart's bound
@@ -455,6 +458,7 @@ pub(crate) fn solve(
         lagrangian,
         body,
         friction,
+        enclosures,
         responses: wants_responses,
         bounded_friction,
         statics,
@@ -905,13 +909,59 @@ pub(crate) fn solve(
                 }
             }
         }
+        // Each enclosed fluid's push on its polygon, `p grad A(x_m)` at the
+        // step's midpoint (`enclosure`), always active.
+        for e in enclosures {
+            let at = |q: usize, share: f64| {
+                x[q] + share * DVec2::new(grid.read(u, q, 0).0, grid.read(u, q, 1).0)
+            };
+            let pressure = enclosure_pressure(e, |q| at(q, 1.0));
+            if pressure == 0.0 {
+                continue;
+            }
+            for (i, &q) in e.points.iter().enumerate() {
+                let force = pressure * area_gradient(&e.points, |r| at(r, 0.5), i);
+                for a in 0..2 {
+                    if force[a] != 0.0 {
+                        grid.visit(q, a, |k, w, _| out[k] += w * force[a]);
+                    }
+                }
+            }
+        }
         out
     };
     let push = |u: &[f64]| push_with(u, None, None);
+    // The enclosed fluids' push derivative along `d`, exactly: with `p =
+    // lambda - k (A(x_1) - A_0)`, `dp = -k grad A(x_1) . d` and, the area's
+    // gradient linear in the positions, `d grad A(x_m) = grad A(d / 2)`, so
+    // `d (p grad A(x_m)) = dp grad A(x_m) + p grad A(d / 2)`.
+    let enclosure_push_product = |u: &[f64], d: &[f64]| -> Vec<f64> {
+        let mut out = vec![0.0; grid.len];
+        let moved = |y: &[f64], q: usize| DVec2::new(grid.read(y, q, 0).0, grid.read(y, q, 1).0);
+        for e in enclosures {
+            let end = |q: usize| x[q] + moved(u, q);
+            let mid = |q: usize| x[q] + 0.5 * moved(u, q);
+            let pressure = enclosure_pressure(e, end);
+            let d_area: f64 = (0..e.points.len())
+                .map(|i| area_gradient(&e.points, end, i).dot(moved(d, e.points[i])))
+                .sum();
+            let d_pressure = -e.penalty * d_area;
+            for (i, &q) in e.points.iter().enumerate() {
+                let force = d_pressure * area_gradient(&e.points, mid, i)
+                    + pressure * area_gradient(&e.points, |r| 0.5 * moved(d, r), i);
+                for a in 0..2 {
+                    if force[a] != 0.0 {
+                        grid.visit(q, a, |k, w, _| out[k] += w * force[a]);
+                    }
+                }
+            }
+        }
+        out
+    };
     // The internal force less the walls' push: what the solve linearises.
     let forces = |u: &[f64]| -> Vec<f64> {
         let mut out = internal(u);
-        if !contacts.is_empty() {
+        if !contacts.is_empty() || !enclosures.is_empty() {
             out.iter_mut().zip(push(u)).for_each(|(o, p)| *o -= p);
         }
         out
@@ -1226,6 +1276,24 @@ pub(crate) fn solve(
                 (u, r) = (linear, r_linear);
             }
         }
+    }
+    // No admissible start among those: the start state itself (`u = 0`,
+    // each point's deformation its start's), admissible whenever the step
+    // starts admissible. The line search below only shortens a step from
+    // its iterate toward that iterate, so from an inadmissible start no
+    // trial is ever admissible, whatever the step's length (measured: a
+    // soft block's impact, one point at det F ~ 0+ at the start, the
+    // predictor and the linear start past it, every Newton iteration's
+    // backtracking at its floor, the step halved to 1e-14 s). Test builds:
+    // `EMERGE_PROBE_ADMISSIBLE_START`, under evaluation.
+    #[cfg(all(test, feature = "experimental"))]
+    if std::env::var_os("EMERGE_PROBE_ADMISSIBLE_START").is_some()
+        && !admissible(&u)
+        && admissible(&zero)
+    {
+        hooks::add_evaluation(2);
+        r = residual(&zero);
+        u = zero.clone();
     }
     report.start_residual = largest(&r) / scale;
     report.residual_allowed = (settings.newton_tolerance * scale).max(floor);
@@ -1792,6 +1860,11 @@ pub(crate) fn solve(
             }
             timed(&push_clock, pushing);
         }
+        if !enclosures.is_empty() {
+            for (o, value) in out.iter_mut().zip(enclosure_push_product(u, d)) {
+                *o -= value;
+            }
+        }
         gauge_force(d, &mut out);
         #[cfg(all(test, feature = "experimental"))]
         let part = Instant::now();
@@ -1826,7 +1899,7 @@ pub(crate) fn solve(
     // multiplier step it feeds (Eckstein and Silva, Math. Program. 141
     // (2013), eq. 12; Rockafellar's criteria).
     let noise = |u: &[f64]| -> f64 {
-        contacts.iter().fold(floor, |most, c| {
+        let contacts_noise = contacts.iter().fold(floor, |most, c| {
             let (_, shares) = contact_geometry(grid, x, planes, u, c);
             most.max(
                 contact_penalty(c, penalty)
@@ -1834,6 +1907,15 @@ pub(crate) fn solve(
                     * f64::EPSILON
                     * contact_round_off_scale(grid, x, planes, u, &shares),
             )
+        });
+        // An enclosure's push carries its area's round-off times its
+        // penalty along each point's gradient.
+        enclosures.iter().fold(contacts_noise, |most, e| {
+            let end = |q: usize| x[q] + DVec2::new(grid.read(u, q, 0).0, grid.read(u, q, 1).0);
+            let widest = (0..e.points.len())
+                .map(|i| area_gradient(&e.points, end, i).length())
+                .fold(0.0f64, f64::max);
+            most.max(e.penalty * area_round_off(e, end) * widest)
         })
     };
     let (mut best, mut since_best) = (f64::INFINITY, 0u32);
@@ -2010,6 +2092,32 @@ pub(crate) fn solve(
             }
         }
         if !accepted {
+            #[cfg(all(test, feature = "experimental"))]
+            if slope < 0.0 {
+                // The tested points that refuse the smallest trial: their
+                // index, det F at the current iterate and at the trial, and
+                // their reference volume.
+                let tiny: Vec<f64> = u
+                    .iter()
+                    .zip(&delta)
+                    .map(|(a, b)| a + SHORTEST_STEP * b)
+                    .collect();
+                if !admissible(&tiny) {
+                    hooks::add_inadmissible_exit();
+                    if let Some(p) = (0..n).find(|&p| {
+                        v0[p] > 0.0
+                            && (deformation_at(&tiny, p).determinant() <= 0.0
+                                || through_axis(&tiny, p))
+                    }) {
+                        hooks::set_inadmissible_point((
+                            p,
+                            deformation_at(&u, p).determinant(),
+                            deformation_at(&tiny, p).determinant(),
+                            v0[p],
+                        ));
+                    }
+                }
+            }
             // Within the evaluation noise a decrease cannot be resolved:
             // that is the stagnation already declared above.
             if worst <= noise(&u) {

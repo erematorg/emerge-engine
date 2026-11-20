@@ -35,8 +35,8 @@ use crate::matter::materials::solid::von_mises::VonMisesMaterial;
 use crate::spacetime::solver::config::SpawnRegion;
 use crate::spacetime::solver::config::SpawnShape;
 use crate::spacetime::total_lagrangian::{
-    ActiveFiber, ConservingSettings, ContactKey, ContactSet, Elastic, Estimator, Friction,
-    GridLayout, LagrangianCache, Modes, Particles, Plane, Setae, StepControl, body_modes,
+    ActiveFiber, ConservingSettings, ContactKey, ContactSet, Elastic, Enclosure, Estimator,
+    Friction, GridLayout, LagrangianCache, Modes, Particles, Plane, Setae, StepControl, body_modes,
     contact_grid, controlled_step, start_velocity_field, tolerance_energy,
 };
 use crate::spacetime::transfer::friction_heat::MIN_APPLIED_TEMPERATURE_RISE_K;
@@ -115,6 +115,9 @@ pub(crate) struct TotalLagrangianState {
     outlines: Vec<Vec<usize>>,
     /// Per outline, the indices (into it) of its corners.
     corners: Vec<Vec<usize>>,
+    /// The fluids enclosed in the bodies, each holding its area
+    /// (`Simulation::add_total_lagrangian_enclosure`).
+    enclosures: Vec<Enclosure>,
     /// How many of the entries are the solids' particles.
     particles: usize,
     /// Each contact point's host, the particle of its body nearest to it in
@@ -320,7 +323,7 @@ impl Simulation {
                     .is_none()
         }) {
             refuse(
-                "muscle activation on a material without a muscle record (CorotatedMaterial::muscle)",
+                "muscle activation on a material without a muscle record (MaterialModel::muscle)",
             );
         }
         if self.particles.pinned.iter().any(|&p| p != 0) {
@@ -362,17 +365,26 @@ impl Simulation {
         }
     }
 
-    /// Material `id`'s muscle record, if it is a corotated material that
-    /// carries one.
+    /// Material `id`'s muscle record (`MaterialModel::muscle`), whatever its
+    /// passive law.
     fn total_lagrangian_muscle(
         &self,
         id: u32,
     ) -> Option<crate::matter::materials::solid::hill_muscle::HillMuscle> {
-        self.materials
-            .get(id)
-            .as_any()
-            .downcast_ref::<CorotatedMaterial>()
-            .and_then(|m| m.muscle)
+        self.materials.get(id).muscle()
+    }
+
+    /// The work the sources inside the bodies can do over their own extent
+    /// (`tolerance_energy`'s `inner_work`), J/m: each particle's muscle
+    /// fiber, its maximal isometric stress times its reference volume,
+    /// whatever its activation now.
+    fn total_lagrangian_inner_work(&self, state: &TotalLagrangianState) -> f64 {
+        (0..state.particles)
+            .filter_map(|p| {
+                self.total_lagrangian_muscle(self.particles.material_id[p])
+                    .map(|m| m.max_isometric_stress_pa * state.v0[p])
+            })
+            .sum()
     }
 
     /// The host's activations into the step's solids, each frame: a fiber
@@ -477,9 +489,33 @@ impl Simulation {
                     }),
                 }
             }
-            None if any.downcast_ref::<NeoHookeanMaterial>().is_some() => panic!(
-                "neo-Hookean on the total Lagrangian solid path: not yet (the step needs its own law in f64);                  material {id}"
-            ),
+            // The compressible neo-Hookean solid, Simo and Pister's energy
+            // `mu/2 (I1 - 3) - mu ln J + lambda/2 (ln J)^2` (`matter`'s
+            // `neo_hookean`), from the material's Lame moduli. Its energy
+            // grows without bound as `J -> 0` (Kelly, Solid Mechanics Part
+            // III, sec. 4.2: the stored energy "tends to infinity as the
+            // material is compressed to a point"), which the corotated law's
+            // `lambda/2 (J - 1)^2` does not: a corotated body pressed past
+            // `lambda` collapses to zero volume at a finite energy (measured,
+            // a soft block thrown at a wall, one particle to det F 4e-10).
+            // The explicit path's `NeoHookeanMaterial` stress is a different
+            // law with the same linearisation (`neo_hookean`'s note); this
+            // path takes the sourced one. The terms this path does not carry
+            // are refused rather than dropped.
+            None if any.downcast_ref::<NeoHookeanMaterial>().is_some() => {
+                let m = any
+                    .downcast_ref::<NeoHookeanMaterial>()
+                    .expect("checked by the guard");
+                assert!(
+                    m.thermal_expansion == 0.0
+                        && m.active_stress_coeff == 0.0
+                        && m.damage_softening_rate == 0.0
+                        && m.viscosity == 0.0,
+                    "neo-Hookean on the total Lagrangian solid path: thermal softening, the explicit path's isotropic active stress (a muscle goes in `muscle`), damage and viscosity are not carried yet; material {id}"
+                );
+                let units = GridUnits::of(&self.config);
+                Elastic::neo_hookean(units.stress(m.lambda), units.stress(m.mu))
+            }
             None => panic!(
                 "the total Lagrangian solid path supports the corotated elastic solid only; material {id} is {model:?}"
             ),
@@ -543,6 +579,23 @@ impl Simulation {
             })
             .collect();
         let mut solids: Vec<Elastic> = (0..n).map(|p| self.total_lagrangian_solid(p)).collect();
+        // Each enclosed fluid, holding the area its polygon has in the
+        // reference configuration; its mass lumped on the polygon's
+        // particles in equal shares. Adaptation, declared: the fluid's
+        // inertia rides on its wall (no flow inside it is resolved), and its
+        // weight with it; removal: the fluid carried by its own unknowns.
+        let enclosures: Vec<Enclosure> = self
+            .total_lagrangian_enclosures
+            .iter()
+            .map(|(points, density)| {
+                let e = Enclosure::new(points.clone().into_boxed_slice(), &reference);
+                let share = density * e.rest_area / points.len() as f64;
+                for &q in points {
+                    mass[q] += share;
+                }
+                e
+            })
+            .collect();
         let mut penalty = vec![0.0; n];
         let (mut outlines, mut corners, mut hosts) = (Vec::new(), Vec::new(), Vec::new());
         // Each body's mass (its tagged particles') and its outline's
@@ -608,6 +661,7 @@ impl Simulation {
             penalty,
             outlines,
             corners,
+            enclosures,
             particles: n,
             hosts,
             cache: None,
@@ -664,7 +718,7 @@ impl Simulation {
             })
             .sum();
         state.tolerance_energy = tolerance_energy(
-            kinetic_and_stored,
+            kinetic_and_stored + self.total_lagrangian_inner_work(&state),
             self.total_lagrangian_gravity(),
             bodies
                 .iter()
@@ -731,8 +785,12 @@ impl Simulation {
         state.modal_tolerance = config.tolerance;
         let framing = std::time::Instant::now();
         let length = f64::from(self.config.dt);
+        // The modal flight and rest carry a free body's own modes, which do
+        // not hold an enclosed fluid's area: such a body is stepped
+        // (declared; removal: the enclosures' constraint in the modes).
+        let carried = !active && state.enclosures.is_empty();
         frame.modal = config.modal_flight
-            && !active
+            && carried
             && Self::fly_total_lagrangian_frame(&mut state, (&planes, gravity), length);
         // A damped flight's heat (`Flight::carry_branches`), deposited like
         // the step's.
@@ -754,12 +812,12 @@ impl Simulation {
         // coefficient's; removal: each held contact's own coefficient in
         // the basis).
         let rest_friction = friction.uniform();
-        if config.modal_rest && !frame.modal && !active && rest_friction.is_none() {
+        if config.modal_rest && !frame.modal && carried && rest_friction.is_none() {
             state.modal_rest_refused += 1;
         }
         frame.modal_rest = !frame.modal
             && config.modal_rest
-            && !active
+            && carried
             && rest_friction.is_some_and(|mu| {
                 rest::rest_frame(&mut state, (&planes, mu, gravity), (now, length))
             });
@@ -789,7 +847,7 @@ impl Simulation {
         };
         // A frame that is not flown whole: flown up to its contact
         // (`handoff`), the step from there.
-        let handoff = config.subframe_handoff && config.modal_flight && !active;
+        let handoff = config.subframe_handoff && config.modal_flight && carried;
         let mut flown_change = 0.0;
         if frame.modal {
             state.held_since_flight = false;
@@ -837,6 +895,7 @@ impl Simulation {
                             outlines: &state.outlines,
                             corners: &state.corners,
                             friction: friction.view(),
+                            enclosures: &state.enclosures,
                         },
                         &state.penalty,
                         settings,
@@ -1184,6 +1243,58 @@ impl Simulation {
         }
     }
 
+    /// Encloses an incompressible fluid of density `fluid_density_kg_m3` in
+    /// the closed polygon through the particles `points`, in order,
+    /// counter-clockwise: the fluid holds the polygon's area, its pressure
+    /// whatever holding it takes (`total_lagrangian::Enclosure`), as the
+    /// coelomic fluid of a segment of an earthworm, which can neither
+    /// escape nor be compressed (Quillin, J. Exp. Biol. 202 (1999), after
+    /// Newell 1950). The total Lagrangian path only, before its first
+    /// frame.
+    pub fn add_total_lagrangian_enclosure(&mut self, points: Vec<usize>, fluid_density_kg_m3: f64) {
+        assert!(
+            self.config.total_lagrangian.is_some(),
+            "an enclosed fluid is carried by the total Lagrangian path only"
+        );
+        assert!(
+            self.total_lagrangian.is_none(),
+            "an enclosed fluid is added before the path's first frame"
+        );
+        assert!(
+            points.iter().all(|&p| p < self.particles.len()),
+            "an enclosure's points are particles"
+        );
+        assert!(
+            fluid_density_kg_m3.is_finite() && fluid_density_kg_m3 >= 0.0,
+            "a fluid's density is finite and not negative, got {fluid_density_kg_m3}"
+        );
+        self.total_lagrangian_enclosures
+            .push((points, fluid_density_kg_m3));
+    }
+
+    /// Each enclosed fluid's pressure at the last step's end, Pa, in the
+    /// order they were added; empty before the path's first step.
+    pub fn total_lagrangian_enclosure_pressures(&self) -> Vec<f64> {
+        self.total_lagrangian
+            .as_ref()
+            .and_then(|state| state.cache.as_ref())
+            .map(|cache| cache.enclosure_pressures.clone())
+            .unwrap_or_default()
+    }
+
+    /// Each enclosed fluid's area now over the one it holds, minus one.
+    pub fn total_lagrangian_enclosure_strains(&self) -> Vec<f64> {
+        self.total_lagrangian
+            .as_ref()
+            .map_or_else(Vec::new, |state| {
+                state
+                    .enclosures
+                    .iter()
+                    .map(|e| e.gap(|q| state.x[q]) / e.rest_area)
+                    .collect()
+            })
+    }
+
     /// The last frame on the total Lagrangian solid path, when it is on.
     /// Gives every particle of the body tagged `tag` the velocity change
     /// `dv`, m/s, at once: an impulse from outside, as a hand's flick
@@ -1220,11 +1331,12 @@ impl Simulation {
             return;
         };
         let mut kicked = vec![false; state.particles];
-        let mut work = 0.0;
+        let (mut work, mut own) = (0.0, 0.0);
         for &p in which {
             if !kicked[p] {
                 kicked[p] = true;
                 work += state.mass[p] * (state.v[p].dot(dv) + 0.5 * dv.length_squared());
+                own += 0.5 * state.mass[p] * dv.length_squared();
                 state.v[p] += dv;
             }
         }
@@ -1235,6 +1347,12 @@ impl Simulation {
             }
         }
         state.external_work += work;
+        // The kick's own kinetic energy, `sum_p m_p |dv|^2 / 2` (invariant
+        // under the frame's choice, as `tolerance_energy`'s terms), joins the
+        // scale the step tolerance is relative to: energy put in from
+        // outside, which the start could not know (a body at rest without
+        // gravity, then flicked, would otherwise have none).
+        state.tolerance_energy += own;
         if state.flight.take().is_some() {
             state.hand_backs += 1;
         }
@@ -1287,6 +1405,14 @@ mod outline_velocity_tests;
 mod at_rest_tests;
 
 #[cfg(all(test, feature = "experimental"))]
+#[path = "total_lagrangian_solids/probes/muscle_any_law_tests.rs"]
+mod muscle_any_law_tests;
+
+#[cfg(all(test, feature = "experimental"))]
+#[path = "total_lagrangian_solids/probes/enclosure_tests.rs"]
+mod enclosure_tests;
+
+#[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/damped_rest_tests.rs"]
 mod damped_rest_tests;
 
@@ -1333,6 +1459,10 @@ mod pressure_wave_energy;
 #[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/realtime_harness_probes.rs"]
 mod realtime_harness_probes;
+
+#[cfg(all(test, feature = "experimental"))]
+#[path = "total_lagrangian_solids/probes/attack.rs"]
+mod attack;
 #[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/step_sweep.rs"]
 mod step_sweep;

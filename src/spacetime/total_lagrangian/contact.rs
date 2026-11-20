@@ -621,6 +621,9 @@ pub struct ContactSet<'a> {
     /// Coulomb's friction coefficient of each contact, by the pair of
     /// surfaces it joins (`contact_force`).
     pub friction: Friction<'a>,
+    /// The fluids enclosed in the bodies (`Enclosure`): their polygons and
+    /// the areas they hold; the step carries their pressures.
+    pub enclosures: &'a [Enclosure],
 }
 
 /// Coulomb's friction coefficient of a contact, a property of the PAIR of

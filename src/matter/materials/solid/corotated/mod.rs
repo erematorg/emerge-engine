@@ -223,6 +223,10 @@ impl MaterialModel for CorotatedMaterial {
         self.specific_heat_j_kg_k
     }
 
+    fn muscle(&self) -> Option<crate::matter::materials::solid::hill_muscle::HillMuscle> {
+        self.muscle
+    }
+
     fn params(&self) -> MaterialParams {
         MaterialParams {
             model: ConstitutiveModel::Corotated as u32,

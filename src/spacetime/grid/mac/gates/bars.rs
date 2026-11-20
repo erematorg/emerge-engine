@@ -296,6 +296,7 @@ fn bar_impact_run(courant: Option<f64>, cells: usize) -> String {
         outlines: &[],
         corners: &[],
         friction: crate::spacetime::total_lagrangian::Friction::Uniform(0.0),
+        enclosures: &[],
     };
     let (mut step_length, mut accepted, mut rejected, mut solves) = (dt, 0u32, 0u32, 0u32);
     let (mut after_release, mut shortest, mut solved, mut push_time) =
@@ -733,6 +734,7 @@ fn two_bar_impact_run(courant: Option<f64>, cells: usize) -> String {
                     outlines: &[],
                     corners: &[],
                     friction: crate::spacetime::total_lagrangian::Friction::Uniform(0.0),
+                    enclosures: &[],
                 },
                 &penalty,
                 &settings,

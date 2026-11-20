@@ -719,6 +719,7 @@ impl Scene {
                     outlines: &[],
                     corners: &[],
                     friction: crate::spacetime::total_lagrangian::Friction::Uniform(0.0),
+                    enclosures: &[],
                 },
                 &penalty,
                 &settings,

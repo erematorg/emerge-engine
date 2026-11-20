@@ -1492,6 +1492,7 @@ fn probe_cycling_reading() {
 #[ignore = "probe: repeated internal-force evaluations, counts"]
 fn probe_internal_repeats() {
     use crate::spacetime::total_lagrangian::hooks;
+    hooks::set_repeats(true);
     let print = |scene: &str, c: [u64; 7]| {
         println!(
             "repeats {scene}: evaluations {}, repeated in the same solve {}, repeated from another solve {} ({:.2} % in all); solves {}, fully repeated {} ({} evaluations), partly {}",
@@ -1531,6 +1532,7 @@ fn probe_internal_repeats() {
 #[ignore = "probe: reused halves and their shadow checks, counts"]
 fn probe_reused_halves() {
     use crate::spacetime::total_lagrangian::hooks;
+    hooks::set_repeats(true);
     use glam::DVec2;
     let print = |scene: &str| {
         let r = hooks::take_reused();
@@ -1723,6 +1725,7 @@ fn probe_kept_reaching() {
         .split(',')
         .filter_map(|t| t.trim().parse().ok())
         .collect();
+    hooks::set_kept_reaching(true);
     for tolerance in tolerances {
         hooks::take_kept_reaching();
         let mut sim = window_drop(tolerance);

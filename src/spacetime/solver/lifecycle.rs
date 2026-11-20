@@ -74,6 +74,7 @@ impl Simulation {
             grain_populations: Vec::new(),
             total_lagrangian: None,
             total_lagrangian_outlines: Vec::new(),
+            total_lagrangian_enclosures: Vec::new(),
         }
     }
 
@@ -167,6 +168,7 @@ impl Simulation {
             grain_populations: Vec::new(),
             total_lagrangian: None,
             total_lagrangian_outlines: outline.into_iter().collect(),
+            total_lagrangian_enclosures: Vec::new(),
         };
         solver
             .spatial_hash
