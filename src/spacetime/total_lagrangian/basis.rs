@@ -974,23 +974,24 @@ impl Grid {
             // block's 95th-percentile frame +4.6 %), so it is used only where
             // it brings the couplings into the band.
             if !component.iter().any(|&k| linked[k]) {
-                // Lever L-B, under measurement: a lone body wider than tall
-                // numbered column by column (then row, then axis), so the
-                // band spans its short side instead of its long one.
-                #[cfg(all(test, feature = "experimental"))]
-                {
-                    let span = |pick: &dyn Fn(&(i64, i64)) -> i64| {
-                        let values = component.iter().map(|&k| pick(&key[k]));
-                        values.clone().max().unwrap_or(0) - values.min().unwrap_or(0)
-                    };
-                    let column = |q: &(i64, i64)| q.1.div_euclid(2);
-                    if super::hooks::transpose_lone() && span(&column) > span(&|q| q.0) {
-                        component.sort_by_key(|&k| {
-                            (key[k].1.div_euclid(2), key[k].0, key[k].1.rem_euclid(2))
-                        });
-                        sequence.extend(component);
-                        continue;
-                    }
+                // A lone body wider than tall numbered column by column (then
+                // row, then axis), so its band spans its short side: the band
+                // factor's width is the long side's otherwise (a 40 x 4 block
+                // 333 against 45), and its solve and factorisation scale with
+                // it. Measured at four sizes: identical step, Newton, GMRES
+                // and factorization counts, no pivot lifted to the floor in
+                // either order (`column_first`).
+                let span = |pick: &dyn Fn(&(i64, i64)) -> i64| {
+                    let values = component.iter().map(|&k| pick(&key[k]));
+                    values.clone().max().unwrap_or(0) - values.min().unwrap_or(0)
+                };
+                let column = |q: &(i64, i64)| q.1.div_euclid(2);
+                if column_first() && span(&column) > span(&|q| q.0) {
+                    component.sort_by_key(|&k| {
+                        (key[k].1.div_euclid(2), key[k].0, key[k].1.rem_euclid(2))
+                    });
+                    sequence.extend(component);
+                    continue;
                 }
                 component.sort_by_key(|&k| key[k]);
                 sequence.extend(component);
@@ -1106,4 +1107,17 @@ pub(crate) fn parallel_scatter(
         total.iter_mut().zip(part).for_each(|(x, y)| *x += y);
     }
     total
+}
+
+/// Whether a lone body wider than tall is numbered column by column
+/// (`build_empty_band`): on; in test builds `EMERGE_PROBE_ROW_ORDER` keeps
+/// the row order, for comparison.
+#[cfg(all(test, feature = "experimental"))]
+fn column_first() -> bool {
+    std::env::var_os("EMERGE_PROBE_ROW_ORDER").is_none()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn column_first() -> bool {
+    true
 }

@@ -547,6 +547,16 @@ impl Simulation {
             .iter()
             .map(|&q| units.position(q))
             .collect();
+        // `EMERGE_PROBE_ULP_NUDGE=p`: particle p's start x raised by one ulp,
+        // the null envelope of a round-off-class lever (a judge, test builds).
+        #[cfg(all(test, feature = "experimental"))]
+        if let Some(p) = std::env::var("EMERGE_PROBE_ULP_NUDGE")
+            .ok()
+            .and_then(|v| v.parse::<usize>().ok())
+            .filter(|&p| p < reference.len())
+        {
+            reference[p].x = f64::from_bits(reference[p].x.to_bits() + 1);
+        }
         let mut v: Vec<DVec2> = self
             .particles
             .v

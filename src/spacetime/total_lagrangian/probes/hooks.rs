@@ -1582,9 +1582,3 @@ pub(crate) fn take_band_counts() -> (usize, usize, usize) {
         BAND_LIFTED.swap(0, Relaxed),
     )
 }
-
-/// Lever L-B under measurement: a lone body wider than tall numbered
-/// column by column (`EMERGE_PROBE_TRANSPOSE_LONE`).
-pub(crate) fn transpose_lone() -> bool {
-    std::env::var_os("EMERGE_PROBE_TRANSPOSE_LONE").is_some()
-}
