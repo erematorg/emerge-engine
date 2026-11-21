@@ -13,8 +13,8 @@
 //! contact, so the step and the flight do not alternate as the body nears
 //! the wall. Each flown segment's energy change (the linearisation's
 //! residual) enters the frame's `modal_energy_change`, as a flown frame's
-//! does; a segment that changes it beyond the step's bound is stepped
-//! instead (`modal_energy_kept`). Undamped flights only: a damped flight's propagator advances whole
+//! does; a segment whose residual exceeds the step's allowance is stepped
+//! instead (`flown_energy_kept`). Undamped flights only: a damped flight's propagator advances whole
 //! frames (`Flight::rebuild`), so with relaxation branches the frame is
 //! stepped as before (declared).
 
@@ -174,7 +174,7 @@ impl Simulation {
     pub(super) fn fly_as_far_as_clear(
         &self,
         state: &mut TotalLagrangianState,
-        (planes, gravity): (&[Plane], DVec2),
+        (planes, gravity, budget): (&[Plane], DVec2, f64),
         (t0, t1): (f64, f64),
     ) -> (f64, f64) {
         #[cfg(all(test, feature = "experimental"))]
@@ -269,9 +269,8 @@ impl Simulation {
             return (t0, 0.0);
         };
         let before = self.total_lagrangian_energy(state);
-        let held = kinetic_and_stored(state);
-        let solids = state.solids.clone();
         let start = (state.x.clone(), state.v.clone(), state.f.clone());
+        let solids = state.solids.clone();
         if !flight.rebuild(&modes, gravity, reach, state) {
             state.modes = Some(Some(modes));
             state.modal_check_failed += 1;
@@ -298,8 +297,9 @@ impl Simulation {
             return (t0, 0.0);
         }
         flight.carry_branches(&modes, state, &start.2);
-        // Undamped here (above): no heat made.
-        if !modal_energy_kept(state, gravity, (before, held), 0.0) {
+        // The span's energy residual within the step's allowance, or the
+        // step takes it (`flown_energy_kept`).
+        if !super::flown_energy_kept(state, gravity, (before, &flight.heat), budget) {
             (state.x, state.v, state.f) = start;
             state.solids = solids;
             state.modes = Some(Some(modes));

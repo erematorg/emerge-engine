@@ -781,6 +781,9 @@ impl Simulation {
         // free body's own modes, are left to the step while any fiber pulls.
         let active = self.carry_total_lagrangian_activations(&mut state);
         let scale = state.tolerance_energy.max(f64::MIN_POSITIVE).sqrt();
+        // The energy a flown span may leave off (`flown_energy_kept`): the
+        // error energy the controller allows one step, `(rho tol)^2 E0`.
+        let flight_budget = (control.safety * control.tolerance * scale).powi(2);
         let mut frame = TotalLagrangianFrame::default();
         state.modal_tolerance = config.tolerance;
         let framing = std::time::Instant::now();
@@ -791,7 +794,11 @@ impl Simulation {
         let carried = !active && state.enclosures.is_empty();
         frame.modal = config.modal_flight
             && carried
-            && Self::fly_total_lagrangian_frame(&mut state, (&planes, gravity), length);
+            && Self::fly_total_lagrangian_frame(
+                &mut state,
+                (&planes, gravity),
+                (length, flight_budget),
+            );
         // A damped flight's heat (`Flight::carry_branches`), deposited like
         // the step's.
         if frame.modal
@@ -803,7 +810,7 @@ impl Simulation {
             self.deposit_total_lagrangian_heat(&mut state, &made);
         }
         if frame.modal {
-            frame.modal_energy_bound += state.modal_energy_bound;
+            frame.modal_energy_bound += flight_budget;
         }
         let now = state.time;
         // The rest basis takes one friction coefficient for its cone
@@ -853,13 +860,16 @@ impl Simulation {
             state.held_since_flight = false;
         }
         if handoff && remaining > 0.0 {
-            let (reach, change) =
-                self.fly_as_far_as_clear(&mut state, (&planes, gravity), (now, now + length));
+            let (reach, change) = self.fly_as_far_as_clear(
+                &mut state,
+                (&planes, gravity, flight_budget),
+                (now, now + length),
+            );
             if reach > now {
                 state.held_since_flight = false;
             }
             if reach > now {
-                frame.modal_energy_bound += state.modal_energy_bound;
+                frame.modal_energy_bound += flight_budget;
             }
             frame.flown += reach - now;
             flown_change += change;
@@ -969,11 +979,14 @@ impl Simulation {
             if handoff && state.held_since_flight && free && remaining > 4.0 * f64::EPSILON * length
             {
                 let at = now + length - remaining;
-                let (reach, change) =
-                    self.fly_as_far_as_clear(&mut state, (&planes, gravity), (at, now + length));
+                let (reach, change) = self.fly_as_far_as_clear(
+                    &mut state,
+                    (&planes, gravity, flight_budget),
+                    (at, now + length),
+                );
                 if reach > at {
                     frame.flown += reach - at;
-                    frame.modal_energy_bound += state.modal_energy_bound;
+                    frame.modal_energy_bound += flight_budget;
                     flown_change += change;
                     remaining = now + length - reach;
                     state.held_since_flight = false;
@@ -1116,7 +1129,7 @@ impl Simulation {
     fn fly_total_lagrangian_frame(
         state: &mut TotalLagrangianState,
         (planes, gravity): (&[Plane], DVec2),
-        length: f64,
+        (length, budget): (f64, f64),
     ) -> bool {
         #[cfg(all(test, feature = "experimental"))]
         if let Some(flown) = exponential_flight::fly_frame(state, (planes, gravity), length) {
@@ -1168,9 +1181,8 @@ impl Simulation {
         let Some(Some(modes)) = state.modes.take() else {
             return false;
         };
-        let before = (solids_energy(state, gravity), kinetic_and_stored(state));
-        let solids = state.solids.clone();
         let start = (state.x.clone(), state.v.clone(), state.f.clone());
+        let (before, solids) = (flown_energy(state, gravity), state.solids.clone());
         if !flight.rebuild(&modes, gravity, t1, state) {
             state.modes = Some(Some(modes));
             state.modal_check_failed += 1;
@@ -1199,8 +1211,7 @@ impl Simulation {
             return false;
         }
         flight.carry_branches(&modes, state, &start.2);
-        let made: f64 = flight.heat.iter().sum();
-        if !modal_energy_kept(state, gravity, before, made) {
+        if !flown_energy_kept(state, gravity, (before, &flight.heat), budget) {
             (state.x, state.v, state.f) = start;
             state.solids = solids;
             state.modes = Some(Some(modes));
@@ -1375,6 +1386,36 @@ mod walls;
 use flight::Flight;
 mod rest;
 use rest::Rest;
+
+/// The mechanical energy of the path's particles: kinetic and stored, less
+/// gravity's potential (`frame::particle_energy`).
+fn flown_energy(state: &TotalLagrangianState, gravity: DVec2) -> f64 {
+    (0..state.particles)
+        .map(|p| {
+            let (kinetic, stored, potential) = frame::particle_energy(state, gravity, p);
+            kinetic + stored - potential
+        })
+        .sum()
+}
+
+/// Whether a flown span kept the energy within the step's own allowance:
+/// the rebuilt state's energy plus the heat the span's branches made, less
+/// the span's start, is the linear modes' residual (the law's nonlinearity,
+/// `flight`), which nothing else bounds. A span is flown only when that
+/// residual is within `budget`, the error energy the controller allows one
+/// step (`(rho tol)^2 E0`), so the flight's energy error falls with the
+/// tolerance as the step's error does; otherwise the step takes the span.
+/// The rule set for the modal rest (gated by its
+/// linearisation error), applied to the flight.
+fn flown_energy_kept(
+    state: &TotalLagrangianState,
+    gravity: DVec2,
+    (before, heat): (f64, &[f64]),
+    budget: f64,
+) -> bool {
+    let residual = flown_energy(state, gravity) + heat.iter().sum::<f64>() - before;
+    residual.abs() <= budget
+}
 
 #[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/cap.rs"]
