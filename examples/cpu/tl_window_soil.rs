@@ -57,6 +57,10 @@ const NEUTRAL_ID: u32 = 14;
 static WIDTH: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
 const MARGIN: u32 = 12;
 
+/// `--modal-rest`: carry the slab's rest by its constrained modes
+/// (`TotalLagrangianConfig::with_modal_rest`, off by default).
+static MODAL_REST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+
 fn width_cells() -> u32 {
     *WIDTH.get_or_init(|| 8 * ACROSS as u32)
 }
@@ -68,7 +72,11 @@ fn scene() -> (Simulation, u32) {
     let mut config = SimConfig::earth(grid_cells() as usize, cell_m, FRAME_S);
     let mut path = TotalLagrangianConfig::new(TOLERANCE);
     path.settings.forecast_activation = true;
-    config.total_lagrangian = Some(path.with_subframe_handoff());
+    path = path.with_subframe_handoff();
+    if *MODAL_REST.get_or_init(|| false) {
+        path = path.with_modal_rest();
+    }
+    config.total_lagrangian = Some(path);
     let mut sim = Simulation::empty(config);
     let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
     let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
@@ -208,10 +216,14 @@ fn smoke(frames: usize) {
         let f = sim.total_lagrangian_frame().expect("the path is on");
         let particles: Vec<Particle> = sim.particles().iter().collect();
         println!(
-            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} contacts {} | balance {:+.3e} J/m | height {:.9} m",
+            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} rest {} (frames {} hand-backs {} refused {}) contacts {} | balance {:+.3e} J/m | height {:.9} m",
             f.steps,
             f.rejected,
             f.modal,
+            f.modal_rest,
+            f.modal_rest_frames,
+            f.rest_hand_backs,
+            f.modal_rest_refused,
             f.contacts,
             f.balance,
             centroid_height_m(&particles, &config)
@@ -617,6 +629,9 @@ fn main() {
                         }),
                 );
             }
+            "--modal-rest" => {
+                MODAL_REST.set(true).expect("the rest mode is set once");
+            }
             "--width" => {
                 let cells = args
                     .next()
@@ -630,7 +645,7 @@ fn main() {
             }
             other => {
                 eprintln!(
-                    "unknown argument {other}; usage: tl_window_soil [--smoke N] [--width CELLS]"
+                    "unknown argument {other}; usage: tl_window_soil [--smoke N] [--width CELLS] [--modal-rest]"
                 );
                 std::process::exit(2);
             }
