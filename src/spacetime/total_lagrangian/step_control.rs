@@ -548,8 +548,14 @@ fn floor_knobs() -> (usize, bool) {
 }
 
 /// Whether the controller reads eq. 69's per-condition impacting status
-/// (`StepReport::impacting`): in test builds `EMERGE_PROBE_IMPACT_STATUS`,
-/// under evaluation; off otherwise until judged.
+/// (`StepReport::impacting`). OFF by default:
+/// measured, with the impact
+/// status, the persistent hold and the impact velocity on together, the
+/// ductile slide ran 0.17103 m against v0^2 / (2 mu g) = 0.16989 m, a block at
+/// rest took 2 steps a frame instead of 1, and a rod's contact time on a
+/// tied floor moved from -1.36e-2 to -6.2e-5; each rule alone passes the slide. Removal: the combination's cause found at its
+/// root. Test builds: `EMERGE_PROBE_IMPACT_STATUS`, `EMERGE_PROBE_PERSISTENT_HOLD`,
+/// `EMERGE_PROBE_IMPACT_VELOCITY`, each on its own.
 #[cfg(all(test, feature = "experimental"))]
 fn impact_status() -> bool {
     std::env::var_os("EMERGE_PROBE_IMPACT_STATUS").is_some()
@@ -561,8 +567,14 @@ fn impact_status() -> bool {
 }
 
 /// Whether an impacting pair whose tries agree on the impact is judged on
-/// velocities too (Acary RR-7151 Prop. 3 case 1): in test builds
-/// `EMERGE_PROBE_IMPACT_VELOCITY`, under evaluation; off otherwise.
+/// velocities too (Acary RR-7151 Prop. 3 case 1). OFF by default:
+/// measured, with the impact
+/// status, the persistent hold and the impact velocity on together, the
+/// ductile slide ran 0.17103 m against v0^2 / (2 mu g) = 0.16989 m, a block at
+/// rest took 2 steps a frame instead of 1, and a rod's contact time on a
+/// tied floor moved from -1.36e-2 to -6.2e-5; each rule alone passes the slide. Removal: the combination's cause found at its
+/// root. Test builds: `EMERGE_PROBE_IMPACT_STATUS`, `EMERGE_PROBE_PERSISTENT_HOLD`,
+/// `EMERGE_PROBE_IMPACT_VELOCITY`, each on its own.
 #[cfg(all(test, feature = "experimental"))]
 fn impact_velocity() -> bool {
     std::env::var_os("EMERGE_PROBE_IMPACT_VELOCITY").is_some()
@@ -1279,7 +1291,7 @@ pub fn controlled_step(
             // measured, a soft block whose corner touched a wall on nearly
             // every pair, each kept on positions only with its kinetic part
             // up to 8.8 targets, one particle crushed to det F < 0 over a
-            // few hundred pairs. Test builds: `EMERGE_PROBE_IMPACT_VELOCITY`.
+            // few hundred pairs (`impact_velocity`).
             let agreeing = impact_velocity()
                 && whole_reports.last().map(|r| r.held_digest)
                     == halves_reports.last().map(|r| r.held_digest);

@@ -363,8 +363,14 @@ pub fn step_total_lagrangian_contact(
 /// multipliers' complementarity. Not covered: conditions between two
 /// bodies (`pairs`, the outlines' segments). Measured without
 /// it: a block settling at rest, points at `U ~ 0` left out in a half step
-/// fell `1/2 g (dt/2)^2` (3.4e-4 m) across the floor. Test builds:
-/// `EMERGE_PROBE_END_ADMIT`, under evaluation.
+/// fell `1/2 g (dt/2)^2` (3.4e-4 m) across the floor.
+/// OFF (measured with each contact rule alone): an admitted
+/// condition held at its start position leaves a stand-off, which turns a
+/// flat drop on a grid offset (tilt no longer converging under refinement)
+/// and lengthens a ductile slide (0.17063 m against v0^2 / (2 mu g) =
+/// 0.16989 m). Removal: hold the admitted condition against its wall and
+/// restore the energy by Laursen and Love's velocity update (IJNME 53
+/// (2002), sec. 3, eqs. 61-68 and 75). Test builds: `EMERGE_PROBE_END_ADMIT`.
 #[cfg(all(test, feature = "experimental"))]
 fn end_admission() -> bool {
     std::env::var_os("EMERGE_PROBE_END_ADMIT").is_some()
@@ -385,7 +391,15 @@ fn end_admission() -> bool {
 /// each piece alike. Measured, a block at rest: 4 floor conditions admitted
 /// at the end of every try, end depth 1.3 mm at `h` = 1/60 s, and the pair's
 /// estimate 1.08 of the target, all kinetic, the same from 1/60 s down to
-/// 9.6e-4 s. Test builds: `EMERGE_PROBE_PERSISTENT_HOLD`, under evaluation.
+/// 9.6e-4 s.
+/// OFF by default:
+/// measured, with the impact
+/// status, the persistent hold and the impact velocity on together, the
+/// ductile slide ran 0.17103 m against v0^2 / (2 mu g) = 0.16989 m, a block at
+/// rest took 2 steps a frame instead of 1, and a rod's contact time on a
+/// tied floor moved from -1.36e-2 to -6.2e-5; each rule alone passes the slide. Removal: the combination's cause found at its
+/// root. Test builds: `EMERGE_PROBE_IMPACT_STATUS`, `EMERGE_PROBE_PERSISTENT_HOLD`,
+/// `EMERGE_PROBE_IMPACT_VELOCITY`, each on its own.
 #[cfg(all(test, feature = "experimental"))]
 fn persistent_hold() -> bool {
     std::env::var_os("EMERGE_PROBE_PERSISTENT_HOLD").is_some()
