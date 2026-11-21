@@ -1374,45 +1374,70 @@ impl Simulation {
         self.kick_total_lagrangian_particles(&own, dv);
     }
 
-    /// Gives the particles `which` the velocity change `dv`, m/s, at once:
-    /// an impulse from outside on that part of a body, as a hand pulling
-    /// one point (the rest of the body follows through its own stiffness).
-    /// Its work, the kinetic energy it adds, `sum_p m_p (v_p . dv + |dv|^2 /
-    /// 2)`, is booked as energy put in (`TotalLagrangianFrame::
-    /// external_total`), so the ledger still closes. A body's contact
-    /// points move with their host particle (`TotalLagrangianState::hosts`).
+    /// Gives the particles `which` the velocity change `dv`, m/s, at once
+    /// (`kick_total_lagrangian_each` with one velocity change for all).
+    pub fn kick_total_lagrangian_particles(&mut self, which: &[usize], dv: DVec2) {
+        let kicks: Vec<(usize, DVec2)> = which.iter().map(|&p| (p, dv)).collect();
+        self.kick_total_lagrangian_each(&kicks);
+    }
+
+    /// An impulse from outside, as a hand pulling or pushing part of a
+    /// body: each particle `p` of `kicks` is asked for the velocity change
+    /// `dv`, m/s (a particle listed twice takes its last). The impulse acts
+    /// as every force does in this discretisation, through the grid: its
+    /// nodal impulse `sum_p N_I m_p dv_p`, the velocity change it gives the
+    /// grid (the step's own projection, `start_velocity_field`), and that
+    /// field's value at every point, particles and contact points alike. So
+    /// the velocity stays a field the grid carries; set on the particles
+    /// directly, its part the grid cannot represent would be kinetic energy
+    /// in the ledger that moves nothing (the step updates particle
+    /// velocities by the grid's increments), lost when a rest projects it
+    /// out. Its work, the kinetic energy it adds, `sum_p m_p (v_p . dv_p +
+    /// |dv_p|^2 / 2)` with the field's `dv_p`, is booked as energy put in
+    /// (`TotalLagrangianFrame::external_total`), so the ledger still closes.
     /// A modal flight or rest under way ends: the step carries the bodies
     /// from their new velocity. Before the path's first frame the
     /// particles' start velocity changes instead (the start energy then
     /// holds it).
-    pub fn kick_total_lagrangian_particles(&mut self, which: &[usize], dv: DVec2) {
-        assert!(dv.is_finite(), "a kick must be finite, got {dv}");
+    pub fn kick_total_lagrangian_each(&mut self, kicks: &[(usize, DVec2)]) {
         assert!(
-            which.iter().all(|&p| p < self.particles.len()),
+            kicks.iter().all(|(_, dv)| dv.is_finite()),
+            "a kick must be finite"
+        );
+        assert!(
+            kicks.iter().all(|&(p, _)| p < self.particles.len()),
             "a kicked particle must exist"
         );
+        let layout = self.total_lagrangian_layout();
+        let settings = self
+            .config
+            .total_lagrangian
+            .map(|path| path.settings)
+            .unwrap_or_default();
         let Some(state) = self.total_lagrangian.as_mut() else {
-            let grid_dv = GridUnits::of(&self.config).velocity_to_grid(dv);
-            for &p in which {
-                self.particles.v[p] += grid_dv;
+            let units = GridUnits::of(&self.config);
+            for &(p, dv) in kicks {
+                self.particles.v[p] += units.velocity_to_grid(dv);
             }
             return;
         };
-        let mut kicked = vec![false; state.particles];
+        let mut wanted = vec![DVec2::ZERO; state.x.len()];
+        for &(p, dv) in kicks {
+            wanted[p] = dv;
+        }
+        let field = start_velocity_field(
+            &layout,
+            &state.reference,
+            (&state.mass, &state.v0, &wanted),
+            &settings,
+        );
         let (mut work, mut own) = (0.0, 0.0);
-        for &p in which {
-            if !kicked[p] {
-                kicked[p] = true;
+        for (p, &dv) in field.iter().enumerate() {
+            if p < state.particles {
                 work += state.mass[p] * (state.v[p].dot(dv) + 0.5 * dv.length_squared());
                 own += 0.5 * state.mass[p] * dv.length_squared();
-                state.v[p] += dv;
             }
-        }
-        // The contact points carry no mass: they move with their host.
-        for (k, &host) in state.hosts.iter().enumerate() {
-            if kicked[host] {
-                state.v[state.particles + k] += dv;
-            }
+            state.v[p] += dv;
         }
         state.external_work += work;
         // The kick's own kinetic energy, `sum_p m_p |dv|^2 / 2` (invariant
@@ -1428,6 +1453,12 @@ impl Simulation {
             state.rest_basis = Some(rest.basis);
             state.rest_hand_backs += 1;
         }
+        // The held set's stability starts again: the time a rest's entry
+        // counts the modes' decay over (`rest_dissipation`) is the time since
+        // the last disturbance, and a rest starts only after the step has
+        // carried the bodies again (two stepped frames on the same set).
+        state.held_stable_frames = 0;
+        state.last_held.clear();
     }
 
     pub fn total_lagrangian_frame(&self) -> Option<TotalLagrangianFrame> {
