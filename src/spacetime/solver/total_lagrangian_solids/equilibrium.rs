@@ -172,6 +172,7 @@ impl Simulation {
                                 corners: &s.corners,
                                 friction: Friction::Uniform(friction),
                                 enclosures: &s.enclosures,
+                                applied: &[],
                             },
                             &s.penalty,
                             &path.settings,

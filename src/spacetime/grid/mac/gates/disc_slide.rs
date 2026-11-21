@@ -202,6 +202,7 @@ fn disc_impact_run(courant: Option<f64>) -> String {
                     corners: &[],
                     friction: crate::spacetime::total_lagrangian::Friction::Uniform(friction),
                     enclosures: &[],
+                    applied: &[],
                 },
                 &penalty,
                 &settings,
@@ -560,6 +561,7 @@ fn block_slide_run(per_frame: usize) -> String {
         corners: &[],
         friction: crate::spacetime::total_lagrangian::Friction::Uniform(friction),
         enclosures: &[],
+        applied: &[],
     };
     while t < end - 1e-12 {
         if watched == Some(steps + 1) {

@@ -448,7 +448,15 @@ pub(crate) fn contact_step(
         corners,
         friction,
         enclosures: enclosed,
+        applied,
     } = set;
+    // A force from outside joins gravity as each particle's body force, a
+    // nodal force `sum_p N_I m_p (g + a_p)` as gravity's own.
+    let body: Option<Vec<DVec2>> = (!applied.is_empty()).then(|| {
+        (0..particles.x.len())
+            .map(|p| gravity + applied.get(p).copied().unwrap_or(DVec2::ZERO))
+            .collect()
+    });
     assert!(
         !friction.any() || mode == ContactMode::Velocity,
         "friction is held in velocity only"
@@ -855,7 +863,7 @@ pub(crate) fn contact_step(
         planes: used,
         penalty,
         lagrangian: true,
-        body: None,
+        body: body.as_deref(),
         friction,
         enclosures: &[],
         responses: false,

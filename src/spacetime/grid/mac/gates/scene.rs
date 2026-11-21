@@ -720,6 +720,7 @@ impl Scene {
                     corners: &[],
                     friction: crate::spacetime::total_lagrangian::Friction::Uniform(0.0),
                     enclosures: &[],
+                    applied: &[],
                 },
                 &penalty,
                 &settings,

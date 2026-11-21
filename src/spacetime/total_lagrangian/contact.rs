@@ -624,6 +624,10 @@ pub struct ContactSet<'a> {
     /// The fluids enclosed in the bodies (`Enclosure`): their polygons and
     /// the areas they hold; the step carries their pressures.
     pub enclosures: &'a [Enclosure],
+    /// Per particle, an acceleration applied from outside over the step,
+    /// m/s^2, beside gravity (a hand's force, held over its frame); empty,
+    /// none.
+    pub applied: &'a [DVec2],
 }
 
 /// Coulomb's friction coefficient of a contact, a property of the PAIR of

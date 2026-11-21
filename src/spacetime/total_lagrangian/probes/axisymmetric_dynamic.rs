@@ -208,6 +208,7 @@ impl<'a> Stepper<'a> {
                     corners: &[],
                     friction: crate::spacetime::total_lagrangian::Friction::Uniform(0.0),
                     enclosures: &[],
+                    applied: &[],
                 };
                 let step = controlled_step(
                     &self.layout,
@@ -750,6 +751,7 @@ pub(super) fn rod_on_a_wall(
                     corners: &corners,
                     friction: crate::spacetime::total_lagrangian::Friction::Uniform(0.0),
                     enclosures: &[],
+                    applied: &[],
                 },
                 &penalty,
                 &settings,
@@ -1012,6 +1014,7 @@ fn pressed_cylinder(
                     corners: &corners,
                     friction: crate::spacetime::total_lagrangian::Friction::Uniform(0.0),
                     enclosures: &[],
+                    applied: &[],
                 },
                 &penalty,
                 &settings,

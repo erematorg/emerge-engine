@@ -134,6 +134,10 @@ pub(crate) struct TotalLagrangianState {
     /// The fluids enclosed in the bodies, each holding its area
     /// (`Simulation::add_total_lagrangian_enclosure`).
     enclosures: Vec<Enclosure>,
+    /// Per particle, the acceleration a force from outside gives it over
+    /// the coming frame, m/s^2 (`Simulation::push_total_lagrangian_each`);
+    /// empty when none, cleared after the frame.
+    applied: Vec<DVec2>,
     /// How many of the entries are the solids' particles.
     particles: usize,
     /// Each contact point's host, the particle of its body nearest to it in
@@ -698,6 +702,7 @@ impl Simulation {
             outlines,
             corners,
             enclosures,
+            applied: Vec::new(),
             particles: n,
             hosts,
             cache: None,
@@ -820,6 +825,11 @@ impl Simulation {
         // A muscle puts energy in: the modal flight and rest, which carry a
         // free body's own modes, are left to the step while any fiber pulls.
         let active = self.carry_total_lagrangian_activations(&mut state);
+        // A force from outside over this frame (`push_total_lagrangian_each`)
+        // drives the bodies as a muscle does: the step carries them, and its
+        // work is booked at the frame's end from the particles' motion.
+        let pushed_from = (!state.applied.is_empty()).then(|| state.x[..state.particles].to_vec());
+        let active = active || pushed_from.is_some();
         let scale = state.tolerance_energy.max(f64::MIN_POSITIVE).sqrt();
         // The energy a flown span may leave off (`flown_energy_kept`): the
         // error energy the controller allows one step, `(rho tol)^2 E0`.
@@ -957,6 +967,7 @@ impl Simulation {
                             corners: &state.corners,
                             friction: friction.view(),
                             enclosures: &state.enclosures,
+                            applied: &state.applied,
                         },
                         &state.penalty,
                         settings,
@@ -1050,6 +1061,16 @@ impl Simulation {
             .map(LagrangianCache::take_heat)
             .unwrap_or_default();
         self.deposit_total_lagrangian_heat(&mut state, &heat);
+        // The pushed frame's work: a constant force over the frame does `m a
+        // . (x_1 - x_0)` on each particle, exactly what the steps' nodal
+        // forces `sum_p N_I m_p a_p` do on the grid's displacements.
+        if let Some(from) = pushed_from {
+            let work: f64 = (0..state.particles)
+                .map(|p| state.mass[p] * state.applied[p].dot(state.x[p] - from[p]))
+                .sum();
+            state.external_work += work;
+            state.applied.clear();
+        }
         frame.energy = self.total_lagrangian_energy(&state);
         // The linearisation's residual: the energy's change less the heat a
         // damped flight made (none otherwise, the heat's change then zero),
@@ -1457,6 +1478,54 @@ impl Simulation {
         // counts the modes' decay over (`rest_dissipation`) is the time since
         // the last disturbance, and a rest starts only after the step has
         // carried the bodies again (two stepped frames on the same set).
+        state.held_stable_frames = 0;
+        state.last_held.clear();
+    }
+
+    /// A force from outside held over the coming frame, as a hand pushes:
+    /// each particle `p` of `forces` is given the acceleration `a`, m/s^2,
+    /// constant over the frame (a particle listed twice takes its last),
+    /// beside gravity. It acts as gravity does, a nodal force `sum_p N_I m_p
+    /// a_p` in every step of the frame, so it excites the bodies' modes only
+    /// as much as a force over the frame does (`kick_total_lagrangian_each`,
+    /// the same impulse at once, excites every mode the grid carries). Its
+    /// work, `sum_p m_p a_p . (x_1 - x_0)` over the frame, is booked as energy
+    /// put in (`TotalLagrangianFrame::external_total`). A modal flight or rest
+    /// under way ends, and the held set's stability restarts. The path's
+    /// state exists from its first frame on: a push before it is refused.
+    pub fn push_total_lagrangian_each(&mut self, forces: &[(usize, DVec2)]) {
+        assert!(
+            forces.iter().all(|(_, a)| a.is_finite()),
+            "a pushing force must be finite"
+        );
+        assert!(
+            forces.iter().all(|&(p, _)| p < self.particles.len()),
+            "a pushed particle must exist"
+        );
+        let frame = f64::from(self.config.dt);
+        let state = self
+            .total_lagrangian
+            .as_mut()
+            .expect("a push acts from the path's first frame on");
+        if forces.is_empty() {
+            return;
+        }
+        state.applied = vec![DVec2::ZERO; state.particles];
+        for &(p, a) in forces {
+            state.applied[p] = a;
+        }
+        // The impulse's own kinetic energy, `sum_p m_p |a T|^2 / 2`, joins
+        // the tolerance's scale, as a kick's does.
+        state.tolerance_energy += (0..state.particles)
+            .map(|p| 0.5 * state.mass[p] * (state.applied[p] * frame).length_squared())
+            .sum::<f64>();
+        if state.flight.take().is_some() {
+            state.hand_backs += 1;
+        }
+        if let Some(rest) = state.rest.take() {
+            state.rest_basis = Some(rest.basis);
+            state.rest_hand_backs += 1;
+        }
         state.held_stable_frames = 0;
         state.last_held.clear();
     }
