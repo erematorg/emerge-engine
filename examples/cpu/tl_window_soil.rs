@@ -16,6 +16,7 @@
 //!
 //!   cargo run --release --example tl_window_soil --features render
 //!   cargo run --release --example tl_window_soil --features render -- --smoke 60
+//!   cargo run --release --example tl_window_soil --features render -- --width 64
 
 extern crate emerge_engine as emerge;
 
@@ -51,12 +52,20 @@ const TOLERANCE: f64 = 1e-2;
 const SPACING: f32 = 0.5;
 /// The renderer's grey palette entry: the only neutral one.
 const NEUTRAL_ID: u32 = 14;
+/// The slab's width, cells (`--width`, default 16: 32 cm), and the free cells
+/// on each side of it.
+static WIDTH: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+const MARGIN: u32 = 12;
+
+fn width_cells() -> u32 {
+    *WIDTH.get_or_init(|| 8 * ACROSS as u32)
+}
 
 /// The scene: the block, its bottom `DROP_M` above the floor, and the
 /// block's tag.
 fn scene() -> (Simulation, u32) {
     let cell_m = THICKNESS_M / ACROSS as f32;
-    let mut config = SimConfig::earth(20 * ACROSS as usize, cell_m, FRAME_S);
+    let mut config = SimConfig::earth(grid_cells() as usize, cell_m, FRAME_S);
     let mut path = TotalLagrangianConfig::new(TOLERANCE);
     path.settings.forecast_activation = true;
     config.total_lagrangian = Some(path.with_subframe_handoff());
@@ -69,9 +78,9 @@ fn scene() -> (Simulation, u32) {
     let lift = DROP_M / cell_m;
     let tag = sim.add_body(
         SpawnRegion::for_sim(&config)
-            .box_of(IVec2::new(8 * ACROSS, ACROSS))
+            .box_of(IVec2::new(width_cells() as i32, ACROSS))
             .at(Vec2::new(
-                10.0 * ACROSS as f32,
+                grid_cells() as f32 / 2.0,
                 floor + lift + ACROSS as f32 / 2.0,
             ))
             .spacing(SPACING)
@@ -229,7 +238,7 @@ struct State {
 }
 
 fn grid_cells() -> u32 {
-    20 * ACROSS as u32
+    width_cells() + 2 * MARGIN
 }
 
 fn median(values: &[f64]) -> f64 {
@@ -458,7 +467,10 @@ impl State {
                 .default_width(400.0)
                 .resizable(false)
                 .show(ctx, |ui| {
-                    ui.label("slab 32 x 4 cm of Plasticine (Crandall 1970, fresh), a measured clay-based material, resting on the floor");
+                    ui.label(format!(
+                        "slab {:.0} x 4 cm of Plasticine (Crandall 1970, fresh), a measured clay-based material, resting on the floor",
+                        f64::from(width_cells()) * 100.0 * f64::from(THICKNESS_M) / f64::from(ACROSS)
+                    ));
                     ui.label("dig and pull with the mouse; the slab is one body (no fracture carried yet)");
                     ui.label("declared limits: 2 cm cells; no catch-up after a late frame; the compute time per frame is the measurement");
                     ui.separator();
@@ -605,8 +617,21 @@ fn main() {
                         }),
                 );
             }
+            "--width" => {
+                let cells = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|&n: &u32| n >= 2)
+                    .unwrap_or_else(|| {
+                        eprintln!("--width needs a slab width of at least 2 cells");
+                        std::process::exit(2);
+                    });
+                WIDTH.set(cells).expect("the width is set once");
+            }
             other => {
-                eprintln!("unknown argument {other}; usage: tl_window_soil [--smoke N]");
+                eprintln!(
+                    "unknown argument {other}; usage: tl_window_soil [--smoke N] [--width CELLS]"
+                );
                 std::process::exit(2);
             }
         }
