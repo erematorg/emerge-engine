@@ -102,6 +102,7 @@ impl Rest {
             })
             .collect();
         let b = (0..self.start_gradients.len())
+            .into_par_iter()
             .map(|p| {
                 let fixed = self
                     .basis
@@ -118,7 +119,7 @@ impl Rest {
                         .map(|(grad, &a)| colon(grad[p], grad[p]).sqrt() * a)
                         .sum::<f64>()
             })
-            .fold(0.0, f64::max);
+            .reduce(|| 0.0, f64::max);
         b + 0.5 * b * b
     }
 
@@ -230,42 +231,63 @@ impl Rest {
             .sum::<f64>()
             + entry;
         let s = |y: &[f64], i: usize, l: usize| y[2 + l] * memory[l].1.sqrt() / omega[i];
-        let n = state.particles;
-        let (mut heat, mut stored) = (vec![0.0; n], vec![0.0; n]);
-        for p in 0..n {
-            let mut carried: Vec<CarriedMemory> = memory
-                .iter()
-                .zip(&damped.decay)
-                .map(|(&(_, kappa), &decay)| CarriedMemory {
-                    decay,
-                    kappa,
-                    start: DMat2::ZERO,
-                    end: DMat2::ZERO,
-                })
-                .collect();
-            for (i, (y1, y0)) in damped.y.iter().zip(&damped.previous).enumerate() {
-                if y1.is_empty() {
-                    continue;
-                }
-                let g = self.basis.gradients[i][p];
-                let sym = (g + g.transpose()) * 0.5;
+        // Per damped mode, `s_il` at the frame's start and end, formed once
+        // (the same arithmetic per element as per particle before).
+        let modes: Vec<(usize, Vec<f64>, Vec<f64>)> = damped
+            .y
+            .iter()
+            .zip(&damped.previous)
+            .enumerate()
+            .filter(|(_, (y1, _))| !y1.is_empty())
+            .map(|(i, (y1, y0))| {
                 let y0 = entry_memory.as_ref().map_or(y0, |relaxed| &relaxed[i]);
-                for (l, c) in carried.iter_mut().enumerate() {
-                    c.start += sym * s(y0, i, l);
-                    c.end += sym * s(y1, i, l);
+                (
+                    i,
+                    (0..memory.len()).map(|l| s(y0, i, l)).collect(),
+                    (0..memory.len()).map(|l| s(y1, i, l)).collect(),
+                )
+            })
+            .collect();
+        let n = state.particles;
+        let gradients = &self.basis.gradients;
+        let (f, v0) = (&state.f, &state.v0);
+        // Each particle's branches on their own, in parallel.
+        let per: Vec<(f64, f64, f64)> = state.solids[..n]
+            .par_iter_mut()
+            .enumerate()
+            .map(|(p, solid)| {
+                let mut carried: Vec<CarriedMemory> = memory
+                    .iter()
+                    .zip(&damped.decay)
+                    .map(|(&(_, kappa), &decay)| CarriedMemory {
+                        decay,
+                        kappa,
+                        start: DMat2::ZERO,
+                        end: DMat2::ZERO,
+                    })
+                    .collect();
+                for (i, s0, s1) in &modes {
+                    let g = gradients[*i][p];
+                    let sym = (g + g.transpose()) * 0.5;
+                    for (l, c) in carried.iter_mut().enumerate() {
+                        c.start += sym * s0[l];
+                        c.end += sym * s1[l];
+                    }
                 }
-            }
-            let (c0, c1) = (
-                start[p].transpose() * start[p],
-                state.f[p].transpose() * state.f[p],
-            );
-            let solid = &mut state.solids[p];
-            let moduli = solid.lame();
-            let before = solid.relaxation.energy(c0, moduli);
-            heat[p] = state.v0[p] * solid.relaxation.carried((c0, c1), moduli, &carried);
-            stored[p] = state.v0[p] * (before + solid.relaxation.energy(c1, moduli));
-            let green = (c1 - DMat2::IDENTITY) * 0.5;
-            self.strain = self.strain.max(colon(green, green).sqrt());
+                let (c0, c1) = (start[p].transpose() * start[p], f[p].transpose() * f[p]);
+                let moduli = solid.lame();
+                let before = solid.relaxation.energy(c0, moduli);
+                let heat = v0[p] * solid.relaxation.carried((c0, c1), moduli, &carried);
+                let stored = v0[p] * (before + solid.relaxation.energy(c1, moduli));
+                let green = (c1 - DMat2::IDENTITY) * 0.5;
+                (heat, stored, colon(green, green).sqrt())
+            })
+            .collect();
+        let (mut heat, mut stored) = (vec![0.0; n], vec![0.0; n]);
+        for (p, &(h, e, strain)) in per.iter().enumerate() {
+            heat[p] = h;
+            stored[p] = e;
+            self.strain = self.strain.max(strain);
         }
         let total: f64 = stored.iter().sum();
         let volume: f64 = state.v0[..n].iter().sum();

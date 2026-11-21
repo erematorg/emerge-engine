@@ -58,6 +58,7 @@ use crate::spacetime::total_lagrangian::{
 };
 use crate::tensor_algebra::symmetric_eigen::jacobi_eigen_symmetric_definite;
 use glam::{DMat2, DMat3, DVec2, DVec3};
+use rayon::prelude::*;
 
 use super::TotalLagrangianState;
 
@@ -775,7 +776,10 @@ impl Rest {
                 None => self.reach(i, tau1),
             })
             .collect();
+        // Per particle, in parallel: each is independent, and the largest
+        // of them is the same in any order.
         (0..self.start_gradients.len())
+            .into_par_iter()
             .map(|p| {
                 let fixed = self
                     .basis
@@ -795,7 +799,7 @@ impl Rest {
                         .sum::<f64>();
                 self.basis.linearisation[p] * b
             })
-            .fold(0.0, f64::max)
+            .reduce(|| 0.0, f64::max)
     }
 
     /// Mode `i`'s coordinate and rate at `tau` after the start: a forced
@@ -990,15 +994,28 @@ impl Rest {
         let coordinates: Vec<(f64, f64)> = (0..self.basis.omega.len())
             .map(|i| self.coordinate(i, tau))
             .collect();
-        for p in 0..state.x.len() {
-            let (mut u, mut v) = (self.start_at[p], DVec2::ZERO);
-            for (at, &(q, rate)) in self.basis.at.iter().zip(&coordinates) {
-                u += at[p] * q;
-                v += at[p] * rate;
-            }
-            state.x[p] = state.reference[p] + u;
-            state.v[p] = v;
-            if p < state.particles {
+        // Each point and each particle on its own, in parallel (the same
+        // sums, each in its own order).
+        let reference = &state.reference;
+        state
+            .x
+            .par_iter_mut()
+            .zip(state.v.par_iter_mut())
+            .enumerate()
+            .for_each(|(p, (x, v))| {
+                let (mut u, mut rate_sum) = (self.start_at[p], DVec2::ZERO);
+                for (at, &(q, rate)) in self.basis.at.iter().zip(&coordinates) {
+                    u += at[p] * q;
+                    rate_sum += at[p] * rate;
+                }
+                *x = reference[p] + u;
+                *v = rate_sum;
+            });
+        let particles = state.particles;
+        state.f[..particles]
+            .par_iter_mut()
+            .enumerate()
+            .for_each(|(p, f)| {
                 let g = self
                     .basis
                     .gradients
@@ -1007,9 +1024,8 @@ impl Rest {
                     .fold(self.start_gradients[p], |g, (grad, &(q, _))| {
                         g + grad[p] * q
                     });
-                state.f[p] = DMat2::IDENTITY + g;
-            }
-        }
+                *f = DMat2::IDENTITY + g;
+            });
         true
     }
 }
