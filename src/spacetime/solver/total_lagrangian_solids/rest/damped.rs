@@ -24,6 +24,12 @@ pub(super) struct Damped {
     pub(super) start_memory: Vec<Vec<f64>>,
     /// Per mechanism, the multipliers of `r_l`, and its `theta`.
     pub(super) outside: Vec<(f64, Vec<f64>)>,
+    /// The heat the entry made (`Rest::start` with `Basis::stable_time`),
+    /// J/m, and the modes' state it relaxed, until the first kept frame
+    /// deposits the heat and rebuilds the branches from that state (their
+    /// modal part relaxed, the part no mode carries decaying alone).
+    pub(super) entry_heat: f64,
+    pub(super) entry_memory: Option<Vec<Vec<f64>>>,
 }
 
 /// Per damped mode, `(omega, y at the last frame's start, y at its end)`,
@@ -206,6 +212,12 @@ impl Rest {
     ) -> f64 {
         self.heat.clear();
         self.strain = 0.0;
+        let (entry, entry_memory) = self.damped.as_mut().map_or((0.0, None), |damped| {
+            (
+                std::mem::take(&mut damped.entry_heat),
+                damped.entry_memory.take(),
+            )
+        });
         let Some(damped) = &self.damped else {
             return 0.0;
         };
@@ -215,7 +227,8 @@ impl Rest {
             .iter()
             .zip(&damped.previous)
             .map(|(y1, y0)| 0.5 * (squared(y0) - squared(y1)))
-            .sum();
+            .sum::<f64>()
+            + entry;
         let s = |y: &[f64], i: usize, l: usize| y[2 + l] * memory[l].1.sqrt() / omega[i];
         let n = state.particles;
         let (mut heat, mut stored) = (vec![0.0; n], vec![0.0; n]);
@@ -236,6 +249,7 @@ impl Rest {
                 }
                 let g = self.basis.gradients[i][p];
                 let sym = (g + g.transpose()) * 0.5;
+                let y0 = entry_memory.as_ref().map_or(y0, |relaxed| &relaxed[i]);
                 for (l, c) in carried.iter_mut().enumerate() {
                     c.start += sym * s(y0, i, l);
                     c.end += sym * s(y1, i, l);
@@ -358,6 +372,8 @@ impl Damped {
             t,
             start_memory,
             outside,
+            entry_heat: 0.0,
+            entry_memory: None,
         }
     }
 }

@@ -1,12 +1,15 @@
 //! Damped modal rest (`rest`, with relaxation branches): the Plasticine
-//! record on a block small enough to rest inside its linear limit, and the
-//! E1 block, which does not.
+//! record on a block small enough to rest inside its linear limit, the E1
+//! block, which rests beyond it (the record's range is reported, the gate is
+//! the linear model's error), and a slab set down by the step, whose ringing
+//! the rest turns into heat once its modes have decayed
+//! (`TotalLagrangianConfig::rest_dissipation`).
 //!
-//! The 1 cm block is a test geometry for the algorithm, forced small by the
-//! record's validity: a block of ordinary size at rest under its own weight
-//! is beyond the record's limit (4 cm: a static strain of 3.7e-5 against
-//! 1e-5), a declared gap whose removal needs a loss factor measured under
-//! static prestrain.
+//! The 1 cm block is a test geometry kept from before the gate was the
+//! linearisation's: a block of ordinary size at rest under its own weight is
+//! beyond the record's measured range (4 cm: a static strain of 3.7e-5
+//! against 1e-5), a declared gap of the record whose removal needs a loss
+//! factor measured under static prestrain.
 
 use super::rest::DampedModes;
 use super::*;
@@ -604,4 +607,75 @@ fn probe_coulomb_floor_settled_ledger() {
             );
         }
     }
+}
+
+/// A 32 by 4 cm Plasticine slab set down on the floor by the step (2 cm
+/// cells, tolerance 1e-2): the step keeps its fast modes ringing, which no
+/// rest's bound admits; with `rest_dissipation` the entry waits until every
+/// constrained mode has decayed in the material's exact flow, then rests,
+/// the ringing booked as heat. The ledger closes within its declared
+/// allowance, nothing is left as an entry loss, and the slab stays at rest.
+#[test]
+fn a_set_down_slab_rests_once_its_ringing_has_decayed() {
+    let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let cell = 0.02f32;
+    let mut config = SimConfig::earth(40, cell, 1.0 / 60.0);
+    config.total_lagrangian = Some(
+        TotalLagrangianConfig::new(1e-2)
+            .with_subframe_handoff()
+            .with_rest_dissipation(),
+    );
+    let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    material.relaxation = Some(record.spectrum);
+    let mut sim = Simulation::empty(config);
+    let id = sim.register_material(Box::new(material)).0;
+    let floor = config.boundary_thickness as f32;
+    let _slab = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(16, 2))
+            .at(Vec2::new(20.0, floor + 1.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    let (mut allowed, mut lost, mut ringing) = (0.0, 0.0, 0.0f64);
+    for k in 0..30 {
+        sim.step();
+        let f = sim.total_lagrangian_frame().expect("on the path");
+        allowed += f.ledger_allowance();
+        lost += f.rest_entry_loss;
+        if !f.modal_rest {
+            ringing = f.parts[0];
+        }
+        let round_off = f64::EPSILON
+            * sim.total_lagrangian.as_ref().map_or(0, |s| s.particles) as f64
+            * (f.parts.iter().map(|e| e.abs()).sum::<f64>() + f.heat.abs() + f.start_energy.abs());
+        assert!(
+            f.balance.abs() <= allowed + round_off,
+            "frame {k}: balance {:e} beyond {:e}",
+            f.balance,
+            allowed + round_off
+        );
+    }
+    let f = sim.total_lagrangian_frame().expect("on the path");
+    println!(
+        "set-down slab: {} rest frames of 30, {} waits, kinetic {:.3e} J/m before the rest, {:.3e} after; balance {:e}",
+        f.modal_rest_frames, f.rest_waiting, ringing, f.parts[0], f.balance
+    );
+    assert!(
+        ringing > 1e-6,
+        "the step left the slab ringing ({ringing:e} J/m)"
+    );
+    assert!(f.modal_rest_frames >= 20, "the slab rests");
+    assert!(
+        f.rest_waiting > 0,
+        "the entry waited for the modes to decay"
+    );
+    assert!(f.modal_rest, "and stays at rest");
+    assert_eq!(lost, 0.0, "nothing left as an entry loss");
+    assert!(
+        f.parts[0] < 1e-20,
+        "its ringing is gone ({:e} J/m)",
+        f.parts[0]
+    );
 }

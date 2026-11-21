@@ -66,6 +66,10 @@ const MARGIN: u32 = 12;
 /// `--modal-rest`: carry the slab's rest by its constrained modes
 /// (`TotalLagrangianConfig::with_modal_rest`, off by default).
 static MODAL_REST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+/// `--rest-dissipation`: the rest entered once the decayed modes' content is
+/// the material's heat (`TotalLagrangianConfig::with_rest_dissipation`, off
+/// by default).
+static REST_DISSIPATION: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 fn width_cells() -> u32 {
     *WIDTH.get_or_init(|| 8 * ACROSS as u32)
@@ -81,6 +85,9 @@ fn scene() -> (Simulation, u32) {
     path = path.with_subframe_handoff();
     if *MODAL_REST.get_or_init(|| false) {
         path = path.with_modal_rest();
+    }
+    if *REST_DISSIPATION.get_or_init(|| false) {
+        path = path.with_rest_dissipation();
     }
     config.total_lagrangian = Some(path);
     let mut sim = Simulation::empty(config);
@@ -235,7 +242,7 @@ fn smoke(frames: usize) {
         let f = sim.total_lagrangian_frame().expect("the path is on");
         let particles: Vec<Particle> = sim.particles().iter().collect();
         println!(
-            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} rest {} (frames {} hand-backs {} refused {}) contacts {} | balance {:+.3e} J/m | entry loss {:.3e} J/m, linearisation {:+.3e} J/m | kinetic {:.3e} J/m | height {:.9} m",
+            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} rest {} (frames {} hand-backs {} refused {} waiting {}) contacts {} | balance {:+.3e} J/m | entry loss {:.3e} J/m, linearisation {:+.3e} J/m | kinetic {:.3e} J/m | height {:.9} m",
             f.steps,
             f.rejected,
             f.modal,
@@ -243,6 +250,7 @@ fn smoke(frames: usize) {
             f.modal_rest_frames,
             f.rest_hand_backs,
             f.modal_rest_refused,
+            f.rest_waiting,
             f.contacts,
             f.balance,
             f.rest_entry_loss,
@@ -662,6 +670,11 @@ fn main() {
                     });
                 TOLERANCE_SET.set(tol).expect("the tolerance is set once");
             }
+            "--rest-dissipation" => {
+                REST_DISSIPATION
+                    .set(true)
+                    .expect("the rest mode is set once");
+            }
             "--modal-rest" => {
                 MODAL_REST.set(true).expect("the rest mode is set once");
             }
@@ -678,7 +691,7 @@ fn main() {
             }
             other => {
                 eprintln!(
-                    "unknown argument {other}; usage: tl_window_soil [--smoke N] [--width CELLS] [--tolerance T] [--modal-rest]"
+                    "unknown argument {other}; usage: tl_window_soil [--smoke N] [--width CELLS] [--tolerance T] [--modal-rest] [--rest-dissipation]"
                 );
                 std::process::exit(2);
             }

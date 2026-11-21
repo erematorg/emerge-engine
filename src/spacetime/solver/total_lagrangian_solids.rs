@@ -60,6 +60,13 @@ pub struct TotalLagrangianConfig {
     /// to its contact and after it, the step taking only the part between
     /// (`handoff`). Off by default.
     pub subframe_handoff: bool,
+    /// With `modal_rest`: a damped body enters its rest only once every
+    /// constrained mode has decayed, in the material's exact flow over the
+    /// time its held set has been stable, to within the tolerance; the
+    /// stepped state's content in those modes (and the velocity outside
+    /// them) is then the step's error, and is turned into the material's
+    /// heat at the entry (`Rest::start`). Off by default.
+    pub rest_dissipation: bool,
 }
 
 impl TotalLagrangianConfig {
@@ -72,7 +79,16 @@ impl TotalLagrangianConfig {
             modal_flight: false,
             modal_rest: false,
             subframe_handoff: false,
+            rest_dissipation: false,
         }
+    }
+
+    /// The same, a damped body's rest entered with its decayed modes'
+    /// content turned into heat (`rest_dissipation`).
+    pub fn with_rest_dissipation(mut self) -> Self {
+        self.modal_rest = true;
+        self.rest_dissipation = true;
+        self
     }
 
     /// The same, modal flight cut at the frame's contact (`handoff`).
@@ -172,6 +188,12 @@ pub(crate) struct TotalLagrangianState {
     /// The entry projection's loss of the rest started this frame, J/m
     /// (`Rest::entry_loss`), until the frame reports it.
     rest_entry_loss: f64,
+    /// The stepped frames, in a row, that started and ended on the same
+    /// held set (`rest_dissipation`'s stable time, in frames).
+    held_stable_frames: u64,
+    /// Since the start, the rest entries that waited for the modes to
+    /// decay (`rest_dissipation`).
+    rest_waiting: u64,
     /// Whether a step has held a contact since the last flight ended
     /// (`handoff`: a flight resumes only after a contact has ended).
     held_since_flight: bool,
@@ -705,6 +727,8 @@ impl Simulation {
             modal_energy_refused: 0,
             rest_beyond_record: 0,
             rest_entry_loss: 0.0,
+            held_stable_frames: 0,
+            rest_waiting: 0,
             held_since_flight: false,
             frame: TotalLagrangianFrame::default(),
             #[cfg(all(test, feature = "experimental"))]
@@ -846,6 +870,7 @@ impl Simulation {
                     &mut state,
                     (&planes, mu, gravity),
                     (now, length, control.tolerance),
+                    config.rest_dissipation,
                 )
             });
         // A damped rest's heat (`Rest::carry_branches`), deposited like the
@@ -865,7 +890,13 @@ impl Simulation {
         // set it starts from (a rest needs two stepped frames ending on the
         // same set).
         if !frame.modal && !frame.modal_rest {
-            state.last_held = rest::held_keys(&state);
+            let keys = rest::held_keys(&state);
+            state.held_stable_frames = if !keys.is_empty() && keys == state.last_held {
+                state.held_stable_frames + 1
+            } else {
+                0
+            };
+            state.last_held = keys;
         }
         let mut remaining = if frame.modal || frame.modal_rest {
             0.0
@@ -1078,6 +1109,7 @@ impl Simulation {
         frame.modal_energy_refused = state.modal_energy_refused;
         frame.modal_rest_refused = state.modal_rest_refused;
         frame.rest_beyond_record = state.rest_beyond_record;
+        frame.rest_waiting = state.rest_waiting;
         frame.tolerance_energy = state.tolerance_energy;
         frame.active_total = state.active_work;
         frame.external_total = state.external_work;

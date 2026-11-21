@@ -127,6 +127,9 @@ pub(crate) struct Basis {
     /// the step controller's, infinite (no gate) until `rest_frame` sets it.
     linearisation: Vec<f64>,
     pub(crate) tolerance: f64,
+    /// With `TotalLagrangianConfig::rest_dissipation`, the time the held
+    /// set has been stable, s (`Rest::start`); `None` without.
+    pub(crate) stable_time: Option<f64>,
 }
 
 /// The largest of `x^T A x` over the simplex `x >= 0`, `x_0 + x_1 + x_2 =
@@ -383,6 +386,7 @@ impl Basis {
             g: g.clone(),
             linearisation: Vec::new(),
             tolerance: f64::INFINITY,
+            stable_time: None,
             memory,
             strain_limit,
         };
@@ -502,6 +506,9 @@ pub(crate) struct Refused {
     /// (`Rest::linearisation_error`; counted, a multiplier not compressive
     /// is not).
     pub(crate) beyond_linearisation: bool,
+    /// Whether the entry waits for the modes to decay
+    /// (`Basis::stable_time`; counted).
+    pub(crate) waiting: bool,
 }
 
 impl Rest {
@@ -667,11 +674,12 @@ impl Rest {
             return Err(Refused {
                 basis: Box::new(basis),
                 beyond_linearisation: false,
+                waiting: false,
             });
         }
         let (start_at, start_gradients) =
             field_at(grid, (&basis.unknowns, &u0), (particles, points));
-        let damped = (!basis.memory.is_empty()).then(|| {
+        let mut damped = (!basis.memory.is_empty()).then(|| {
             Damped::start(
                 &basis,
                 (forcing.as_slice(), rate.as_slice()),
@@ -679,6 +687,42 @@ impl Rest {
                 (t, length),
             )
         });
+        let mut entry_loss = 0.5 * dot(&v0, &mv0) - 0.5 * rate.iter().map(|r| r * r).sum::<f64>();
+        // The decayed modes' content turned into heat (`Basis::stable_time`):
+        // over the time `t_s` the held set has been stable, the material's
+        // exact flow keeps of each mode's state at most `|P_i(t_s)|`
+        // (Frobenius, at least its 2-norm; the propagator never grows), so
+        // when that is within the tolerance for every mode, the stepped
+        // content is the step's error to within the tolerance of its
+        // excitation: each mode is set at its static offset with its memory
+        // relaxed, the exact flow's long-time state, and its energy `|y|^2 /
+        // 2` and the velocity outside the constrained span (`entry_loss`)
+        // are the material's heat. The heat comes at the entry, up to `t_s`
+        // after the step made it (declared). Until every mode qualifies the
+        // entry waits: the step keeps that content meanwhile.
+        if let (Some(stable), Some(damped)) = (basis.stable_time, damped.as_mut()) {
+            let decayed = (0..basis.omega.len()).all(|i| {
+                let w = basis.omega[i];
+                w == 0.0
+                    || squared(&damped_propagator(w, &basis.memory, stable)).sqrt()
+                        <= basis.tolerance
+            });
+            if !decayed {
+                return Err(Refused {
+                    basis: Box::new(basis),
+                    beyond_linearisation: false,
+                    waiting: true,
+                });
+            }
+            let mut heat = std::mem::take(&mut entry_loss);
+            damped.entry_memory = Some(damped.y.clone());
+            for y in damped.y.iter_mut().filter(|y| !y.is_empty()) {
+                heat += 0.5 * squared(y);
+                y.iter_mut().for_each(|e| *e = 0.0);
+            }
+            damped.previous.clone_from(&damped.y);
+            damped.entry_heat = heat;
+        }
         let free = state.outlines[0]
             .iter()
             .flat_map(|&q| (0..planes.len()).map(move |i| (q, i)))
@@ -688,7 +732,6 @@ impl Rest {
                 (q, i, plane.inward * (state.x[q][plane.axis] - plane.at))
             })
             .collect();
-        let entry_loss = 0.5 * dot(&v0, &mv0) - 0.5 * rate.iter().map(|r| r * r).sum::<f64>();
         let rest = Self {
             t,
             basis,
@@ -709,6 +752,7 @@ impl Rest {
             return Err(Refused {
                 basis: Box::new(rest.basis),
                 beyond_linearisation: true,
+                waiting: false,
             });
         }
         Ok(rest)
@@ -989,6 +1033,7 @@ pub(crate) fn rest_frame(
     state: &mut TotalLagrangianState,
     (planes, friction, gravity): (&[Plane], f64, DVec2),
     (t0, length, tolerance): (f64, f64, f64),
+    dissipation: bool,
 ) -> bool {
     let t1 = t0 + length;
     if state.rest.is_none() {
@@ -1016,6 +1061,10 @@ pub(crate) fn rest_frame(
         }
         .map(|mut basis| {
             basis.tolerance = tolerance;
+            // The last stepped frame ended on the set it started from
+            // (checked above), so the set has held over the frames counted
+            // before it and that one.
+            basis.stable_time = dissipation.then(|| (state.held_stable_frames + 1) as f64 * length);
             basis
         });
         let Some(basis) = basis else {
@@ -1050,6 +1099,7 @@ pub(crate) fn rest_frame(
                     )
                 });
                 state.modal_rest_refused += u64::from(refused.beyond_linearisation);
+                state.rest_waiting += u64::from(refused.waiting);
                 state.rest_basis = Some(*refused.basis);
                 return false;
             }

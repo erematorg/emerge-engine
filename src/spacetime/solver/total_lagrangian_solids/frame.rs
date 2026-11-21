@@ -172,6 +172,9 @@ pub struct TotalLagrangianFrame {
     /// record applied outside its data, as the step reports it
     /// (`relaxation_beyond`), not a refusal.
     pub rest_beyond_record: u64,
+    /// Since the start, the rest entries that waited for every mode to
+    /// decay in the exact flow (`TotalLagrangianConfig::rest_dissipation`).
+    pub rest_waiting: u64,
 }
 
 impl TotalLagrangianFrame {
