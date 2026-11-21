@@ -48,6 +48,12 @@ const DROP_M: f32 = 0.0;
 const FRAME_S: f32 = 1.0 / 60.0;
 /// The step tolerance (measured: converged between 1e-2 and 1e-3).
 const TOLERANCE: f64 = 1e-2;
+/// `--tolerance`: the step tolerance, `TOLERANCE` unless set.
+static TOLERANCE_SET: std::sync::OnceLock<f64> = std::sync::OnceLock::new();
+
+fn tolerance() -> f64 {
+    *TOLERANCE_SET.get_or_init(|| TOLERANCE)
+}
 /// The particles' spacing, cells.
 const SPACING: f32 = 0.5;
 /// The renderer's grey palette entry: the only neutral one.
@@ -70,7 +76,7 @@ fn width_cells() -> u32 {
 fn scene() -> (Simulation, u32) {
     let cell_m = THICKNESS_M / ACROSS as f32;
     let mut config = SimConfig::earth(grid_cells() as usize, cell_m, FRAME_S);
-    let mut path = TotalLagrangianConfig::new(TOLERANCE);
+    let mut path = TotalLagrangianConfig::new(tolerance());
     path.settings.forecast_activation = true;
     path = path.with_subframe_handoff();
     if *MODAL_REST.get_or_init(|| false) {
@@ -106,6 +112,18 @@ fn centroid_height_m(particles: &[Particle], config: &SimConfig) -> f64 {
         y += f64::from(p.mass) * f64::from(p.x.y);
     }
     (y / mass - config.boundary_thickness as f64) * f64::from(config.dx_meters)
+}
+
+/// The kinetic energy, J/m: the particles' `m |v|^2 / 2`, masses in grid
+/// units (`reference_density_kg_m3 dx^2` kg/m each, as `SpawnRegion::mass_from`
+/// sets them) and velocities in cells per second.
+fn kinetic_j_m(particles: &[Particle], config: &SimConfig) -> f64 {
+    let dx = f64::from(config.dx_meters);
+    let unit = f64::from(config.reference_density_kg_m3) * dx * dx;
+    particles
+        .iter()
+        .map(|p| 0.5 * unit * f64::from(p.mass) * f64::from(p.v.length_squared()) * dx * dx)
+        .sum()
 }
 
 /// One finished frame, as the physics thread hands it to the window.
@@ -205,7 +223,8 @@ fn smoke(frames: usize) {
     let (mut sim, _) = scene();
     let config = *sim.config();
     println!(
-        "tl_window_soil smoke | forecast activation, controller throughout, tolerance {TOLERANCE:e} | {} particles | {} threads",
+        "tl_window_soil smoke | forecast activation, controller throughout, tolerance {:e} | {} particles | {} threads",
+        tolerance(),
         sim.particles().len(),
         rayon::current_num_threads()
     );
@@ -216,7 +235,7 @@ fn smoke(frames: usize) {
         let f = sim.total_lagrangian_frame().expect("the path is on");
         let particles: Vec<Particle> = sim.particles().iter().collect();
         println!(
-            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} rest {} (frames {} hand-backs {} refused {}) contacts {} | balance {:+.3e} J/m | height {:.9} m",
+            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} rest {} (frames {} hand-backs {} refused {}) contacts {} | balance {:+.3e} J/m | kinetic {:.3e} J/m | height {:.9} m",
             f.steps,
             f.rejected,
             f.modal,
@@ -226,6 +245,7 @@ fn smoke(frames: usize) {
             f.modal_rest_refused,
             f.contacts,
             f.balance,
+            kinetic_j_m(&particles, &config),
             centroid_height_m(&particles, &config)
         );
     }
@@ -629,6 +649,17 @@ fn main() {
                         }),
                 );
             }
+            "--tolerance" => {
+                let tol = args
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .filter(|&t: &f64| t > 0.0 && t < 1.0)
+                    .unwrap_or_else(|| {
+                        eprintln!("--tolerance needs a value between 0 and 1");
+                        std::process::exit(2);
+                    });
+                TOLERANCE_SET.set(tol).expect("the tolerance is set once");
+            }
             "--modal-rest" => {
                 MODAL_REST.set(true).expect("the rest mode is set once");
             }
@@ -645,7 +676,7 @@ fn main() {
             }
             other => {
                 eprintln!(
-                    "unknown argument {other}; usage: tl_window_soil [--smoke N] [--width CELLS] [--modal-rest]"
+                    "unknown argument {other}; usage: tl_window_soil [--smoke N] [--width CELLS] [--tolerance T] [--modal-rest]"
                 );
                 std::process::exit(2);
             }
