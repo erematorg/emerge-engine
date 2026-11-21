@@ -74,6 +74,10 @@ impl Band {
                 let slot = self.at(i, j);
                 if i == j {
                     let floor = 1e-12 * self.data[slot].abs().max(f64::MIN_POSITIVE);
+                    #[cfg(all(test, feature = "experimental"))]
+                    if sum < floor {
+                        super::hooks::add_lifted_pivot();
+                    }
                     self.data[slot] = sum.max(floor).sqrt();
                 } else {
                     self.data[slot] = sum / self.data[self.at(j, j)];

@@ -125,7 +125,9 @@ fn probe_impact_cost_profile() {
             rayon::current_num_threads(),
             std::env::var("RAYON_NUM_THREADS").ok()
         );
-        for size in [(8, 4), (16, 8), (32, 16)] {
+        // (40, 4): a worm's proportions, lying along the floor.
+        for size in [(8, 4), (16, 8), (32, 16), (40, 4)] {
+            let _ = crate::spacetime::total_lagrangian::hooks::take_band_counts();
             let mut sim = drop(size);
             let (mut flight, mut impact) = (Sums::default(), Sums::default());
             let mut unknowns = 0;
@@ -149,6 +151,8 @@ fn probe_impact_cost_profile() {
                 size.1,
                 sim.particles().len()
             );
+            let (n, width, lifted) = crate::spacetime::total_lagrangian::hooks::take_band_counts();
+            println!("  band: largest {n} unknowns, widest {width}, lifted pivots {lifted}");
             impact.print("impact frames");
             flight.print("flight frames");
         }

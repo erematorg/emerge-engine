@@ -974,6 +974,24 @@ impl Grid {
             // block's 95th-percentile frame +4.6 %), so it is used only where
             // it brings the couplings into the band.
             if !component.iter().any(|&k| linked[k]) {
+                // Lever L-B, under measurement: a lone body wider than tall
+                // numbered column by column (then row, then axis), so the
+                // band spans its short side instead of its long one.
+                #[cfg(all(test, feature = "experimental"))]
+                {
+                    let span = |pick: &dyn Fn(&(i64, i64)) -> i64| {
+                        let values = component.iter().map(|&k| pick(&key[k]));
+                        values.clone().max().unwrap_or(0) - values.min().unwrap_or(0)
+                    };
+                    let column = |q: &(i64, i64)| q.1.div_euclid(2);
+                    if super::hooks::transpose_lone() && span(&column) > span(&|q| q.0) {
+                        component.sort_by_key(|&k| {
+                            (key[k].1.div_euclid(2), key[k].0, key[k].1.rem_euclid(2))
+                        });
+                        sequence.extend(component);
+                        continue;
+                    }
+                }
                 component.sort_by_key(|&k| key[k]);
                 sequence.extend(component);
                 continue;
@@ -1034,6 +1052,8 @@ impl Grid {
                 }
             }
         }
+        #[cfg(all(test, feature = "experimental"))]
+        super::hooks::record_band(n, width);
         Band {
             n,
             width,

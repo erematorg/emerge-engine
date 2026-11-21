@@ -1556,3 +1556,35 @@ pub(crate) fn take_inadmissible_point() -> Option<(usize, f64, f64, f64)> {
         .expect("inadmissible point")
         .take()
 }
+
+/// Counts for the band ordering (lever L-B, `basis::build_empty_band`):
+/// the widest band and the largest unknown count built, and the pivots the
+/// factor lifted to its floor (`band.rs`), since the last `take_band_counts`.
+static BAND_WIDEST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static BAND_LARGEST: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static BAND_LIFTED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+pub(crate) fn record_band(n: usize, width: usize) {
+    BAND_WIDEST.fetch_max(width, std::sync::atomic::Ordering::Relaxed);
+    BAND_LARGEST.fetch_max(n, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(crate) fn add_lifted_pivot() {
+    BAND_LIFTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+}
+
+/// `(largest n, widest band, lifted pivots)`, and resets them.
+pub(crate) fn take_band_counts() -> (usize, usize, usize) {
+    use std::sync::atomic::Ordering::Relaxed;
+    (
+        BAND_LARGEST.swap(0, Relaxed),
+        BAND_WIDEST.swap(0, Relaxed),
+        BAND_LIFTED.swap(0, Relaxed),
+    )
+}
+
+/// Lever L-B under measurement: a lone body wider than tall numbered
+/// column by column (`EMERGE_PROBE_TRANSPOSE_LONE`).
+pub(crate) fn transpose_lone() -> bool {
+    std::env::var_os("EMERGE_PROBE_TRANSPOSE_LONE").is_some()
+}
