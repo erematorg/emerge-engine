@@ -237,62 +237,56 @@ fn physics(out: Sender<Snapshot>, commands: Receiver<Command>, busy: Arc<Mutex<O
     }
 }
 
-/// The hand's impulse for one frame (`Grip`), booked by the kicks: what is
-/// held is given the velocity that brings it to the hand over the frame,
-/// the brush's particles the brush's own velocity along its path
-/// (`brushed`, its last position).
+/// The hand for one frame (`Grip`): a force held over the frame, as a hand
+/// pushes (`Simulation::push_total_lagrangian_each`), never a jolt. What is
+/// held is given the acceleration that brings it to the hand's velocity
+/// over the frame, the brush's particles the one that brings them to the
+/// brush's velocity along its path (`brushed`, its last position), the
+/// field's particles the field's acceleration. The same impulse given at
+/// once would excite every mode the grid carries.
 fn apply_hand(
     sim: &mut Simulation,
-    tag: u32,
+    _tag: u32,
     (grip, target): (Grip, Vec2),
     brushed: &mut Option<Vec2>,
 ) {
-    // The velocity that brings what is held to the hand over this
-    // frame, less its own: the hand's impulse.
+    if sim.total_lagrangian_frame().is_none() {
+        return;
+    }
     let cell = f64::from(sim.config().dx_meters);
     let frame = f64::from(FRAME_S);
     let p = sim.particles();
-    match grip {
+    let forces: Vec<(usize, DVec2)> = match grip {
         Grip::Particle(i) => {
             let wanted = (target - p.x[i]).as_dvec2() * cell / frame;
-            let dv = wanted - p.v[i].as_dvec2() * cell;
-            sim.kick_total_lagrangian_particles(&[i], dv);
+            vec![(i, (wanted - p.v[i].as_dvec2() * cell) / frame)]
         }
         Grip::Brush => {
-            // Every particle under the brush moves with it: the
-            // velocity change that gives it the brush's velocity
-            // along the path (zero on the first frame: the hand
-            // lands still), booked like every kick.
             let velocity = brushed.map_or(DVec2::ZERO, |last| {
                 (target - last).as_dvec2() * cell / frame
             });
-            let radius = BRUSH_RADIUS_M / sim.config().dx_meters;
-            let under: Vec<(usize, DVec2)> = (0..p.len())
-                .filter(|&i| (p.x[i] - target).length() <= radius)
-                .map(|i| (i, velocity - p.v[i].as_dvec2() * cell))
-                .collect();
-            sim.kick_total_lagrangian_each(&under);
             *brushed = Some(target);
+            let radius = BRUSH_RADIUS_M / sim.config().dx_meters;
+            (0..p.len())
+                .filter(|&i| (p.x[i] - target).length() <= radius)
+                .map(|i| (i, (velocity - p.v[i].as_dvec2() * cell) / frame))
+                .collect()
         }
         Grip::Field(sign) => {
-            // Each particle within the field's radius is accelerated along
-            // the line from the cursor, for one frame.
             let radius = FIELD_RADIUS_M / sim.config().dx_meters;
-            let pushed: Vec<(usize, DVec2)> = (0..p.len())
+            (0..p.len())
                 .filter_map(|i| {
                     let d = p.x[i] - target;
                     let r = d.length();
                     (r > 1e-6 && r <= radius).then(|| {
                         let falloff = f64::from(1.0 - r / radius);
-                        let dir = (d / r).as_dvec2();
                         (
                             i,
-                            dir * f64::from(sign) * FIELD_ACCELERATION * falloff * frame,
+                            (d / r).as_dvec2() * f64::from(sign) * FIELD_ACCELERATION * falloff,
                         )
                     })
                 })
-                .collect();
-            sim.kick_total_lagrangian_each(&pushed);
+                .collect()
         }
         Grip::Block(offset) => {
             let (mut mass, mut at, mut momentum) = (0.0f64, DVec2::ZERO, DVec2::ZERO);
@@ -303,9 +297,11 @@ fn apply_hand(
                 momentum += w * p.v[i].as_dvec2();
             }
             let wanted = ((target - offset).as_dvec2() - at / mass) * cell / frame;
-            sim.kick_total_lagrangian_body(tag, wanted - momentum / mass * cell);
+            let a = (wanted - momentum / mass * cell) / frame;
+            (0..p.len()).map(|i| (i, a)).collect()
         }
-    }
+    };
+    sim.push_total_lagrangian_each(&forces);
 }
 
 /// `--smoke N`: N frames without a window.
