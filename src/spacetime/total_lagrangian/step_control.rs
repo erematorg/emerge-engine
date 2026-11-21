@@ -548,41 +548,45 @@ fn floor_knobs() -> (usize, bool) {
 }
 
 /// Whether the controller reads eq. 69's per-condition impacting status
-/// (`StepReport::impacting`). OFF by default:
-/// measured, with the impact
-/// status, the persistent hold and the impact velocity on together, the
-/// ductile slide ran 0.17103 m against v0^2 / (2 mu g) = 0.16989 m, a block at
-/// rest took 2 steps a frame instead of 1, and a rod's contact time on a
-/// tied floor moved from -1.36e-2 to -6.2e-5; each rule alone passes the slide. Removal: the combination's cause found at its
-/// root. Test builds: `EMERGE_PROBE_IMPACT_STATUS`, `EMERGE_PROBE_PERSISTENT_HOLD`,
-/// `EMERGE_PROBE_IMPACT_VELOCITY`, each on its own.
+/// (`StepReport::impacting`). On by default.
+/// Measured: with the impact status read from a held-list (a
+/// condition the last step did not hold), resting and sliding contacts after
+/// an empty list read as impacting, and the impact status with the impact
+/// velocity lengthened a ductile slide (0.17103 m against v0^2 / (2 mu g) =
+/// 0.16989 m), doubled the steps of a block at rest and changed a rod's
+/// contact time on a tied floor; read from each condition's start gap as
+/// Acary's eq. 68 defines it (`report.impacting`), all three pass (slide
+/// 0.16982 m). Test builds: `EMERGE_PROBE_CONTACT_RULES_OFF` turns this rule,
+/// the persistent hold and the impact velocity off together, for comparison.
 #[cfg(all(test, feature = "experimental"))]
 fn impact_status() -> bool {
-    std::env::var_os("EMERGE_PROBE_IMPACT_STATUS").is_some()
+    std::env::var_os("EMERGE_PROBE_CONTACT_RULES_OFF").is_none()
 }
 
 #[cfg(not(all(test, feature = "experimental")))]
 fn impact_status() -> bool {
-    false
+    true
 }
 
 /// Whether an impacting pair whose tries agree on the impact is judged on
-/// velocities too (Acary RR-7151 Prop. 3 case 1). OFF by default:
-/// measured, with the impact
-/// status, the persistent hold and the impact velocity on together, the
-/// ductile slide ran 0.17103 m against v0^2 / (2 mu g) = 0.16989 m, a block at
-/// rest took 2 steps a frame instead of 1, and a rod's contact time on a
-/// tied floor moved from -1.36e-2 to -6.2e-5; each rule alone passes the slide. Removal: the combination's cause found at its
-/// root. Test builds: `EMERGE_PROBE_IMPACT_STATUS`, `EMERGE_PROBE_PERSISTENT_HOLD`,
-/// `EMERGE_PROBE_IMPACT_VELOCITY`, each on its own.
+/// velocities too (Acary RR-7151 Prop. 3 case 1). On by default.
+/// Measured: with the impact status read from a held-list (a
+/// condition the last step did not hold), resting and sliding contacts after
+/// an empty list read as impacting, and the impact status with the impact
+/// velocity lengthened a ductile slide (0.17103 m against v0^2 / (2 mu g) =
+/// 0.16989 m), doubled the steps of a block at rest and changed a rod's
+/// contact time on a tied floor; read from each condition's start gap as
+/// Acary's eq. 68 defines it (`report.impacting`), all three pass (slide
+/// 0.16982 m). Test builds: `EMERGE_PROBE_CONTACT_RULES_OFF` turns this rule,
+/// the persistent hold and the impact velocity off together, for comparison.
 #[cfg(all(test, feature = "experimental"))]
 fn impact_velocity() -> bool {
-    std::env::var_os("EMERGE_PROBE_IMPACT_VELOCITY").is_some()
+    std::env::var_os("EMERGE_PROBE_CONTACT_RULES_OFF").is_none()
 }
 
 #[cfg(not(all(test, feature = "experimental")))]
 fn impact_velocity() -> bool {
-    false
+    true
 }
 
 /// The estimator a path uses, or in test builds the one

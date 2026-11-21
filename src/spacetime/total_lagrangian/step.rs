@@ -392,22 +392,24 @@ fn end_admission() -> bool {
 /// at the end of every try, end depth 1.3 mm at `h` = 1/60 s, and the pair's
 /// estimate 1.08 of the target, all kinetic, the same from 1/60 s down to
 /// 9.6e-4 s.
-/// OFF by default:
-/// measured, with the impact
-/// status, the persistent hold and the impact velocity on together, the
-/// ductile slide ran 0.17103 m against v0^2 / (2 mu g) = 0.16989 m, a block at
-/// rest took 2 steps a frame instead of 1, and a rod's contact time on a
-/// tied floor moved from -1.36e-2 to -6.2e-5; each rule alone passes the slide. Removal: the combination's cause found at its
-/// root. Test builds: `EMERGE_PROBE_IMPACT_STATUS`, `EMERGE_PROBE_PERSISTENT_HOLD`,
-/// `EMERGE_PROBE_IMPACT_VELOCITY`, each on its own.
+/// On by default.
+/// Measured: with the impact status read from a held-list (a
+/// condition the last step did not hold), resting and sliding contacts after
+/// an empty list read as impacting, and the impact status with the impact
+/// velocity lengthened a ductile slide (0.17103 m against v0^2 / (2 mu g) =
+/// 0.16989 m), doubled the steps of a block at rest and changed a rod's
+/// contact time on a tied floor; read from each condition's start gap as
+/// Acary's eq. 68 defines it (`report.impacting`), all three pass (slide
+/// 0.16982 m). Test builds: `EMERGE_PROBE_CONTACT_RULES_OFF` turns this rule,
+/// the persistent hold and the impact velocity off together, for comparison.
 #[cfg(all(test, feature = "experimental"))]
 fn persistent_hold() -> bool {
-    std::env::var_os("EMERGE_PROBE_PERSISTENT_HOLD").is_some()
+    std::env::var_os("EMERGE_PROBE_CONTACT_RULES_OFF").is_none()
 }
 
 #[cfg(not(all(test, feature = "experimental")))]
 fn persistent_hold() -> bool {
-    false
+    true
 }
 
 /// `step_total_lagrangian_contact`, or with `statics` one load increment of
@@ -1249,9 +1251,58 @@ pub(crate) fn contact_step(
     factors.start = None;
     timing.contact = passing.elapsed().as_secs_f64() - solve_seconds - timing.multipliers;
     report.contacts = most;
-    report.impacting = contacts
-        .iter()
-        .any(|c| c.multiplier > 0.0 && !last_held.iter().any(|held| held.0 == c.key));
+    // Acary RR-7151 eq. 68: a condition's status is read from its gap at
+    // the step's start, `s_k = 1` when `g(q_k) <= 0`; held at the step's end
+    // (`s_k+1 = 1`) and open at its start (`s_k = 0`), it is impacting (eq.
+    // 69). A wall condition's start gap is its points' weighted distance to
+    // its wall; one within its own allowance at the start counts as closed
+    // (the step leaves a held condition anywhere inside that allowance).
+    // A condition between two bodies (key 4, a point against the other
+    // body's segment) reads its start gap from the same geometry its push
+    // uses: each share's normal against the point less its interpolated
+    // segment point, `n . sum_r w_r x_r`, at the start positions. A pair
+    // across a plane at its start separation (key 1) keeps the held-list
+    // reading (the last step held it or not), declared: its start
+    // separation is its plane's own reference.
+    let start_open = |c: &Contact| -> bool {
+        match c.key.0 {
+            0 | 3 | 4 => {
+                let (_, shares) = contact_geometry(grid, x, used, &u, c);
+                let gap: f64 = if c.key.0 == 4 {
+                    shares
+                        .iter()
+                        .map(|share| {
+                            let point: DVec2 = share.spread.iter().map(|&(r, w)| w * x[r]).sum();
+                            share.weight * share.normal.dot(point)
+                        })
+                        .sum()
+                } else {
+                    let wall = planes[c.key.2];
+                    c.points
+                        .iter()
+                        .map(|(point, w)| {
+                            w * wall.inward * (x[point.particle][wall.axis] - wall.at)
+                        })
+                        .sum()
+                };
+                let allowance = contact_allowance(
+                    grid,
+                    (x, v),
+                    used,
+                    &u,
+                    &shares,
+                    (
+                        contact_tolerance,
+                        dt,
+                        gap_resolution(c, penalty, report.residual_allowed),
+                    ),
+                );
+                gap > allowance
+            }
+            _ => !last_held.iter().any(|held| held.0 == c.key),
+        }
+    };
+    report.impacting = contacts.iter().any(|c| c.multiplier > 0.0 && start_open(c));
     report.held_digest = contacts
         .iter()
         .filter(|c| c.multiplier > 0.0)
