@@ -112,9 +112,12 @@ pub(crate) fn jacobi_eigen_symmetric_definite(
     n: usize,
     tol: f64,
 ) -> (Vec<f64>, Vec<f64>) {
-    let mut v = vec![0.0; n * n];
+    // The eigenvectors are kept as rows (`vt = v^T`), so a rotation updates
+    // two contiguous rows instead of two strided columns: the same
+    // operations on the same values, transposed back at the end.
+    let mut vt = vec![0.0; n * n];
     for i in 0..n {
-        v[i * n + i] = 1.0;
+        vt[i * n + i] = 1.0;
     }
     for _sweep in 0..100 {
         let mut rotated = false;
@@ -140,15 +143,23 @@ pub(crate) fn jacobi_eigen_symmetric_definite(
                     h[k * n + i] = h[i * n + k];
                     h[k * n + j] = h[j * n + k];
                 }
-                for k in 0..n {
-                    let tmp = v[k * n + i];
-                    v[k * n + i] = cs * tmp - sn * v[k * n + j];
-                    v[k * n + j] = sn * tmp + cs * v[k * n + j];
+                let (head, tail) = vt.split_at_mut(j * n);
+                let (row_i, row_j) = (&mut head[i * n..(i + 1) * n], &mut tail[..n]);
+                for (vi, vj) in row_i.iter_mut().zip(row_j.iter_mut()) {
+                    let tmp = *vi;
+                    *vi = cs * tmp - sn * *vj;
+                    *vj = sn * tmp + cs * *vj;
                 }
             }
         }
         if !rotated {
             break;
+        }
+    }
+    let mut v = vec![0.0; n * n];
+    for e in 0..n {
+        for k in 0..n {
+            v[k * n + e] = vt[e * n + k];
         }
     }
     ((0..n).map(|i| h[i * n + i]).collect(), v)
