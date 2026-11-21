@@ -122,6 +122,14 @@ pub struct TotalLagrangianFrame {
     /// the start, the segments refused for exceeding it (stepped instead).
     pub modal_energy_bound: f64,
     pub modal_energy_refused: u64,
+    /// The kinetic energy a rest started this frame left out, J/m: the
+    /// velocity's part outside the held set's constrained span (a
+    /// zero-restitution projection), which the step leaves at the held
+    /// points and the exact flow does not have. Lost from the ledger, not
+    /// heat and not counted in `modal_energy_change` (declared; removal:
+    /// the rest booking it as the material's heat once its modes have
+    /// decayed in the exact flow, or the step not leaving it).
+    pub rest_entry_loss: f64,
     /// In a frame not flown whole, the time flown by the modes before and
     /// after its contact (`TotalLagrangianConfig::subframe_handoff`), s.
     pub flown: f64,
@@ -164,6 +172,20 @@ pub struct TotalLagrangianFrame {
     /// record applied outside its data, as the step reports it
     /// (`relaxation_beyond`), not a refusal.
     pub rest_beyond_record: u64,
+}
+
+impl TotalLagrangianFrame {
+    /// The energy this frame may leave unbalanced, J/m, by what it
+    /// declares: its solves' residual work and contact work bound, its
+    /// modal segments' energy bound (`modal_energy_bound`), and a rest entry's
+    /// projection loss (`rest_entry_loss`). A ledger that accumulates it bounds the
+    /// balance, beside the energy sums' round-off.
+    pub fn ledger_allowance(&self) -> f64 {
+        self.residual_work
+            + self.contact_work_bound
+            + self.modal_energy_bound
+            + self.rest_entry_loss
+    }
 }
 
 /// One particle's share of the step's energy, J/m: its kinetic energy, the

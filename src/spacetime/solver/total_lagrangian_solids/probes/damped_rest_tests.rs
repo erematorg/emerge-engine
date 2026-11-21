@@ -109,7 +109,7 @@ fn settled_on(
             for k in 0..60 {
                 sim.step();
                 let f = sim.total_lagrangian_frame().expect("on the path");
-                allowed += f.residual_work + f.contact_work_bound + f.modal_energy_change.abs();
+                allowed += f.ledger_allowance();
                 let round_off = f64::EPSILON
                     * sim.total_lagrangian.as_ref().map_or(0, |s| s.particles) as f64
                     * (f.parts.iter().map(|e| e.abs()).sum::<f64>()
@@ -222,7 +222,7 @@ fn integrated(omega: f64, memory: &[(f64, f64)], length: f64, y: &[f64], steps: 
 fn check_ledger_since(name: &str, start: f64, frames: &[(TotalLagrangianFrame, Vec<DVec2>)]) {
     let mut allowed = 0.0;
     for (k, (f, x)) in frames.iter().enumerate() {
-        allowed += f.residual_work + f.contact_work_bound + f.modal_energy_bound;
+        allowed += f.ledger_allowance();
         let round_off = x.len() as f64
             * f64::EPSILON
             * (f.parts.iter().map(|e| e.abs()).sum::<f64>() + f.heat.abs() + f.start_energy.abs());
@@ -583,7 +583,7 @@ fn probe_coulomb_floor_settled_ledger() {
             let (base, frames, _) = run(sim, 5);
             let mut allowed = 0.0;
             for (k, (f, _)) in frames.iter().enumerate() {
-                allowed += f.residual_work + f.contact_work_bound + f.modal_energy_bound;
+                allowed += f.ledger_allowance();
                 println!(
                     "mu {mu}, modal {modal}, frame {}: balance {:+.3e} J/m, allowed {:.3e}, friction work {:+.3e}, heat {:.3e}, modal rest {}, steps {}, rejected {}",
                     k + 1,

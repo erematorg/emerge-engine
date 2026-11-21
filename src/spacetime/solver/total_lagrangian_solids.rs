@@ -169,6 +169,9 @@ pub(crate) struct TotalLagrangianState {
     modal_energy_bound: f64,
     modal_energy_refused: u64,
     rest_beyond_record: u64,
+    /// The entry projection's loss of the rest started this frame, J/m
+    /// (`Rest::entry_loss`), until the frame reports it.
+    rest_entry_loss: f64,
     /// Whether a step has held a contact since the last flight ended
     /// (`handoff`: a flight resumes only after a contact has ended).
     held_since_flight: bool,
@@ -701,6 +704,7 @@ impl Simulation {
             modal_energy_bound: 0.0,
             modal_energy_refused: 0,
             rest_beyond_record: 0,
+            rest_entry_loss: 0.0,
             held_since_flight: false,
             frame: TotalLagrangianFrame::default(),
             #[cfg(all(test, feature = "experimental"))]
@@ -1021,10 +1025,14 @@ impl Simulation {
         // and less the work put in from outside since the last frame (a kick,
         // the muscles'), which the balance books on its own.
         if frame.modal || frame.modal_rest {
+            // A rest's entry projection is its own category, not the
+            // linearisation's (`TotalLagrangianFrame::rest_entry_loss`).
+            frame.rest_entry_loss = std::mem::take(&mut state.rest_entry_loss);
             frame.modal_energy_change = frame.energy - state.frame.energy
                 + (state.heat - state.frame.heat)
                 - (state.external_work - state.frame.external_total)
-                - (state.active_work - state.frame.active_total);
+                - (state.active_work - state.frame.active_total)
+                + frame.rest_entry_loss;
         } else if frame.flown > 0.0 {
             frame.modal_energy_change = flown_change;
         }

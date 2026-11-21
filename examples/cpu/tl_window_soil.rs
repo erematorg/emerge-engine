@@ -235,7 +235,7 @@ fn smoke(frames: usize) {
         let f = sim.total_lagrangian_frame().expect("the path is on");
         let particles: Vec<Particle> = sim.particles().iter().collect();
         println!(
-            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} rest {} (frames {} hand-backs {} refused {}) contacts {} | balance {:+.3e} J/m | kinetic {:.3e} J/m | height {:.9} m",
+            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} rest {} (frames {} hand-backs {} refused {}) contacts {} | balance {:+.3e} J/m | entry loss {:.3e} J/m, linearisation {:+.3e} J/m | kinetic {:.3e} J/m | height {:.9} m",
             f.steps,
             f.rejected,
             f.modal,
@@ -245,6 +245,8 @@ fn smoke(frames: usize) {
             f.modal_rest_refused,
             f.contacts,
             f.balance,
+            f.rest_entry_loss,
+            f.modal_energy_change,
             kinetic_j_m(&particles, &config),
             centroid_height_m(&particles, &config)
         );

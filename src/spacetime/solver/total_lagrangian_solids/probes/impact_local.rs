@@ -288,7 +288,7 @@ fn run(mut sim: Simulation, per: usize) -> (Vec<Sample>, f64) {
         for _ in 0..per {
             sim.step();
             let f = sim.total_lagrangian_frame().expect("on");
-            allowed += f.residual_work + f.contact_work_bound + f.modal_energy_bound;
+            allowed += f.ledger_allowance();
             let round_off = count
                 * f64::EPSILON
                 * (f.parts.iter().map(|e| e.abs()).sum::<f64>()

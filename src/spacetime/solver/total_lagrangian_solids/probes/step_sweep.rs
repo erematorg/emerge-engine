@@ -154,7 +154,7 @@ fn run(k: f64) -> Observed {
     for n in 1..=frames {
         sim.step();
         let f = sim.total_lagrangian_frame().expect("the path is on");
-        allowed += f.residual_work + f.contact_work_bound + f.modal_energy_bound;
+        allowed += f.ledger_allowance();
         let round_off = count
             * f64::EPSILON
             * (f.parts.iter().map(|e| e.abs()).sum::<f64>() + f.heat.abs() + f.start_energy.abs());

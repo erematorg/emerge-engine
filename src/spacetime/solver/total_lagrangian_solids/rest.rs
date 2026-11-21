@@ -32,11 +32,11 @@
 //! The material energy of the rebuilt state differs from the modes'
 //! quadratic one by the linear basis's residual, reported per frame
 //! (`TotalLagrangianFrame::modal_energy_change`). Entering, the held
-//! points' normal velocity (the step holds it to its tolerance, not to zero)
-//! is left out of the constrained modes: its energy is reported there too.
-//! A rest frame whose energy changes by more than the step's bound is
-//! stepped instead (`modal_energy_kept`): neither part is a physical
-//! exchange, so neither may leave the ledger.
+//! points' normal velocity (the step holds it on its mean velocity, its end
+//! velocity flips) is left out of the constrained modes: its energy is
+//! reported on its own (`TotalLagrangianFrame::rest_entry_loss`).
+//! A rest frame whose energy, that loss included, changes by more than the
+//! step's bound is stepped instead (`modal_energy_kept`).
 //!
 //! A body with relaxation branches the modes carry (one proportional
 //! spectrum, `total_lagrangian::damped_system`) rests the same way, each
@@ -461,6 +461,14 @@ impl Basis {
 pub(crate) struct Rest {
     t: f64,
     pub(crate) basis: Basis,
+    /// The kinetic energy the start leaves out, J/m, until the first kept
+    /// rest frame books it (`rest_frame`): the velocity's part outside the
+    /// constrained span, `1/2 v^T M v - 1/2 sum_i q_i'(0)^2`, the
+    /// zero-restitution projection onto the held set (the modes are
+    /// M-orthonormal). In the exact flow a held gap is constant, so that
+    /// part is zero: it is what the step left at the held points (the hold
+    /// is on the step's mean velocity, its end velocity flips).
+    entry_loss: f64,
     /// The displacement at the start: at every point, and its material
     /// gradient at every particle.
     start_at: Vec<DVec2>,
@@ -680,9 +688,11 @@ impl Rest {
                 (q, i, plane.inward * (state.x[q][plane.axis] - plane.at))
             })
             .collect();
+        let entry_loss = 0.5 * dot(&v0, &mv0) - 0.5 * rate.iter().map(|r| r * r).sum::<f64>();
         let rest = Self {
             t,
             basis,
+            entry_loss,
             start_at,
             start_gradients,
             forcing,
@@ -1071,6 +1081,7 @@ pub(crate) fn rest_frame(
         return false;
     }
     rest.carry_branches(state, &start);
+    state.rest_entry_loss += std::mem::take(&mut rest.entry_loss);
     // The record's measured linear range is a report, not a gate: the step
     // applies the same record past it (`StepReport::relaxation_beyond`).
     if rest.damped.is_some() && rest.strain_bound(t1 - rest.t) > rest.basis.strain_limit {
