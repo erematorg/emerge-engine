@@ -280,7 +280,6 @@ impl Damped {
         memory_force: &[Vec<f64>],
         (t, length): (f64, f64),
     ) -> Self {
-        let n = basis.n;
         let count = basis.omega.len();
         let start_memory: Vec<Vec<f64>> = (0..count)
             .map(|i| {
@@ -303,12 +302,11 @@ impl Damped {
             .enumerate()
             .map(|(l, &(theta, _))| {
                 let mut r = memory_force[l].clone();
-                for (i, column) in basis.columns.iter().enumerate() {
+                for (i, kc) in basis.k_columns.iter().enumerate() {
                     if start_memory[i][l] == 0.0 {
                         continue;
                     }
-                    let kc = times(&basis.k, (n, n), column, 1);
-                    for (e, v) in r.iter_mut().zip(kc) {
+                    for (e, &v) in r.iter_mut().zip(kc) {
                         *e -= v * start_memory[i][l];
                     }
                 }

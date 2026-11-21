@@ -622,6 +622,31 @@ Declared (2), not a bug: every column that sits at rest in a scene is
 unaffected, and only a column set vibrating below yield shows it. Closing
 it means a viscous term acting below yield as well, with that coefficient.
 
+### On the precise path, a damped solid's fast modes ring at frame-rate steps
+
+A body with relaxation branches (a measured Zener record, such as Crandall et
+al.'s Plasticine) damps its modes in the real material within milliseconds,
+but the conserving step at one step per frame keeps a mode faster than the
+step nearly undamped. In the linear limit the step's map of one mode has an
+eigenvalue `-(1 - eps)`, with `eps ~ 4 / (omega^2 dt sum kappa / theta)`: what
+survives is a velocity that flips sign every step, while the branches only
+see the step's mean rate. A one-step map that keeps undamped oscillators exact
+cannot also kill a stiffly damped one, so this is the step's own limit, not a
+coding error.
+
+Measured in `examples/cpu/tl_window_soil.rs` (2026-11-21): a clay slab at rest
+keeps its 4.7 kHz modes at 99.2 % per frame, where the record decays them by
+`e^-61` per frame. The energy ledger stays exact. What is wrong is the split
+between motion and heat: the energy stays as ringing instead of becoming
+heat. It also keeps the corner contacts' bounds from ever admitting the
+modal rest, so a resting body pays a full step every frame.
+
+At a tighter tolerance the controller resolves the transient and the ringing
+falls below the error budget; that is the offline path. Declared: motions
+faster than the frame are not resolved in real time; their energy must still
+be right. Closing it means propagating such modes exactly, as the modal rest
+does with its damped propagator.
+
 ### A settled yield-stress deposit's shear jumps between lines of particles
 
 On the slump demo's 60 Pa deposit, the shear over its own yield differs

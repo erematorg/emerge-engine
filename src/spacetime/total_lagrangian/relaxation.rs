@@ -16,10 +16,20 @@
 //!   (Simo and Hughes eq. 10.3.16): `Q_n+1 = e^(-h) Q_n + (1 - e^(-h)) / h
 //!   dS`, `h = theta dt`, `dS = S_P(C_n+1) - S_P(C_n)`. Its eigenvalue is
 //!   exactly `e^(-h)` at every step length: a branch faster than the step
-//!   relaxes, a mode faster than the step is damped as the branch damps it
-//!   (the midpoint's `(1 - h/2)/(1 + h/2)` tends to -1 and kept such modes
-//!   flipping, measured: a set-down block rang 150 times longer than its
-//!   record's damping);
+//!   relaxes (the midpoint's `(1 - h/2)/(1 + h/2)` tends to -1 and kept the
+//!   branch flipping). That is the branch's own variable, not the body's
+//!   mode: a mode faster than the step is still kept, nearly undamped. In
+//!   the linear limit with `omega dt >> 1` and every `h >> 1`, the step's map
+//!   of one mode has an eigenvalue `-(1 - eps)`, `eps ~ 4 / (omega^2 dt sum
+//!   kappa / theta)` (derived on the page from this file's formulas): a
+//!   step-point velocity flipping sign every step, which the branches, fed
+//!   the step's mean rate, do not see. Measured: a resting clay
+//!   slab's 4.7 kHz modes kept 99.2 % per frame against the record's
+//!   `e^-61`. A one-step map exact on undamped oscillators tends to modulus
+//!   1 at infinity in every direction, so no such step damps them; the
+//!   energy stays booked, its split between motion and heat is wrong
+//!   (declared; removal: the modes' exact propagation, as the modal rest
+//!   carries it);
 //! - the heat, that path's exact dissipation `eta_b int |dE/dt|^2 dt`, never
 //!   negative;
 //! - the step's stress: the branch force at the step's mean conjugate

@@ -104,7 +104,10 @@ pub(crate) struct Basis {
     /// `M^-1 G^T` by held condition, and `S = G M^-1 G^T` decomposed.
     minv_gt: Vec<Vec<f64>>,
     schur: (Vec<f64>, Vec<f64>),
-    /// Per mode, the multipliers per unit of its coordinate.
+    /// Per mode, `K c_i`, its stiffness force per unit of its coordinate,
+    /// formed once with the basis (a damped rest's start reuses it, the
+    /// same products), and the multipliers per unit of its coordinate.
+    k_columns: Vec<Vec<f64>>,
     coupling: Vec<Vec<f64>>,
     /// The (point, wall) pairs the held conditions hold.
     held_pairs: Vec<(usize, usize)>,
@@ -263,6 +266,7 @@ impl Basis {
             gradients,
             minv_gt,
             schur,
+            k_columns: Vec::new(),
             coupling: Vec::new(),
             held_pairs,
             conditions,
@@ -272,8 +276,13 @@ impl Basis {
             memory,
             strain_limit,
         };
-        basis.coupling = (0..r)
-            .map(|e| basis.multipliers(&times(&basis.k, (n, n), &basis.columns[e], 1)))
+        basis.k_columns = (0..r)
+            .map(|e| times(&basis.k, (n, n), &basis.columns[e], 1))
+            .collect();
+        basis.coupling = basis
+            .k_columns
+            .iter()
+            .map(|kc| basis.multipliers(kc))
             .collect();
         Some(basis)
     }
