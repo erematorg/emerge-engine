@@ -160,13 +160,17 @@ pub(crate) fn eigen_pairs(m: Vec<f64>, k: &[f64], n: usize) -> Option<(Vec<f64>,
         return None;
     }
     // `M^-1/2 = Q D^-1/2 Q^T`.
-    let root: Vec<f64> = (0..n * n)
-        .map(|ij| {
-            (0..n)
-                .map(|e| q[ij / n * n + e] * q[ij % n * n + e] / d[e].sqrt())
-                .sum()
-        })
-        .collect();
+    let entry = |ij: usize| -> f64 {
+        (0..n)
+            .map(|e| q[ij / n * n + e] * q[ij % n * n + e] / d[e].sqrt())
+            .sum()
+    };
+    // Each entry the same sum in the same order, in parallel when large.
+    let root: Vec<f64> = if n < crate::tensor_algebra::dense::PARALLEL_FROM {
+        (0..n * n).map(entry).collect()
+    } else {
+        (0..n * n).into_par_iter().map(entry).collect()
+    };
     let mut reduced = product(&product(&root, k, n), &root, n);
     symmetrise(&mut reduced, n);
     let shift = (0..n).map(|i| reduced[i * n + i]).sum::<f64>() / n as f64;

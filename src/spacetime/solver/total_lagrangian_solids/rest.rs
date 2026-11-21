@@ -69,12 +69,17 @@ use damped::{Damped, squared};
 
 /// `a b` for row-major `a` (`rows` by `inner`) and `b` (`inner` by `cols`).
 fn times(a: &[f64], (rows, inner): (usize, usize), b: &[f64], cols: usize) -> Vec<f64> {
-    (0..rows * cols)
-        .map(|ij| {
-            let (i, j) = (ij / cols, ij % cols);
-            (0..inner).map(|e| a[i * inner + e] * b[e * cols + j]).sum()
-        })
-        .collect()
+    let entry = |ij: usize| -> f64 {
+        let (i, j) = (ij / cols, ij % cols);
+        (0..inner).map(|e| a[i * inner + e] * b[e * cols + j]).sum()
+    };
+    // From `PARALLEL_FROM` rows on, the entries in parallel: each is the
+    // same sum in the same order.
+    if rows < crate::tensor_algebra::dense::PARALLEL_FROM {
+        (0..rows * cols).map(entry).collect()
+    } else {
+        (0..rows * cols).into_par_iter().map(entry).collect()
+    }
 }
 
 /// `a^T` for row-major `a` (`rows` by `cols`).
