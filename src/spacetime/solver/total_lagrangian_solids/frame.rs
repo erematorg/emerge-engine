@@ -155,10 +155,15 @@ pub struct TotalLagrangianFrame {
     /// lengthened a mode's state (the exact one never does; `flight`), handed
     /// to the step.
     pub modal_check_failed: u64,
-    /// Since the start, the rests a body with relaxation branches was refused
-    /// (`TotalLagrangianConfig::modal_rest`): branches the constrained modes
-    /// do not carry, or a strain that could pass the record's limit.
+    /// Since the start, the rests refused (`TotalLagrangianConfig::modal_rest`):
+    /// branches the constrained modes do not carry, or a linear model whose
+    /// force error could pass the tolerance (`Rest::linearisation_error`).
     pub modal_rest_refused: u64,
+    /// Since the start, the rest frames of a body with relaxation branches
+    /// whose strain bound passed the record's measured linear range: the
+    /// record applied outside its data, as the step reports it
+    /// (`relaxation_beyond`), not a refusal.
+    pub rest_beyond_record: u64,
 }
 
 /// One particle's share of the step's energy, J/m: its kinetic energy, the

@@ -168,6 +168,7 @@ pub(crate) struct TotalLagrangianState {
     modal_tolerance: f64,
     modal_energy_bound: f64,
     modal_energy_refused: u64,
+    rest_beyond_record: u64,
     /// Whether a step has held a contact since the last flight ended
     /// (`handoff`: a flight resumes only after a contact has ended).
     held_since_flight: bool,
@@ -699,6 +700,7 @@ impl Simulation {
             modal_tolerance: 0.0,
             modal_energy_bound: 0.0,
             modal_energy_refused: 0,
+            rest_beyond_record: 0,
             held_since_flight: false,
             frame: TotalLagrangianFrame::default(),
             #[cfg(all(test, feature = "experimental"))]
@@ -836,7 +838,11 @@ impl Simulation {
             && config.modal_rest
             && carried
             && rest_friction.is_some_and(|mu| {
-                rest::rest_frame(&mut state, (&planes, mu, gravity), (now, length))
+                rest::rest_frame(
+                    &mut state,
+                    (&planes, mu, gravity),
+                    (now, length, control.tolerance),
+                )
             });
         // A damped rest's heat (`Rest::carry_branches`), deposited like the
         // step's.
@@ -1063,6 +1069,7 @@ impl Simulation {
         frame.modal_check_failed = state.modal_check_failed;
         frame.modal_energy_refused = state.modal_energy_refused;
         frame.modal_rest_refused = state.modal_rest_refused;
+        frame.rest_beyond_record = state.rest_beyond_record;
         frame.tolerance_energy = state.tolerance_energy;
         frame.active_total = state.active_work;
         frame.external_total = state.external_work;

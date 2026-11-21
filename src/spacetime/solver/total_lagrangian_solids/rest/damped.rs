@@ -58,9 +58,9 @@ impl Rest {
         Some((modes, self.basis.memory.clone()))
     }
 
-    /// `start` without the strain check, for the probes' `settle`: the
-    /// resting state of a body whose current motion is beyond its record's
-    /// limit (it is then placed at rest, inside it).
+    /// `start` without the linearisation check, for the probes' `settle`:
+    /// the resting state of a body whose current motion is beyond it (it is
+    /// then placed at rest, inside it).
     #[cfg(all(test, feature = "experimental"))]
     pub(crate) fn start_for_settling(
         basis: Basis,
@@ -68,11 +68,11 @@ impl Rest {
         (grid, planes): (&Grid, &[Plane]),
         (gravity, t, length): (DVec2, f64, f64),
     ) -> Result<Self, Refused> {
-        let limit = basis.strain_limit;
+        let tolerance = basis.tolerance;
         let mut unchecked = basis;
-        unchecked.strain_limit = f64::INFINITY;
+        unchecked.tolerance = f64::INFINITY;
         let mut rest = Self::start(unchecked, state, (grid, planes), (gravity, t, length))?;
-        rest.basis.strain_limit = limit;
+        rest.basis.tolerance = tolerance;
         Ok(rest)
     }
 
@@ -123,7 +123,8 @@ impl Rest {
     /// |y_i| / omega_i` (Cauchy-Schwarz on `y`, which never grows), and the
     /// `d_l` term is monotone in `tau` (its least at an end of the frame).
     /// The free points' gaps take `|q_i - q_p| <= |y_i| / omega_i`, and the
-    /// strain stays within the record's limit.
+    /// linear model's error stays within the tolerance
+    /// (`Rest::linearisation_error`).
     pub(super) fn damped_holds(&self, damped: &Damped, planes: &[Plane], tau1: f64) -> bool {
         let tau0 = tau1 - damped.length;
         let weight: f64 = (1.0
@@ -190,7 +191,7 @@ impl Rest {
                     .sum();
                 gap - moved > 0.0
             })
-            && self.strain_bound(tau1) <= self.basis.strain_limit
+            && self.linearisation_error(tau1) <= self.basis.tolerance
     }
 
     /// After a kept damped rest frame (`rebuild`), each particle's branches

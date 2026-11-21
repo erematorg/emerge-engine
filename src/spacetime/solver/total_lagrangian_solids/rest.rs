@@ -53,11 +53,11 @@
 //! heat split the same way (declared there).
 
 use crate::spacetime::total_lagrangian::{
-    Band, CarriedMemory, ContactKey, Grid, JACOBI_TOLERANCE, Plane, System, damped_propagator,
-    damped_system, eigen_pairs, field_at, symmetrise,
+    Band, CarriedMemory, ContactKey, Elastic, ElasticLaw, Grid, JACOBI_TOLERANCE, Plane, System,
+    damped_propagator, damped_system, eigen_pairs, field_at, symmetrise,
 };
 use crate::tensor_algebra::symmetric_eigen::jacobi_eigen_symmetric_definite;
-use glam::{DMat2, DVec2};
+use glam::{DMat2, DMat3, DVec2, DVec3};
 
 use super::TotalLagrangianState;
 
@@ -119,9 +119,117 @@ pub(crate) struct Basis {
     #[cfg(all(test, feature = "experimental"))]
     g: Vec<f64>,
     /// The body's relaxation mechanisms as `(theta, kappa)` (empty without)
-    /// and its record's strain limit.
+    /// and its record's strain limit (reported, not a gate: `rest_frame`).
     memory: Vec<(f64, f64)>,
     strain_limit: f64,
+    /// Per particle, the linear model's force error per unit of strain
+    /// (`linearisation_constant`), and the tolerance that error is held to:
+    /// the step controller's, infinite (no gate) until `rest_frame` sets it.
+    linearisation: Vec<f64>,
+    pub(crate) tolerance: f64,
+}
+
+/// The largest of `x^T A x` over the simplex `x >= 0`, `x_0 + x_1 + x_2 =
+/// 1`, `A` symmetric: at a vertex, at a stationary point inside an edge, or
+/// at the face's stationary point (`A x = nu 1`), the largest of those on
+/// the simplex.
+fn simplex_max(a: [[f64; 3]; 3]) -> f64 {
+    let f = |x: [f64; 3]| -> f64 {
+        (0..3)
+            .map(|i| (0..3).map(|j| a[i][j] * x[i] * x[j]).sum::<f64>())
+            .sum()
+    };
+    let mut best = (0..3).map(|i| a[i][i]).fold(f64::NEG_INFINITY, f64::max);
+    for (i, j) in [(0, 1), (0, 2), (1, 2)] {
+        // `g(s) = A_ii s^2 + 2 A_ij s (1 - s) + A_jj (1 - s)^2`, stationary
+        // where `g'(s) = 0`.
+        let curvature = a[i][i] - 2.0 * a[i][j] + a[j][j];
+        if curvature != 0.0 {
+            let s = (a[j][j] - a[i][j]) / curvature;
+            if s > 0.0 && s < 1.0 {
+                let mut x = [0.0; 3];
+                x[i] = s;
+                x[j] = 1.0 - s;
+                best = best.max(f(x));
+            }
+        }
+    }
+    let m = DMat3::from_cols_array_2d(&a);
+    if m.determinant() != 0.0 {
+        let y = m.inverse() * DVec3::ONE;
+        let total = y.x + y.y + y.z;
+        if total != 0.0 {
+            let x = y / total;
+            if x.min_element() >= 0.0 {
+                best = best.max(f(x.to_array()));
+            }
+        }
+    }
+    best
+}
+
+/// The corotated law's second-order constant `C2 = max |P2(H)| / |H|^2`
+/// over unit `H` (plane strain, `lambda = bulk - mu`), derived on the page.
+/// With `F = I + H`, `H = eps + w J`, `t = tr eps`, `eps = t/2 I + d` (`d`
+/// traceless), the expansion of `P = 2 mu (F - R) + lambda (J - 1) J F^-T`
+/// to second order is `P2 = (lambda + mu) w^2 I + (lambda + mu) w t J +
+/// lambda (t^2 + det eps) I - lambda t eps`. `I`, `J` and `d` are
+/// orthogonal, so with `x = t^2 / 2`, `y = |d|^2`, `z = 2 w^2` (`x + y + z =
+/// |H|^2`) and `a = lambda + mu`, `|P2|^2 = 1/2 [a z + lambda (3x - y)]^2 +
+/// 2 a^2 x z + 2 lambda^2 x y`, a quadratic form on the simplex
+/// (`simplex_max`): `3 lambda / sqrt 2` at pure dilatation for `lambda >= 2
+/// mu`, a dilatation with a rotation below.
+fn corotated_second_order(mu: f64, lambda: f64) -> f64 {
+    let a = lambda + mu;
+    let form = [
+        [
+            4.5 * lambda * lambda,
+            -0.5 * lambda * lambda,
+            a * (2.5 * lambda + mu),
+        ],
+        [
+            -0.5 * lambda * lambda,
+            0.5 * lambda * lambda,
+            -0.5 * a * lambda,
+        ],
+        [a * (2.5 * lambda + mu), -0.5 * a * lambda, 0.5 * a * a],
+    ];
+    simplex_max(form).max(0.0).sqrt()
+}
+
+/// A particle's linearisation constant `c`: while `|H| <= b` over the rest,
+/// the linear modes' force error, relative to the elastic dynamic stress
+/// `(lambda + 2 mu) |dH|`, is at most `c b` to first order in `b` (derived on
+/// the page). The modes are expanded about the reference, so the change of
+/// stress about the static state errs by `|P2(H) - P2(H_s)| <= C2 |H - H_s|
+/// |H + H_s| <= 2 C2 b |dH|` (polarisation), which also keeps the static
+/// offset's own error, `C2 |H_s|`, under half of it. Relaxation branches
+/// `(theta_l, kappa_l)` add, per branch, an instantaneous part (the
+/// deformation's effect on the branch force, at most `2 kappa_l |H| |Q|` in
+/// shear and `kappa_l |H| |Q| / sqrt 2` in volume) and a history part (`D =
+/// Q - Q_lin` obeys `D' + theta D = d/dt N(H)`, so `|D| <= 2 sup |N(H) -
+/// N(H_0)|`, with `N`'s polarisation constants `2 mu` in shear and `sqrt 2
+/// lambda` in volume): together `sum_l kappa_l (16 mu + 6 sqrt 2 lambda) /
+/// (lambda + 2 mu)`, and at least 2, the entry state's instantaneous part.
+/// Infinite for a law with no constant derived (the rest then refuses).
+fn linearisation_constant(solid: &Elastic, memory: &[(f64, f64)]) -> f64 {
+    if !matches!(solid.law, ElasticLaw::Corotated) {
+        return f64::INFINITY;
+    }
+    let (mu, lambda) = (solid.mu, solid.bulk - solid.mu);
+    let stiffness = lambda + 2.0 * mu;
+    let elastic = 2.0 * corotated_second_order(mu, lambda) / stiffness;
+    if memory.is_empty() {
+        return elastic;
+    }
+    let kappa: f64 = memory.iter().map(|&(_, kappa)| kappa).sum();
+    let branches = kappa * (16.0 * mu + 6.0 * std::f64::consts::SQRT_2 * lambda) / stiffness;
+    (elastic + branches).max(2.0)
+}
+
+/// `|m|`, Frobenius.
+fn frobenius(m: DMat2) -> f64 {
+    (m.x_axis.length_squared() + m.y_axis.length_squared()).sqrt()
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -273,9 +381,15 @@ impl Basis {
             friction,
             #[cfg(all(test, feature = "experimental"))]
             g: g.clone(),
+            linearisation: Vec::new(),
+            tolerance: f64::INFINITY,
             memory,
             strain_limit,
         };
+        basis.linearisation = state.solids[..particles]
+            .iter()
+            .map(|s| linearisation_constant(s, &basis.memory))
+            .collect();
         basis.k_columns = (0..r)
             .map(|e| times(&basis.k, (n, n), &basis.columns[e], 1))
             .collect();
@@ -376,9 +490,10 @@ pub(crate) struct Rest {
 /// Why a rest did not start, with its basis back (boxed, it is large).
 pub(crate) struct Refused {
     pub(crate) basis: Box<Basis>,
-    /// Whether its strain could pass the record's linear limit (counted;
-    /// a multiplier not compressive is not).
-    pub(crate) beyond_limit: bool,
+    /// Whether the linear model's error could pass the tolerance
+    /// (`Rest::linearisation_error`; counted, a multiplier not compressive
+    /// is not).
+    pub(crate) beyond_linearisation: bool,
 }
 
 impl Rest {
@@ -543,7 +658,7 @@ impl Rest {
         if basis.faces(&multiplier).iter().any(|&l| l <= 0.0) {
             return Err(Refused {
                 basis: Box::new(basis),
-                beyond_limit: false,
+                beyond_linearisation: false,
             });
         }
         let (start_at, start_gradients) =
@@ -580,13 +695,53 @@ impl Rest {
             heat: Vec::new(),
             strain: 0.0,
         };
-        if rest.damped.is_some() && rest.strain_bound(0.0) > rest.basis.strain_limit {
+        if rest.linearisation_error(0.0) > rest.basis.tolerance {
             return Err(Refused {
                 basis: Box::new(rest.basis),
-                beyond_limit: true,
+                beyond_linearisation: true,
             });
         }
         Ok(rest)
+    }
+
+    /// The linear model's relative force error over the rest to `tau1`:
+    /// `max_p c_p b_p`, `c_p` the particle's `linearisation_constant` and
+    /// `b_p` a bound on its `|H|` (Frobenius, rotation included) over the
+    /// rest: the gradient with every mode at its centre plus every mode's
+    /// gradient times its reach about it (`reach`; with memory, each mode's
+    /// `|y_i| / omega_i` about its static offset, its energy never growing).
+    pub(crate) fn linearisation_error(&self, tau1: f64) -> f64 {
+        let modes: Vec<(f64, f64)> = (0..self.basis.omega.len())
+            .map(|i| match &self.damped {
+                Some(damped) if self.basis.omega[i] > 0.0 => (
+                    damped.offset[i],
+                    squared(&damped.y[i]).sqrt() / self.basis.omega[i],
+                ),
+                Some(_) => (0.0, self.reach(i, tau1).1),
+                None => self.reach(i, tau1),
+            })
+            .collect();
+        (0..self.start_gradients.len())
+            .map(|p| {
+                let fixed = self
+                    .basis
+                    .gradients
+                    .iter()
+                    .zip(&modes)
+                    .fold(self.start_gradients[p], |g, (grad, &(centre, _))| {
+                        g + grad[p] * centre
+                    });
+                let b = frobenius(fixed)
+                    + self
+                        .basis
+                        .gradients
+                        .iter()
+                        .zip(&modes)
+                        .map(|(grad, &(_, reach))| frobenius(grad[p]) * reach)
+                        .sum::<f64>();
+                self.basis.linearisation[p] * b
+            })
+            .fold(0.0, f64::max)
     }
 
     /// Mode `i`'s coordinate and rate at `tau` after the start: a forced
@@ -683,6 +838,7 @@ impl Rest {
                     .sum();
                 gap - moved > 0.0
             })
+            && self.linearisation_error(tau1) <= self.basis.tolerance
     }
 
     /// The resting state, written into the step's state, for the probes: each
@@ -822,7 +978,7 @@ pub(crate) fn held_keys(state: &TotalLagrangianState) -> Vec<ContactKey> {
 pub(crate) fn rest_frame(
     state: &mut TotalLagrangianState,
     (planes, friction, gravity): (&[Plane], f64, DVec2),
-    (t0, length): (f64, f64),
+    (t0, length, tolerance): (f64, f64, f64),
 ) -> bool {
     let t1 = t0 + length;
     if state.rest.is_none() {
@@ -847,7 +1003,11 @@ pub(crate) fn rest_frame(
         let basis = match kept {
             Some(basis) if basis.keys == keys => Some(basis),
             _ => Basis::build(state, (&cache.grid, planes, friction)),
-        };
+        }
+        .map(|mut basis| {
+            basis.tolerance = tolerance;
+            basis
+        });
         let Some(basis) = basis else {
             // A body whose branches the constrained modes do not carry (two
             // spectra, a non-proportional record) is counted; friction and
@@ -872,14 +1032,14 @@ pub(crate) fn rest_frame(
                 super::handoff::trace(|| {
                     format!(
                         "rest: refused at the start, {}",
-                        if refused.beyond_limit {
-                            "the strain bound beyond the record's linear limit"
+                        if refused.beyond_linearisation {
+                            "the linear model's error bound beyond the tolerance"
                         } else {
                             "a held multiplier not compressive"
                         }
                     )
                 });
-                state.modal_rest_refused += u64::from(refused.beyond_limit);
+                state.modal_rest_refused += u64::from(refused.beyond_linearisation);
                 state.rest_basis = Some(*refused.basis);
                 return false;
             }
@@ -911,6 +1071,11 @@ pub(crate) fn rest_frame(
         return false;
     }
     rest.carry_branches(state, &start);
+    // The record's measured linear range is a report, not a gate: the step
+    // applies the same record past it (`StepReport::relaxation_beyond`).
+    if rest.damped.is_some() && rest.strain_bound(t1 - rest.t) > rest.basis.strain_limit {
+        state.rest_beyond_record += 1;
+    }
     let made: f64 = rest.heat.iter().sum();
     if !super::modal_energy_kept(state, gravity, before, made) {
         (state.x, state.v, state.f) = (x, v, start);
@@ -922,4 +1087,92 @@ pub(crate) fn rest_frame(
     state.rest = Some(rest);
     state.modal_rest_frames += 1;
     true
+}
+
+#[cfg(all(test, feature = "experimental"))]
+mod linearisation_tests {
+    use super::*;
+
+    /// Plane-strain Lame moduli from Young's modulus and Poisson's ratio.
+    fn lame(young: f64, nu: f64) -> (f64, f64) {
+        (
+            young * nu / ((1.0 + nu) * (1.0 - 2.0 * nu)),
+            young / (2.0 * (1.0 + nu)),
+        )
+    }
+
+    /// The constant over the P-wave modulus at a few Poisson ratios: pure
+    /// dilatation's `3 lambda / sqrt 2` from `nu = 1/3` up, below it the
+    /// dilatation-rotation edge (smaller than `3 lambda / sqrt 2` would say
+    /// only above `nu = 1/3`).
+    #[test]
+    fn the_corotated_constant_follows_its_closed_form() {
+        for (nu, expected) in [
+            (0.0, 0.408),
+            (0.2, 0.659),
+            (0.3, 0.922),
+            (1.0 / 3.0, 1.061),
+            (0.4, 1.414),
+            (0.434, 1.627),
+            (0.49, 2.038),
+        ] {
+            let (lambda, mu) = lame(2.0e7, nu);
+            let c = corotated_second_order(mu, lambda) / (lambda + 2.0 * mu);
+            assert!(
+                (c - expected).abs() < 1.5e-3,
+                "nu {nu}: {c} against {expected}"
+            );
+            if nu >= 1.0 / 3.0 {
+                let dilatation = 3.0 * lambda / std::f64::consts::SQRT_2 / (lambda + 2.0 * mu);
+                assert!((c - dilatation).abs() <= 1e-12 * dilatation, "nu {nu}");
+            }
+        }
+    }
+
+    /// The law's own second-order term, `(P(I + sH) + P(I - sH) - 2 P(I)) /
+    /// (2 s^2)` (the odd orders cancel, the fourth is `O(s^2)`), never
+    /// exceeds the constant over unit `H`, and some direction comes close to
+    /// it: the bound is the law's, not a loose one.
+    #[test]
+    fn the_corotated_constant_bounds_the_law_itself() {
+        let s = 1e-4;
+        for nu in [0.0, 0.2, 0.3, 0.434, 0.49] {
+            let (lambda, mu) = lame(2.0e7, nu);
+            let law = Elastic::corotated(lambda, mu);
+            let bound = corotated_second_order(mu, lambda);
+            let mut largest = 0.0f64;
+            let steps = 24;
+            for a in 0..steps {
+                for b in 0..steps {
+                    for c in 0..2 * steps {
+                        // A unit `H` in spherical coordinates over the four
+                        // components.
+                        let (t1, t2, t3) = (
+                            std::f64::consts::PI * f64::from(a) / f64::from(steps),
+                            std::f64::consts::PI * f64::from(b) / f64::from(steps),
+                            std::f64::consts::PI * f64::from(c) / f64::from(steps),
+                        );
+                        let h = DMat2::from_cols(
+                            DVec2::new(t1.cos(), t1.sin() * t2.cos()),
+                            DVec2::new(
+                                t1.sin() * t2.sin() * t3.cos(),
+                                t1.sin() * t2.sin() * t3.sin(),
+                            ),
+                        );
+                        let p = |sign: f64| law.first_pk(DMat2::IDENTITY + h * (sign * s));
+                        let second = (p(1.0) + p(-1.0) - p(0.0) * 2.0) * (0.5 / (s * s));
+                        largest = largest.max(frobenius(second));
+                    }
+                }
+            }
+            assert!(
+                largest <= bound * (1.0 + 1e-4),
+                "nu {nu}: {largest} above {bound}"
+            );
+            assert!(
+                largest >= 0.98 * bound,
+                "nu {nu}: {largest} far under {bound}"
+            );
+        }
+    }
 }

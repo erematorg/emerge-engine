@@ -105,7 +105,7 @@ fn a_confined_layer_settles_on_its_linear_offset() {
     .unwrap_or_else(|refused| {
         panic!(
             "the linear rest from the settled state refused (beyond the limit {})",
-            refused.beyond_limit
+            refused.beyond_linearisation
         )
     });
     linear.settle(0.0, &mut linear_state);
