@@ -58,6 +58,10 @@ fn tolerance() -> f64 {
 const SPACING: f32 = 0.5;
 /// The renderer's grey palette entry: the only neutral one.
 const NEUTRAL_ID: u32 = 14;
+/// Each particle drawn as a disc 0.35 cells across, deformed by its own
+/// deformation gradient, against a spacing of 0.5: the gaps show every
+/// particle and how it moves (drawing only; the physics has no such size).
+const DRAWN_SIZE: f32 = 0.35;
 /// The slab's width, cells (`--width`, default 16: 32 cm), and the free cells
 /// on each side of it.
 static WIDTH: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
@@ -66,10 +70,27 @@ const MARGIN: u32 = 12;
 /// `--modal-rest`: carry the slab's rest by its constrained modes
 /// (`TotalLagrangianConfig::with_modal_rest`, off by default).
 static MODAL_REST: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-/// `--rest-dissipation`: the rest entered once the decayed modes' content is
-/// the material's heat (`TotalLagrangianConfig::with_rest_dissipation`, off
-/// by default).
+/// The rest entered once the decayed modes' content is the material's heat
+/// (`TotalLagrangianConfig::with_rest_dissipation`): on in this window, so the
+/// slab falls asleep and its cost per frame shows it; `--no-rest` steps every
+/// frame (`--rest-dissipation` is kept as a no-op for the earlier logs).
 static REST_DISSIPATION: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+/// The brush's radius, m: the size of the hand that drags the material
+/// along the cursor's path, a fingertip's (a choice of this scene, not a
+/// property of the material).
+const BRUSH_RADIUS_M: f32 = 0.015;
+/// The cursor's force field (`Grip::Field`): its radius, m, and the
+/// acceleration it gives at its centre, m/s^2, falling linearly to zero at
+/// its edge (the explicit windows' `apply_radial_impulse` falloff); the
+/// tool's size and strength, a choice of this scene.
+const FIELD_RADIUS_M: f32 = 0.05;
+const FIELD_ACCELERATION: f64 = 30.0;
+/// `--smoke-brush`: the smoke drags the brush across the slab (frames 60 to
+/// 89), to measure the wake, the sleep that follows and their cost.
+static SMOKE_BRUSH: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+/// `--profile`: the smoke also prints each frame's time by part and its
+/// solver counts (`TotalLagrangianFrame::timing`, every try's included).
+static PROFILE: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
 fn width_cells() -> u32 {
     *WIDTH.get_or_init(|| 8 * ACROSS as u32)
@@ -86,7 +107,7 @@ fn scene() -> (Simulation, u32) {
     if *MODAL_REST.get_or_init(|| false) {
         path = path.with_modal_rest();
     }
-    if *REST_DISSIPATION.get_or_init(|| false) {
+    if *REST_DISSIPATION.get_or_init(|| true) {
         path = path.with_rest_dissipation();
     }
     config.total_lagrangian = Some(path);
@@ -150,12 +171,17 @@ enum Command {
     Hold(Option<(Grip, Vec2)>),
 }
 
-/// What the hand holds: one particle, or the whole block (its centroid,
-/// offset by where the hand took it).
+/// What the hand holds: one particle, the whole block (its centroid, offset
+/// by where the hand took it), or every particle under the brush, dragged
+/// along the cursor's path.
 #[derive(Clone, Copy)]
 enum Grip {
     Particle(usize),
     Block(Vec2),
+    Brush,
+    /// A force field around the cursor, as the explicit solver's windows
+    /// have: `+1` pushes away, `-1` pulls in.
+    Field(f32),
 }
 
 /// The physics thread: one step per 1/60 s deadline (no catch-up), each
@@ -164,6 +190,9 @@ fn physics(out: Sender<Snapshot>, commands: Receiver<Command>, busy: Arc<Mutex<O
     let (mut sim, mut tag) = scene();
     let (mut index, mut paused, mut deadline) = (0u64, false, Instant::now());
     let mut hand: Option<(Grip, Vec2)> = None;
+    // The brush's position at the last frame, grid units: its velocity is
+    // the path's.
+    let mut brushed: Option<Vec2> = None;
     let budget = Duration::from_secs_f64(f64::from(FRAME_S));
     loop {
         for command in commands.try_iter() {
@@ -174,7 +203,12 @@ fn physics(out: Sender<Snapshot>, commands: Receiver<Command>, busy: Arc<Mutex<O
                     index = 0;
                     deadline = Instant::now();
                 }
-                Command::Hold(target) => hand = target,
+                Command::Hold(target) => {
+                    if target.is_none() {
+                        brushed = None;
+                    }
+                    hand = target;
+                }
             }
         }
         let now = Instant::now();
@@ -182,30 +216,8 @@ fn physics(out: Sender<Snapshot>, commands: Receiver<Command>, busy: Arc<Mutex<O
             std::thread::sleep(Duration::from_millis(1));
             continue;
         }
-        if let Some((grip, target)) = hand {
-            // The velocity that brings what is held to the hand over this
-            // frame, less its own: the hand's impulse.
-            let cell = f64::from(sim.config().dx_meters);
-            let frame = f64::from(FRAME_S);
-            let p = sim.particles();
-            match grip {
-                Grip::Particle(i) => {
-                    let wanted = (target - p.x[i]).as_dvec2() * cell / frame;
-                    let dv = wanted - p.v[i].as_dvec2() * cell;
-                    sim.kick_total_lagrangian_particles(&[i], dv);
-                }
-                Grip::Block(offset) => {
-                    let (mut mass, mut at, mut momentum) = (0.0f64, DVec2::ZERO, DVec2::ZERO);
-                    for i in 0..p.len() {
-                        let w = f64::from(p.mass[i]);
-                        mass += w;
-                        at += w * p.x[i].as_dvec2();
-                        momentum += w * p.v[i].as_dvec2();
-                    }
-                    let wanted = ((target - offset).as_dvec2() - at / mass) * cell / frame;
-                    sim.kick_total_lagrangian_body(tag, wanted - momentum / mass * cell);
-                }
-            }
+        if let Some(held) = hand {
+            apply_hand(&mut sim, tag, held, &mut brushed);
         }
         *busy.lock().expect("the busy lock") = Some(now);
         sim.step();
@@ -225,9 +237,86 @@ fn physics(out: Sender<Snapshot>, commands: Receiver<Command>, busy: Arc<Mutex<O
     }
 }
 
+/// The hand's impulse for one frame (`Grip`), booked by the kicks: what is
+/// held is given the velocity that brings it to the hand over the frame,
+/// the brush's particles the brush's own velocity along its path
+/// (`brushed`, its last position).
+fn apply_hand(
+    sim: &mut Simulation,
+    tag: u32,
+    (grip, target): (Grip, Vec2),
+    brushed: &mut Option<Vec2>,
+) {
+    // The velocity that brings what is held to the hand over this
+    // frame, less its own: the hand's impulse.
+    let cell = f64::from(sim.config().dx_meters);
+    let frame = f64::from(FRAME_S);
+    let p = sim.particles();
+    match grip {
+        Grip::Particle(i) => {
+            let wanted = (target - p.x[i]).as_dvec2() * cell / frame;
+            let dv = wanted - p.v[i].as_dvec2() * cell;
+            sim.kick_total_lagrangian_particles(&[i], dv);
+        }
+        Grip::Brush => {
+            // Every particle under the brush moves with it: the
+            // velocity change that gives it the brush's velocity
+            // along the path (zero on the first frame: the hand
+            // lands still), booked like every kick.
+            let velocity = brushed.map_or(DVec2::ZERO, |last| {
+                (target - last).as_dvec2() * cell / frame
+            });
+            let radius = BRUSH_RADIUS_M / sim.config().dx_meters;
+            let under: Vec<(usize, DVec2)> = (0..p.len())
+                .filter(|&i| (p.x[i] - target).length() <= radius)
+                .map(|i| (i, velocity - p.v[i].as_dvec2() * cell))
+                .collect();
+            sim.kick_total_lagrangian_each(&under);
+            *brushed = Some(target);
+        }
+        Grip::Field(sign) => {
+            // Each particle within the field's radius is accelerated along
+            // the line from the cursor, for one frame.
+            let radius = FIELD_RADIUS_M / sim.config().dx_meters;
+            let pushed: Vec<(usize, DVec2)> = (0..p.len())
+                .filter_map(|i| {
+                    let d = p.x[i] - target;
+                    let r = d.length();
+                    (r > 1e-6 && r <= radius).then(|| {
+                        let falloff = f64::from(1.0 - r / radius);
+                        let dir = (d / r).as_dvec2();
+                        (
+                            i,
+                            dir * f64::from(sign) * FIELD_ACCELERATION * falloff * frame,
+                        )
+                    })
+                })
+                .collect();
+            sim.kick_total_lagrangian_each(&pushed);
+        }
+        Grip::Block(offset) => {
+            let (mut mass, mut at, mut momentum) = (0.0f64, DVec2::ZERO, DVec2::ZERO);
+            for i in 0..p.len() {
+                let w = f64::from(p.mass[i]);
+                mass += w;
+                at += w * p.x[i].as_dvec2();
+                momentum += w * p.v[i].as_dvec2();
+            }
+            let wanted = ((target - offset).as_dvec2() - at / mass) * cell / frame;
+            sim.kick_total_lagrangian_body(tag, wanted - momentum / mass * cell);
+        }
+    }
+}
+
 /// `--smoke N`: N frames without a window.
 fn smoke(frames: usize) {
-    let (mut sim, _) = scene();
+    let (mut sim, tag) = scene();
+    let floor = sim.config().boundary_thickness as f32;
+    let (left, right) = (
+        (grid_cells() - width_cells()) as f32 / 2.0,
+        (grid_cells() + width_cells()) as f32 / 2.0,
+    );
+    let mut brushed: Option<Vec2> = None;
     let config = *sim.config();
     println!(
         "tl_window_soil smoke | forecast activation, controller throughout, tolerance {:e} | {} particles | {} threads",
@@ -237,12 +326,19 @@ fn smoke(frames: usize) {
     );
     for n in 0..frames {
         let clock = Instant::now();
+        // `--smoke-brush`: frames 60 to 89 the brush crosses the slab at
+        // mid-height, left to right (0.64 m/s for a 32 cm slab), then lets go.
+        if *SMOKE_BRUSH.get_or_init(|| false) && (60..90).contains(&n) {
+            let along = (n - 60) as f32 / 29.0;
+            let target = Vec2::new(left + along * (right - left), floor + ACROSS as f32 / 2.0);
+            apply_hand(&mut sim, tag, (Grip::Brush, target), &mut brushed);
+        }
         sim.step();
         let wall = 1e3 * clock.elapsed().as_secs_f64();
         let f = sim.total_lagrangian_frame().expect("the path is on");
         let particles: Vec<Particle> = sim.particles().iter().collect();
         println!(
-            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} rest {} (frames {} hand-backs {} refused {} waiting {}) contacts {} | balance {:+.3e} J/m | entry loss {:.3e} J/m, linearisation {:+.3e} J/m | kinetic {:.3e} J/m | height {:.9} m",
+            "frame {n} | step {wall:.2} ms | kept steps {} rejected {} modal {} rest {} (frames {} hand-backs {} refused {} waiting {}) contacts {} | balance {:+.3e} J/m | entry loss {:.3e} J/m, linearisation {:+.3e} J/m, heat {:.6e} J/m (this frame's relaxation {:.3e}) | kinetic {:.3e} J/m | height {:.9} m",
             f.steps,
             f.rejected,
             f.modal,
@@ -255,9 +351,41 @@ fn smoke(frames: usize) {
             f.balance,
             f.rest_entry_loss,
             f.modal_energy_change,
+            f.heat,
+            f.relaxation_heat,
             kinetic_j_m(&particles, &config),
             centroid_height_m(&particles, &config)
         );
+        if *PROFILE.get_or_init(|| false) {
+            let t = &f.timing;
+            println!(
+                "  profile {n} | ms: residual {:.1} jacobian {:.1} (push {:.1}, responses {:.1}) linearisation {:.1} preconditioner build {:.1} solve {:.1} gmres {:.1} responses {:.1} contact {:.1} multipliers {:.1} grid {:.1} finishing {:.1} controller {:.1} | internal evaluations {} factorizations {} | newton {} gmres iterations {} passes {} unconverged {} refused unconverged {} stagnated {} reaching {} at floor {}",
+                1e3 * t.residual,
+                1e3 * t.jacobian,
+                1e3 * t.push_derivative,
+                1e3 * t.responses_jacobian,
+                1e3 * t.linearisation,
+                1e3 * t.preconditioner_build,
+                1e3 * t.preconditioner_solve,
+                1e3 * t.gmres,
+                1e3 * t.responses,
+                1e3 * t.contact,
+                1e3 * t.multipliers,
+                1e3 * t.grid,
+                1e3 * t.finishing,
+                1e3 * t.controller,
+                t.internal_evaluations,
+                t.factorizations,
+                f.newton,
+                f.gmres,
+                f.passes,
+                f.unconverged,
+                f.rejected_unconverged,
+                f.stagnated,
+                f.reaching,
+                f.at_floor
+            );
+        }
     }
 }
 
@@ -277,6 +405,11 @@ struct State {
     cursor_pos: [f32; 2],
     /// The hold under way.
     held: Option<Grip>,
+    /// Whether Shift and Ctrl are down (`press`).
+    shift: bool,
+    ctrl: bool,
+    /// The finished frames carried asleep (by the rest), their compute times.
+    asleep_walls: Vec<f64>,
 }
 
 fn grid_cells() -> u32 {
@@ -301,8 +434,8 @@ impl State {
             grid_cells(),
             size.width,
             size.height,
-            0.5,
-            false,
+            DRAWN_SIZE,
+            true,
         );
         renderer.set_color_mode(ColorMode::ByMaterial);
         let (snapshot_tx, snapshots) = channel();
@@ -327,6 +460,9 @@ impl State {
             paused: false,
             cursor_pos: [0.0; 2],
             held: None,
+            shift: false,
+            ctrl: false,
+            asleep_walls: Vec::new(),
         }
     }
 
@@ -360,6 +496,19 @@ impl State {
         let Some(last) = &self.last else {
             return;
         };
+        // Left pushes and right pulls (the explicit windows' cursor); with
+        // Shift, left drags the brush along the path and right carries the
+        // block; with Ctrl, left pulls one particle.
+        if !self.shift && !self.ctrl {
+            self.held = Some(Grip::Field(if whole { -1.0 } else { 1.0 }));
+            self.send_hand();
+            return;
+        }
+        if self.shift && !whole {
+            self.held = Some(Grip::Brush);
+            self.send_hand();
+            return;
+        }
         let (lo, hi) = last.particles.iter().fold(
             (Vec2::splat(f32::INFINITY), Vec2::splat(f32::NEG_INFINITY)),
             |(lo, hi), p| (lo.min(p.x), hi.max(p.x)),
@@ -400,6 +549,7 @@ impl State {
         match self.held? {
             Grip::Particle(i) => self.last.as_ref().map(|l| l.particles[i].x),
             Grip::Block(offset) => self.centroid().map(|c| c + offset),
+            Grip::Brush | Grip::Field(_) => None,
         }
     }
 
@@ -414,18 +564,22 @@ impl State {
         self.gfx.resize(w, h);
         if w > 0 && h > 0 {
             self.renderer
-                .set_camera(&self.gfx.queue, grid_cells(), w, h, 0.5, false);
+                .set_camera(&self.gfx.queue, grid_cells(), w, h, DRAWN_SIZE, true);
         }
     }
 
     fn reset(&mut self) {
         let _ = self.commands.send(Command::Reset);
         self.walls.clear();
+        self.asleep_walls.clear();
     }
 
     fn update_and_render(&mut self, window: &Window) {
         for snapshot in self.snapshots.try_iter() {
             self.walls.push(snapshot.wall_ms);
+            if snapshot.frame.is_some_and(|f| f.modal_rest) {
+                self.asleep_walls.push(snapshot.wall_ms);
+            }
             self.last = Some(snapshot);
         }
         let output = match self.gfx.surface.get_current_texture() {
@@ -484,6 +638,24 @@ impl State {
                 egui::pos2(self.cursor_pos[0] / ppp, self.cursor_pos[1] / ppp),
             ]
         });
+        // The brush's disc around the cursor while it drags, in egui points.
+        let tool = match self.held {
+            Some(Grip::Brush) => Some(BRUSH_RADIUS_M),
+            Some(Grip::Field(_)) => Some(FIELD_RADIUS_M),
+            _ => None,
+        };
+        let brush = tool.map(|radius_m| {
+            let radius_cells = radius_m / self.config.dx_meters;
+            let c = self.cursor_grid();
+            let (cx, cy) = self.renderer.grid_to_screen_points(c.x, c.y, w, h, ppp);
+            let (ex, _) = self
+                .renderer
+                .grid_to_screen_points(c.x + radius_cells, c.y, w, h, ppp);
+            (egui::pos2(cx, cy), (ex - cx).abs())
+        });
+        let asleep_now = frame.is_some_and(|f| f.modal_rest);
+        let asleep_median = (!self.asleep_walls.is_empty()).then(|| median(&self.asleep_walls));
+        let awake_walls: Vec<f64> = self.walls.iter().copied().rev().take(120).collect();
         let mut paused = self.paused;
         let mut reset = false;
         // The cursor in cm from the floor line, through the renderer's own
@@ -498,6 +670,14 @@ impl State {
                 [egui::pos2(x0, y0), egui::pos2(x1, y1)],
                 egui::Stroke::new(2.0_f32, egui::Color32::from_gray(200)),
             );
+            if let Some((centre, radius)) = brush {
+                ctx.layer_painter(egui::LayerId::background())
+                    .circle_stroke(
+                        centre,
+                        radius,
+                        egui::Stroke::new(2.0_f32, egui::Color32::from_gray(140)),
+                    );
+            }
             if let Some(line) = drag_line {
                 ctx.layer_painter(egui::LayerId::background()).line_segment(
                     line,
@@ -513,7 +693,7 @@ impl State {
                         "slab {:.0} x 4 cm of Plasticine (Crandall 1970, fresh), a measured clay-based material, resting on the floor",
                         f64::from(width_cells()) * 100.0 * f64::from(THICKNESS_M) / f64::from(ACROSS)
                     ));
-                    ui.label("dig and pull with the mouse; the slab is one body (no fracture carried yet)");
+                    ui.label("drag it with the mouse; the slab is one body: it cannot break yet (no fracture on this path; the clay's toughness is not measured yet)");
                     ui.label("declared limits: 2 cm cells; no catch-up after a late frame; the compute time per frame is the measurement");
                     ui.separator();
                     match running {
@@ -526,6 +706,34 @@ impl State {
                         _ => {
                             ui.label("stepping in real time");
                         }
+                    }
+                    if asleep_now {
+                        ui.colored_label(
+                            egui::Color32::LIGHT_GREEN,
+                            "ASLEEP: carried by its damped modes (no step), until the hand touches it",
+                        );
+                    } else {
+                        ui.colored_label(egui::Color32::LIGHT_RED, "AWAKE: stepped");
+                    }
+                    if let Some(f) = frame {
+                        ui.label(format!(
+                            "asleep frames {} | entries that waited for the ringing to die out {} | woken {}",
+                            f.modal_rest_frames, f.rest_waiting, f.rest_hand_backs
+                        ));
+                    }
+                    match asleep_median {
+                        Some(m) => ui.label(format!(
+                            "asleep: median {m:.2} ms per frame over {} frames",
+                            self.asleep_walls.len()
+                        )),
+                        None => ui.label("asleep: not yet"),
+                    };
+                    if !awake_walls.is_empty() {
+                        ui.label(format!(
+                            "last 120 frames: median {:.2} ms, worst {:.1} ms",
+                            median(&awake_walls),
+                            awake_walls.iter().copied().fold(0.0f64, f64::max)
+                        ));
                     }
                     ui.label(format!("simulated time {:.3} s (frame {index})", index as f64 / 60.0));
                     ui.label(format!(
@@ -556,7 +764,10 @@ impl State {
                         "cursor: x {:.1} cm from the domain's left, {:.1} cm above the floor",
                         cursor_cm.0, cursor_cm.1
                     ));
-                    ui.label("Mouse: left button pulls the particle under the cursor, right button carries the whole block; move fast and release to throw");
+                    ui.label(format!(
+                        "Mouse: left pushes away, right pulls in (a field of {:.0} cm radius, {:.0} m/s^2 at its centre); Shift + left drags the brush ({:.1} cm) along its path; Shift + right carries the whole block; Ctrl + left pulls one particle",
+                        100.0 * FIELD_RADIUS_M, FIELD_ACCELERATION, 100.0 * BRUSH_RADIUS_M
+                    ));
                     ui.label("Space pause  R reset  Q quit");
                 });
         });
@@ -601,6 +812,10 @@ impl ApplicationHandler for App {
         }
         match event {
             WindowEvent::CloseRequested => el.exit(),
+            WindowEvent::ModifiersChanged(modifiers) => {
+                s.shift = modifiers.state().shift_key();
+                s.ctrl = modifiers.state().control_key();
+            }
             WindowEvent::CursorMoved { position, .. } => {
                 s.cursor_pos = [position.x as f32, position.y as f32];
                 s.send_hand();
@@ -675,6 +890,17 @@ fn main() {
                     .set(true)
                     .expect("the rest mode is set once");
             }
+            "--profile" => {
+                PROFILE.set(true).expect("the profile is set once");
+            }
+            "--smoke-brush" => {
+                SMOKE_BRUSH.set(true).expect("the brush is set once");
+            }
+            "--no-rest" => {
+                REST_DISSIPATION
+                    .set(false)
+                    .expect("the rest mode is set once");
+            }
             "--modal-rest" => {
                 MODAL_REST.set(true).expect("the rest mode is set once");
             }
@@ -691,7 +917,7 @@ fn main() {
             }
             other => {
                 eprintln!(
-                    "unknown argument {other}; usage: tl_window_soil [--smoke N] [--width CELLS] [--tolerance T] [--modal-rest] [--rest-dissipation]"
+                    "unknown argument {other}; usage: tl_window_soil [--smoke N] [--width CELLS] [--tolerance T] [--modal-rest] [--rest-dissipation] [--no-rest] [--smoke-brush] [--profile]"
                 );
                 std::process::exit(2);
             }
