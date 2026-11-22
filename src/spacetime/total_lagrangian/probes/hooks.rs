@@ -1366,6 +1366,22 @@ pub(crate) fn take_reused() -> [u64; 6] {
     std::mem::take(&mut *REUSED.lock().expect("reused lock"))
 }
 
+/// The multipliers' responses' time, summed over every try a controlled
+/// step ran and over the tries it kept (`step_control`): their difference
+/// is the time of responses no kept try carries, the floor of what solving
+/// them only when used would save (count R1).
+static RESPONSES: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((0.0, 0.0));
+
+pub(super) fn count_responses(all: f64, kept: f64) {
+    let mut sums = RESPONSES.lock().expect("responses lock");
+    sums.0 += all;
+    sums.1 += kept;
+}
+
+pub(crate) fn take_responses() -> (f64, f64) {
+    std::mem::take(&mut *RESPONSES.lock().expect("responses lock"))
+}
+
 /// The held refusals' anatomy (`step_control`): per try, when on, `[dt,
 /// error / goal, rows / goal^2, rest / (divisor^2 goal^2), order, unclamped
 /// deadbeat ratio, held, reaching, outcome]` (outcome 0 kept, 1 refused on

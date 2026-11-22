@@ -547,6 +547,23 @@ fn floor_knobs() -> (usize, bool) {
     (2, false)
 }
 
+/// A diagnostic, test builds only, never a default: whether the controller
+/// decides without the held rows' part of the pair's estimate
+/// (`EMERGE_PROBE_ROWS_OFF`), the rest part kept as it is. The tries it then
+/// asks for bound what a contact boundary without inertia (the rows' part
+/// gone at its root) could save: the ceiling of that lever, measured before
+/// it is proposed. The rows' error is left unchecked meanwhile, so its runs
+/// judge cost only, not accuracy.
+#[cfg(all(test, feature = "experimental"))]
+fn rows_off() -> bool {
+    std::env::var_os("EMERGE_PROBE_ROWS_OFF").is_some()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn rows_off() -> bool {
+    false
+}
+
 /// Whether the controller reads eq. 69's per-condition impacting status
 /// (`StepReport::impacting`). On by default.
 /// Measured: with the impact status read from a held-list (a
@@ -1165,6 +1182,7 @@ pub fn controlled_step(
                 e => e,
             };
             let rest_part = (kinetic_part - rows_energy).max(0.0) + elastic_part;
+            let rows_energy = if rows_off() { 0.0 } else { rows_energy };
             let pair_error = (rows_energy + rest_part / (divisor * divisor)).sqrt();
             // The measurement (`hooks::EffectivityRow`), from the same start
             // and discarded: it decides nothing. Its solves are not counted
@@ -1804,6 +1822,11 @@ pub fn controlled_step(
                 timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
                 #[cfg(all(test, feature = "experimental"))]
                 hooks::keep_contact_rows(&halves_reports);
+                #[cfg(all(test, feature = "experimental"))]
+                hooks::count_responses(
+                    timing.responses,
+                    halves_reports.iter().map(|r| r.timing.responses).sum(),
+                );
                 return ControlledStep {
                     timing,
                     dt,
@@ -2079,6 +2102,11 @@ pub fn controlled_step(
             timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
             #[cfg(all(test, feature = "experimental"))]
             hooks::keep_contact_rows(&reports);
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::count_responses(
+                timing.responses,
+                reports.iter().map(|r| r.timing.responses).sum(),
+            );
             return ControlledStep {
                 timing,
                 dt,

@@ -64,6 +64,9 @@ fn probe_impact_anatomy() {
     let radius = 0.015 / sim.config().dx_meters;
     let mut brushed: Option<Vec2> = None;
     let mut impact_tries = 0u32;
+    // Count R1: the responses' time over the impact, every try's and the
+    // kept tries' (`hooks::count_responses`), and the frames' wall time.
+    let (mut responses_all, mut responses_kept, mut impact_wall) = (0.0, 0.0, 0.0);
     let last: usize = std::env::var("EMERGE_PROBE_LAST_FRAME")
         .ok()
         .and_then(|v| v.parse().ok())
@@ -85,12 +88,64 @@ fn probe_impact_anatomy() {
                 .collect();
             sim.push_total_lagrangian_each(&forces);
         }
+        let _ = hooks::take_responses();
+        let _ = hooks::take_band_builds();
+        let clock = std::time::Instant::now();
         sim.step();
+        let wall = clock.elapsed().as_secs_f64();
+        let (all, kept) = hooks::take_responses();
         let tries = hooks::take_anatomy();
         hooks::set_anatomy(false);
         let f = sim.total_lagrangian_frame().expect("on the path");
         if (92..=110).contains(&n) {
             impact_tries += f.steps + f.rejected;
+            (responses_all, responses_kept, impact_wall) = (
+                responses_all + all,
+                responses_kept + kept,
+                impact_wall + wall,
+            );
+            println!(
+                "  impact frame {n} responses: {:.1} ms in all tries, {:.1} ms in the kept ones, frame {:.1} ms",
+                1e3 * all,
+                1e3 * kept,
+                1e3 * wall
+            );
+            // Count the band factors' size and cost, Newton's and
+            // GMRES's iterations, and the frame's time by part (`Timing`),
+            // every try's.
+            let b = hooks::take_band_builds();
+            if b[0] > 0.0 {
+                println!(
+                    "  impact frame {n} band: {} builds, mean size {:.0} width {:.0}, mean assembly {:.3} ms factor {:.3} ms | Newton {} GMRES {} iterations",
+                    b[0],
+                    b[1] / b[0],
+                    b[2] / b[0],
+                    1e3 * b[4] / b[0],
+                    1e3 * b[5] / b[0],
+                    f.newton,
+                    f.gmres
+                );
+            }
+            let t = f.timing;
+            println!(
+                "  impact frame {n} parts (ms): residual {:.1} jacobian {:.1} (responses' {:.1}, push {:.1}) linearisation {:.1} band build {:.1} band solve {:.1} gmres {:.1} responses {:.1} contact {:.1} multipliers {:.1} grid {:.1} finishing {:.1} controller {:.1} | evaluations {} factorizations {}",
+                1e3 * t.residual,
+                1e3 * t.jacobian,
+                1e3 * t.responses_jacobian,
+                1e3 * t.push_derivative,
+                1e3 * t.linearisation,
+                1e3 * t.preconditioner_build,
+                1e3 * t.preconditioner_solve,
+                1e3 * t.gmres,
+                1e3 * t.responses,
+                1e3 * t.contact,
+                1e3 * t.multipliers,
+                1e3 * t.grid,
+                1e3 * t.finishing,
+                1e3 * t.controller,
+                t.internal_evaluations,
+                t.factorizations
+            );
             println!(
                 "  impact frame {n}: tries {} contacts {} kinetic {:.6e} J/m heat {:.6e} J/m relaxation heat {:.3e} balance {:+.3e}",
                 f.steps + f.rejected,
@@ -102,6 +157,13 @@ fn probe_impact_anatomy() {
             );
         }
         if n == last {
+            println!(
+                "R1: responses over frames 92-110 {:.1} ms, {:.1} ms in kept tries ({:.0} % in tries no kept one carries), frames {:.1} ms",
+                1e3 * responses_all,
+                1e3 * responses_kept,
+                100.0 * (1.0 - responses_kept / responses_all.max(f64::MIN_POSITIVE)),
+                1e3 * impact_wall
+            );
             println!(
                 "summary: tries over frames 92-110 {impact_tries}, kinetic at frame {n} {:.4} J/m, heat {:.6e} J/m, balance {:+.3e} J/m, rest frames {}, rest entry losses so far counted in balance",
                 f.parts[0], f.heat, f.balance, f.modal_rest_frames

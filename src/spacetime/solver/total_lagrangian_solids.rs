@@ -814,9 +814,19 @@ impl Simulation {
         }
         let planes = self.total_lagrangian_planes();
         let layout = self.total_lagrangian_layout();
+        // A diagnostic, test builds only: the longest step set by
+        // `EMERGE_PROBE_LARGEST` (s), for fixed-step runs at a tolerance no
+        // try exceeds (count D7). Elsewhere the frame.
+        #[cfg(all(test, feature = "experimental"))]
+        let largest = std::env::var("EMERGE_PROBE_LARGEST")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(f64::from(self.config.dt));
+        #[cfg(not(all(test, feature = "experimental")))]
+        let largest = f64::from(self.config.dt);
         let control = StepControl::klapproth(
             config.tolerance,
-            f64::from(self.config.dt),
+            largest,
             crate::spacetime::total_lagrangian::estimator_knob(Estimator::Acary),
         );
         let gravity = self.total_lagrangian_gravity();
