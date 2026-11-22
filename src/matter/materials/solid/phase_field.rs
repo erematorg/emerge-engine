@@ -108,6 +108,79 @@ pub fn corotated_split_second_pk(c: DMat2, lambda: f64, mu: f64) -> (DMat2, DMat
     (tension, compression)
 }
 
+/// The tension part's change `psi+(C_1) - psi+(C_0)`, computed from the
+/// increment `dC = C_1 - C_0` itself so its round-off is relative to the
+/// change (`corotated_energy_increment`'s reason: the discrete gradient's
+/// quotient divides the energy change by `|dC|`, and a difference of two
+/// energies carries about `eps |S| |C|` whatever `dC` is). The compression
+/// part's change is then `corotated_energy_increment - this`, so the two
+/// parts sum to the law's own increment whatever the switch decisions.
+///
+/// Derived on the page, every difference from `dC`:
+/// - the eigenvalues of `C = [[a, b], [b, d]]` are `m -+ r`, `m = (a + d) /
+///   2`, `r = sqrt(((a - d) / 2)^2 + b^2)`; `dm = (da + dd) / 2` and `dr =
+///   (r_1^2 - r_0^2) / (r_0 + r_1)`, with `r_1^2 - r_0^2 = 1/4 (da - dd)
+///   ((a - d)_1 + (a - d)_0) + db (b_1 + b_0)` (`dr = 0` where `r_0 + r_1 =
+///   0`, as `|dr| <= |dC|`);
+/// - the stretches `s = sqrt(lambda)`: `ds = d lambda / (s_0 + s_1)`;
+/// - `J = sqrt(det C)`: `dJ = d(det C) / (J_0 + J_1)`, `d(det C) = tr(adj(C_0)
+///   dC) + det(dC)`;
+/// - one piece `f(x) = k <x - 1>_+^2`: both ends above 1, `k dx (x_0 + x_1
+///   - 2)`; both at or below, 0; crossing, `+-k (x - 1)^2` at the end above
+///   1, where `|x - 1| <= |dx|` keeps its round-off relative to the change.
+///   `s - 1 = (lambda - 1) / (s + 1)` and `J - 1 = (det C - 1) / (J + 1)`
+///   avoid the cancellation of `s - 1` near 1.
+///
+/// The switch decisions are `corotated_split_energy`'s (the stretches of
+/// `principal_stretches`, `J = s_1 s_2`), so this is that function's
+/// difference up to the round-off it removes.
+pub fn corotated_tension_energy_increment(c0: DMat2, c1: DMat2, lambda: f64, mu: f64) -> f64 {
+    let entries = |c: DMat2| (c.x_axis.x, 0.5 * (c.x_axis.y + c.y_axis.x), c.y_axis.y);
+    let dc = c1 - c0;
+    let ((a0, b0, d0), (a1, b1, d1), (da, db, dd)) = (entries(c0), entries(c1), entries(dc));
+    let radius = |a: f64, b: f64, d: f64| (0.25 * (a - d) * (a - d) + b * b).sqrt();
+    let (r0, r1) = (radius(a0, b0, d0), radius(a1, b1, d1));
+    let squared_change = 0.25 * (da - dd) * ((a1 - d1) + (a0 - d0)) + db * (b1 + b0);
+    let dr = if r0 + r1 > 0.0 {
+        squared_change / (r0 + r1)
+    } else {
+        0.0
+    };
+    let dm = 0.5 * (da + dd);
+    let (s0, _) = principal_stretches(c0);
+    let (s1, _) = principal_stretches(c1);
+    // `lambda - 1` of the low and the high eigenvalue at each end.
+    let excess = |a: f64, d: f64, r: f64| {
+        let m = 0.5 * (a + d) - 1.0;
+        [m - r, m + r]
+    };
+    let (e0, e1) = (excess(a0, d0, r0), excess(a1, d1, r1));
+    let piece =
+        |(x0, x1): (f64, f64), (y0, y1): (f64, f64), dx: f64, k: f64| match (x0 > 1.0, x1 > 1.0) {
+            (true, true) => k * dx * (y0 + y1),
+            (true, false) => -k * y0 * y0,
+            (false, true) => k * y1 * y1,
+            (false, false) => 0.0,
+        };
+    let mut change = 0.0;
+    for (i, d_lambda) in [dm - dr, dm + dr].into_iter().enumerate() {
+        let sum = s0[i] + s1[i];
+        let ds = if sum > 0.0 { d_lambda / sum } else { 0.0 };
+        let (y0, y1) = (e0[i] / (s0[i] + 1.0), e1[i] / (s1[i] + 1.0));
+        change += piece((s0[i], s1[i]), (y0, y1), ds, mu);
+    }
+    let det_change = a0 * dd + d0 * da - 2.0 * b0 * db + (da * dd - db * db);
+    let (det0, det1) = (a0 * d0 - b0 * b0, a1 * d1 - b1 * b1);
+    let (root0, root1) = (det0.max(0.0).sqrt(), det1.max(0.0).sqrt());
+    let dj = if root0 + root1 > 0.0 {
+        det_change / (root0 + root1)
+    } else {
+        0.0
+    };
+    let (z0, z1) = ((det0 - 1.0) / (root0 + 1.0), (det1 - 1.0) / (root1 + 1.0));
+    change + piece((s0[0] * s0[1], s1[0] * s1[1]), (z0, z1), dj, 0.5 * lambda)
+}
+
 /// The degradation of the tension part, `omega(d) = (1 - d)^2` (Zhang et
 /// al. 2022, after eq. 9), and its derivative in `d`.
 pub fn degradation(d: f64) -> (f64, f64) {
@@ -260,6 +333,94 @@ mod tests {
             total += crack_energy_density(d, DVec2::new(grad, 0.0), gc, l0) * dx;
         }
         assert!((total / gc - 1.0).abs() < 1e-6, "{total} against {gc}");
+    }
+
+    /// The tension increment equals the difference of the split energies
+    /// where that difference is accurate (changes of a few percent), on
+    /// every side of each switch and across them.
+    #[test]
+    fn the_tension_increment_matches_the_split_energies() {
+        let (lambda, mu) = (6.576, 1.0);
+        let pairs = [
+            ((1.2, 1.3), (1.25, 1.28)),
+            ((0.8, 0.9), (0.85, 0.88)),
+            ((0.97, 1.2), (1.04, 1.21)),
+            ((1.04, 1.2), (0.96, 1.18)),
+            ((0.9, 1.08), (0.93, 1.12)),
+            ((0.98, 0.99), (1.01, 1.02)),
+        ];
+        for ((s1, s2), (t1, t2)) in pairs {
+            for (theta, phi, turn) in [(0.0, 0.0, 0.0), (0.3, -1.1, 0.05), (2.0, 0.7, -0.2)] {
+                let f0 = deformation(s1, s2, theta, phi);
+                let f1 = deformation(t1, t2, theta + turn, phi + 0.5 * turn);
+                let (c0, c1) = (f0.transpose() * f0, f1.transpose() * f1);
+                let exact = corotated_split_energy(c1, lambda, mu).0
+                    - corotated_split_energy(c0, lambda, mu).0;
+                let increment = corotated_tension_energy_increment(c0, c1, lambda, mu);
+                assert!(
+                    (increment - exact).abs() <= 1e-12 * exact.abs().max(1e-3),
+                    "{s1} {s2} -> {t1} {t2}: {increment} against {exact}"
+                );
+            }
+        }
+    }
+
+    /// Under a standing tension, a change of 1e-12 and twice it: the
+    /// increment is linear in a small change up to `O(|dC|^2)`, relative to
+    /// the change, where the energies' difference would carry `eps |psi+|`.
+    /// Dyadic entries, so `C_0 + dC` is exact (`isochoric_energy_increment`'s
+    /// test, the same pattern).
+    #[test]
+    fn the_tension_increment_keeps_small_changes() {
+        let (lambda, mu) = (2.0e6, 1.3e6);
+        let c0 = DMat2::from_cols(DVec2::new(1.1875, 0.015625), DVec2::new(0.015625, 1.0625));
+        let unit = 2f64.powi(-40);
+        let small = DMat2::from_cols(DVec2::new(3.0 * unit, -unit), DVec2::new(-unit, 2.0 * unit));
+        let once = corotated_tension_energy_increment(c0, c0 + small, lambda, mu);
+        let twice = corotated_tension_energy_increment(c0, c0 + 2.0 * small, lambda, mu);
+        assert!(once != 0.0);
+        assert!(
+            (twice - 2.0 * once).abs() <= 1e-9 * once.abs(),
+            "{twice} against twice {once}"
+        );
+    }
+
+    /// The tension part's discrete gradient (the quotient on `psi+` alone,
+    /// `S+(C_m) + 2 (dpsi+ - 1/2 S+(C_m) : dC) / |dC|^2 dC`) moves by at
+    /// most a few `eps |S|` beyond the law's own change when its end moves
+    /// by 1e-15 at a nearly still particle (`|dC|` about 1e-9), the case
+    /// that stalled Newton with plain differences (`elastic.rs`,
+    /// `isochoric_energy_increment`).
+    #[test]
+    fn the_tension_quotient_is_steady_under_a_tiny_move() {
+        let (lambda, mu) = (2.0e6, 1.3e6);
+        let quotient = |c0: DMat2, c1: DMat2| {
+            let mid = 0.5 * (c0 + c1);
+            let (base, _) = corotated_split_second_pk(mid, lambda, mu);
+            let dc = c1 - c0;
+            let norm2 = dc.x_axis.length_squared() + dc.y_axis.length_squared();
+            let contracted = base.x_axis.dot(dc.x_axis) + base.y_axis.dot(dc.y_axis);
+            let gap = corotated_tension_energy_increment(c0, c1, lambda, mu) - 0.5 * contracted;
+            base + (2.0 * gap / norm2) * dc
+        };
+        let size = |m: DMat2| (m.x_axis.length_squared() + m.y_axis.length_squared()).sqrt();
+        let f0 = deformation(1.08, 0.97, 0.4, -0.3);
+        let c0 = f0.transpose() * f0;
+        let still = DMat2::from_cols(DVec2::new(1e-9, 3e-10), DVec2::new(3e-10, -2e-9));
+        let moved = DMat2::from_cols(DVec2::new(1e-15, 0.0), DVec2::new(0.0, 1e-15));
+        let (before, after) = (quotient(c0, c0 + still), quotient(c0, c0 + still + moved));
+        let (stress, _) = corotated_split_second_pk(c0, lambda, mu);
+        // The law's own change over the move, at most its stiffness times
+        // the move, plus the round-off allowance: 1.1e-8 here, against a
+        // measured 1.7e-9 with the increment and 5.6e-3 with the energies'
+        // plain difference in its place.
+        let own = (lambda + 2.0 * mu) * size(moved);
+        assert!(
+            size(after - before) <= 64.0 * f64::EPSILON * size(stress) + own,
+            "moved by {} against |S+| {}",
+            size(after - before),
+            size(stress)
+        );
     }
 
     /// The degradation is 1 intact, 0 broken, decreasing, with its
