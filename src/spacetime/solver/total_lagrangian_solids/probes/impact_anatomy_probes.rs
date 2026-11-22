@@ -1,0 +1,133 @@
+//! Count-only probes of a clay slab's impact against a side wall after a
+//! brushed slide: the step controller's tries during the impact frames.
+
+use super::TotalLagrangianConfig;
+use crate::materials::relaxation::ViscoelasticRecord;
+use crate::{CorotatedMaterial, FromSI, SimConfig, Simulation, SpawnRegion};
+use glam::{DVec2, IVec2, Vec2};
+
+/// The soil window's slab: 32 by 4 cm of Plasticine (Crandall 1970, fresh)
+/// resting on the floor, 2 cm cells, tolerance 1e-2 (`EMERGE_PROBE_TOLERANCE`), the rest with
+/// dissipation on (`examples/cpu/tl_window_soil.rs`).
+fn soil_slab() -> Simulation {
+    let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let mut config = SimConfig::earth(40, 0.02, 1.0 / 60.0);
+    config.total_lagrangian = Some(
+        TotalLagrangianConfig::new(
+            std::env::var("EMERGE_PROBE_TOLERANCE")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(1e-2),
+        )
+        .with_subframe_handoff()
+        .with_rest_dissipation(),
+    );
+    let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    material.relaxation = Some(record.spectrum);
+    let mut sim = Simulation::empty(config);
+    let id = sim.register_material(Box::new(material)).0;
+    let floor = config.boundary_thickness as f32;
+    let _slab = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(16, 2))
+            .at(Vec2::new(20.0, floor + 1.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    sim
+}
+
+/// The soil window's scripted brush (`--smoke-brush`): frames 60 to 89 a
+/// 1.5 cm brush crosses the slab at mid-height, left to right, as a force
+/// held over each frame; then the slab slides on and meets the right wall.
+/// Every try of frames 0-5 (the settling) and 92-110 (the impact) is
+/// printed with the anatomy hook's fields: `dt, error / goal, rows /
+/// goal^2, rest / (divisor^2 goal^2), order, unclamped, held, reaching,
+/// outcome` (outcome 0 kept, 1 refused on its error, 2 refused
+/// unconverged), and per frame the tries by order and outcome.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_impact_anatomy() {
+    use crate::spacetime::total_lagrangian::hooks;
+    let mut sim = soil_slab();
+    let cell = f64::from(sim.config().dx_meters);
+    let frame = f64::from(sim.config().dt);
+    let floor = sim.config().boundary_thickness as f32;
+    let (left, right) = (12.0f32, 28.0f32);
+    let radius = 0.015 / sim.config().dx_meters;
+    let mut brushed: Option<Vec2> = None;
+    let mut impact_tries = 0u32;
+    let last: usize = std::env::var("EMERGE_PROBE_LAST_FRAME")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(110);
+    for n in 0..=last {
+        let recorded = n <= 5 || (92..=110).contains(&n);
+        hooks::set_anatomy(recorded);
+        if (60..90).contains(&n) && sim.total_lagrangian_frame().is_some() {
+            let along = (n - 60) as f32 / 29.0;
+            let target = Vec2::new(left + along * (right - left), floor + 1.0);
+            let velocity = brushed.map_or(DVec2::ZERO, |last| {
+                (target - last).as_dvec2() * cell / frame
+            });
+            brushed = Some(target);
+            let p = sim.particles();
+            let forces: Vec<(usize, DVec2)> = (0..p.len())
+                .filter(|&i| (p.x[i] - target).length() <= radius)
+                .map(|i| (i, (velocity - p.v[i].as_dvec2() * cell) / frame))
+                .collect();
+            sim.push_total_lagrangian_each(&forces);
+        }
+        sim.step();
+        let tries = hooks::take_anatomy();
+        hooks::set_anatomy(false);
+        let f = sim.total_lagrangian_frame().expect("on the path");
+        if (92..=110).contains(&n) {
+            impact_tries += f.steps + f.rejected;
+        }
+        if n == last {
+            println!(
+                "summary: tries over frames 92-110 {impact_tries}, kinetic at frame {n} {:.4} J/m, heat {:.6e} J/m, balance {:+.3e} J/m, rest frames {}, rest entry losses so far counted in balance",
+                f.parts[0], f.heat, f.balance, f.modal_rest_frames
+            );
+        }
+        if !recorded {
+            continue;
+        }
+        // Per order (0, 1, 2 and others) and outcome (kept, refused on its
+        // error, refused unconverged).
+        let mut table = [[0u32; 3]; 4];
+        let mut rows_over = 0u32;
+        for t in &tries {
+            let order = (t[4].max(0.0) as usize).min(3);
+            let outcome = if t[8].is_nan() {
+                0
+            } else {
+                (t[8] as usize).min(2)
+            };
+            table[order][outcome] += 1;
+            if outcome == 1 && t[2] > 0.25 {
+                rows_over += 1;
+            }
+        }
+        println!(
+            "frame {n}: {} tries, kept {} refused {} | by order [kept, refused, unconverged]: 0 {:?} 1 {:?} 2 {:?} other {:?} | refused with rows / goal^2 > 1/4: {rows_over} | contacts {} | kinetic {:.3e} J/m",
+            tries.len(),
+            f.steps,
+            f.rejected,
+            table[0],
+            table[1],
+            table[2],
+            table[3],
+            f.contacts,
+            f.parts[0]
+        );
+        for t in tries.iter().take(12) {
+            println!(
+                "    try dt {:.3e} error/goal {:.3e} rows/goal^2 {:.3e} rest {:.3e} order {} unclamped {:.3e} held {} reaching {} outcome {}",
+                t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8]
+            );
+        }
+    }
+}

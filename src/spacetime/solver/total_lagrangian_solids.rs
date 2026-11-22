@@ -1615,6 +1615,10 @@ mod enclosure_tests;
 mod damped_rest_tests;
 
 #[cfg(all(test, feature = "experimental"))]
+#[path = "total_lagrangian_solids/probes/impact_anatomy_probes.rs"]
+mod impact_anatomy_probes;
+
+#[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/equilibrium_tests.rs"]
 mod equilibrium_tests;
 
