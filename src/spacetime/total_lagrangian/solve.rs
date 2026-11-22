@@ -19,6 +19,28 @@ pub(super) fn push_check() -> bool {
     *SET.get_or_init(|| std::env::var_os("EMERGE_PROBE_PUSH_CHECK").is_some())
 }
 
+/// Whether `EMERGE_PROBE_EXACT_CHECK` is set (read once): every Jacobian
+/// product is compared with the exact Jacobian assembled on the same
+/// iterate (`exact_jacobian`), the largest gap relative to the product's
+/// size recorded (`hooks::record_exact_gap`). A probe knob, in test builds
+/// only.
+#[cfg(all(test, feature = "experimental"))]
+pub(super) fn exact_check() -> bool {
+    static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| std::env::var_os("EMERGE_PROBE_EXACT_CHECK").is_some())
+}
+
+/// Whether `EMERGE_PROBE_EXACT_FACTOR` is set (read once): GMRES's
+/// preconditioner, Newton's and the responses', is the exact Jacobian of
+/// the iterate (`exact_jacobian`), factored with partial pivoting
+/// (`BandLu`), where it assembles and fits the band; the approximate band
+/// otherwise. A probe knob, in test builds only, until it is measured.
+#[cfg(all(test, feature = "experimental"))]
+pub(super) fn exact_factor() -> bool {
+    static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *SET.get_or_init(|| std::env::var_os("EMERGE_PROBE_EXACT_FACTOR").is_some())
+}
+
 /// A plane contact point's part of its contact's push along a direction
 /// `d` (`plane_push_product`): its weight, normal, spread over particles,
 /// and its spread's relative motion along `d`.
@@ -173,6 +195,11 @@ pub(crate) struct Factors {
     /// The step controller logs a halves try's first piece, to take it for
     /// a whole try at its length (`Factors::replay`).
     pub(crate) log: Option<Vec<Selection>>,
+    /// The exact Jacobian's factor (`exact_factor`), with the system it was
+    /// built for (the selected band's coefficient and springs): kept as
+    /// the approximate band is, rebuilt where that one is not reused.
+    #[cfg(all(test, feature = "experimental"))]
+    pub(crate) exact: Option<(f64, Vec<Spring>, super::band::BandLu)>,
 }
 
 /// One logged selection (`Factors::log`).
@@ -1122,6 +1149,14 @@ pub(crate) fn solve(
         hooks::record_factor(coefficient);
         factorizations += 1;
     }
+    // The exact factor kept for this system, if any (`Factors::exact`).
+    #[cfg(all(test, feature = "experimental"))]
+    let exact_key = (factors.jacobian[0].0, factors.jacobian[0].1.clone());
+    #[cfg(all(test, feature = "experimental"))]
+    let kept_exact = match factors.exact.take() {
+        Some((c, springs, lu)) if c == exact_key.0 && springs == exact_key.1 => Some(lu),
+        _ => None,
+    };
     let band = &factors.jacobian[0].2;
     #[cfg(all(test, feature = "experimental"))]
     let exact_band = exact_candidate.filter(|_| factors.jacobian[0].0 != coefficient);
@@ -1735,6 +1770,151 @@ pub(crate) fn solve(
         }
         out
     };
+    // The Jacobian `jacobian_at` applies, assembled: dense and row-major
+    // over the unknowns, `J[k][m]` the product's entry `k` along the
+    // unknown `m`, from the same terms by their exact forms (test builds
+    // only until the step factors it):
+    // - the mass, `inertia / dt^2 M_eps`: the consistent mass `sum_p m_p
+    //   N_k N_m` on each lattice times `1 - eps`, plus `eps` times the
+    //   lumped one (`Grid::mass_times`);
+    // - the internal force from the linearisations, `internal_product`'s
+    //   map applied to each reached unknown's unit field: it is linear in
+    //   the field's gradient, so the entries are exact;
+    // - the plane contacts' push derivative (`plane_push_product`): with
+    //   `a_n` the normal gap's weights over the unknowns and `a_t` the
+    //   tangential's, `k a_n a_n^T`, plus `k_t a_t a_t^T` sticking or `mu k
+    //   a_t a_n^T` slipping;
+    // - the gauge's `kappa w w^T`;
+    // - the rows of the inactive unknowns zero, as the product's.
+    // None where a term has no assembled form here: a contact holding a
+    // segment (its derivative by differences), an enclosure, massless
+    // unknowns, the hoop; `jacobian_at` alone then.
+    #[cfg(all(test, feature = "experimental"))]
+    let exact_jacobian = |held: &[ContactBranch], lin: &[Linearised]| -> Option<Vec<f64>> {
+        if hoop.is_some()
+            || grid.massless().is_some()
+            || !enclosures.is_empty()
+            || contacts
+                .iter()
+                .zip(held)
+                .any(|(c, b)| b.pressed && holds_segment(c))
+        {
+            return None;
+        }
+        let len = grid.len;
+        let mut j = vec![0.0; len * len];
+        let scale = inertia / (dt * dt);
+        for (p, &mp) in mass.iter().enumerate().take(n) {
+            for a in 0..2 {
+                let mut list = Vec::with_capacity(16);
+                grid.visit(p, a, |k, w, _| list.push((k, w)));
+                for &(k, wk) in &list {
+                    for &(m, wm) in &list {
+                        j[k * len + m] += scale * (1.0 - eps) * mp * wk * wm;
+                    }
+                }
+            }
+        }
+        for k in 0..len {
+            j[k * len + k] += scale * eps * grid.lumped[k];
+        }
+        for p in 0..n {
+            if v0[p] <= 0.0 {
+                continue;
+            }
+            let t = &lin[p];
+            let f0 = f_now[p];
+            let mut reach: [Vec<(usize, DVec2)>; 2] = [Vec::new(), Vec::new()];
+            for (a, list) in reach.iter_mut().enumerate() {
+                grid.visit(p, a, |k, _, g| list.push((k, g)));
+            }
+            for b in 0..2 {
+                for &(m, gm) in &reach[b] {
+                    // The unit field on `m`: its gradient is row `b`.
+                    let grad = if b == 0 {
+                        DMat2::from_cols(DVec2::new(gm.x, 0.0), DVec2::new(gm.y, 0.0))
+                    } else {
+                        DMat2::from_cols(DVec2::new(0.0, gm.x), DVec2::new(0.0, gm.y))
+                    };
+                    let df = if lagrangian { grad } else { grad * f0 };
+                    let dc = df.transpose() * t.f1 + t.f1.transpose() * df;
+                    let ds = t.ds[0] * dc.x_axis.x + t.ds[1] * dc.y_axis.y + t.ds[2] * dc.y_axis.x;
+                    let first = if statics {
+                        df * t.s + t.f1 * ds
+                    } else {
+                        0.5 * df * t.s + 0.5 * (f0 + t.f1) * ds
+                    };
+                    let first = if lagrangian {
+                        v0[p] * first
+                    } else {
+                        v0[p] * first * f0.transpose()
+                    };
+                    for (a, list) in reach.iter().enumerate() {
+                        let row = first.row(a);
+                        for &(k, gk) in list {
+                            j[k * len + m] += row.dot(gk);
+                        }
+                    }
+                }
+            }
+        }
+        for (c, branch) in contacts.iter().zip(held) {
+            if !branch.pressed {
+                continue;
+            }
+            let k = contact_penalty(c, penalty);
+            let (mut a_n, mut a_t) = (vec![0.0; len], vec![0.0; len]);
+            let mut first_normal = None;
+            for &(point, weight) in &c.points {
+                let (normal, spread) = plane_share(planes, &point);
+                first_normal.get_or_insert(normal);
+                for &(r, share) in &spread {
+                    if share == 0.0 {
+                        continue;
+                    }
+                    for a in 0..2 {
+                        let (along_n, along_t) = (
+                            weight * share * normal[a],
+                            weight * share * normal.perp()[a],
+                        );
+                        grid.visit(r, a, |q, w, _| {
+                            a_n[q] += along_n * w;
+                            a_t[q] += along_t * w;
+                        });
+                    }
+                }
+            }
+            let Some(normal) = first_normal else {
+                continue;
+            };
+            let mu = friction.of(c, planes, normal.perp());
+            let (tangential, read) = if !mu.frictional() {
+                (0.0, &a_t)
+            } else if branch.slip == 0.0 {
+                (k_t_of(c), &a_t)
+            } else {
+                (mu.on_slip(branch.slip) * k, &a_n)
+            };
+            for q in 0..len {
+                for m in 0..len {
+                    j[q * len + m] += k * a_n[q] * a_n[m] + tangential * a_t[q] * read[m];
+                }
+            }
+        }
+        if let Some((_, w, kappa)) = &gauge {
+            for q in 0..len {
+                for m in 0..len {
+                    j[q * len + m] += kappa * w[q] * w[m];
+                }
+            }
+        }
+        for (q, &on) in grid.active.iter().enumerate() {
+            if !on {
+                j[q * len..(q + 1) * len].iter_mut().for_each(|e| *e = 0.0);
+            }
+        }
+        Some(j)
+    };
     let jacobian_at = |u: &[f64],
                        (held, lin): (&[ContactBranch], Option<&[Linearised]>),
                        d: &[f64]|
@@ -1875,9 +2055,77 @@ pub(crate) fn solve(
         }
         #[cfg(all(test, feature = "experimental"))]
         hooks::add_part(4, part.elapsed().as_secs_f64());
+        // The exact Jacobian's product against this one, when asked.
+        #[cfg(all(test, feature = "experimental"))]
+        if let (true, Some(lin)) = (exact_check(), lin) {
+            if let Some(j) = exact_jacobian(held, lin) {
+                let len = grid.len;
+                let size = out.iter().fold(0.0f64, |m, e| m.max(e.abs()));
+                let gap = (0..len)
+                    .map(|k| (0..len).map(|m| j[k * len + m] * d[m]).sum::<f64>())
+                    .zip(&out)
+                    .fold(0.0f64, |m, (a, b)| m.max((a - b).abs()));
+                hooks::record_exact_gap(gap / size.max(f64::MIN_POSITIVE));
+            } else {
+                hooks::record_exact_gap(f64::NAN);
+            }
+        }
         timed(&jacobian_clock, start);
         out
     };
+    // The exact Jacobian of an iterate in the approximate band's ordering
+    // and width, factored (`exact_factor`): none without the knob, without
+    // linearisations, with the gauge (its rank-one term is outside the
+    // band), where a term has no assembled form, where an entry falls
+    // outside the band, or at a zero pivot; each such fallback counted. The
+    // inactive unknowns' rows are the identity, as the masked preconditioner
+    // leaves them.
+    #[cfg(all(test, feature = "experimental"))]
+    let exact_build_clock = Cell::new(0.0);
+    #[cfg(all(test, feature = "experimental"))]
+    let exact_built = Cell::new(0u64);
+    #[cfg(all(test, feature = "experimental"))]
+    let newton_factor: std::cell::RefCell<Option<super::band::BandLu>> =
+        std::cell::RefCell::new(kept_exact);
+    #[cfg(all(test, feature = "experimental"))]
+    let exact_factor_of =
+        |held: &[ContactBranch], lin: Option<&[Linearised]>| -> Option<super::band::BandLu> {
+            if !exact_factor() {
+                return None;
+            }
+            let start = Instant::now();
+            let built = (|| {
+                let lin = lin?;
+                if gauge.is_some() {
+                    return None;
+                }
+                let j = exact_jacobian(held, lin)?;
+                let len = grid.len;
+                let mut lu = super::band::BandLu::new(len, band.width, band.order.clone());
+                for k in 0..len {
+                    for m in 0..len {
+                        let value = j[k * len + m];
+                        if value == 0.0 {
+                            continue;
+                        }
+                        if band.order[k].abs_diff(band.order[m]) > band.width {
+                            return None;
+                        }
+                        lu.add(k, m, value);
+                    }
+                    if !grid.active[k] {
+                        lu.add(k, k, 1.0);
+                    }
+                }
+                lu.factor().then_some(lu)
+            })();
+            timed(&exact_build_clock, start);
+            hooks::record_exact_factor(built.is_some());
+            if built.is_some() {
+                exact_built.set(exact_built.get() + 1);
+            }
+            built
+        };
     // Newton's best residual so far and the iterations since it improved:
     // five without a new best (a converging step takes two to four) is a
     // stagnation, a residual whose own evaluation noise sits above the
@@ -1969,6 +2217,35 @@ pub(crate) fn solve(
             hooks::record_preconditioned(&jacobian, grid, (&own, &quarter));
         }
         let minus_r: Vec<f64> = r.iter().map(|e| -e).collect();
+        // The exact factor, when asked (`exact_factor_of`): the one kept for
+        // this system (`Factors::exact`), else this iterate's, kept for the
+        // later iterates and solves; `EMERGE_PROBE_EXACT_EVERY` asks for
+        // each iterate's.
+        #[cfg(all(test, feature = "experimental"))]
+        if newton_factor.borrow().is_none()
+            || std::env::var_os("EMERGE_PROBE_EXACT_EVERY").is_some()
+        {
+            *newton_factor.borrow_mut() = exact_factor_of(&held, lin.as_deref());
+        }
+        #[cfg(all(test, feature = "experimental"))]
+        let exact = newton_factor.borrow().clone();
+        #[cfg(all(test, feature = "experimental"))]
+        let precondition = |y: &[f64]| -> Vec<f64> {
+            match &exact {
+                Some(lu) => {
+                    let start = Instant::now();
+                    let mut z = lu.solve(y);
+                    for (value, &on) in z.iter_mut().zip(&grid.active) {
+                        if !on {
+                            *value = 0.0;
+                        }
+                    }
+                    timed(&precondition_clock, start);
+                    z
+                }
+                None => precondition(y),
+            }
+        };
         // A fixed linear tolerance: Eisenstat and Walker's forcing term
         // (choice 2, capped at 0.1) left Newton short of convergence on 14
         // and 16 of 60 frame-long steps (measured, reverted).
@@ -2240,6 +2517,30 @@ pub(crate) fn solve(
         }
         let lin = linearised_at(&u);
         let jacobian = |d: &[f64]| jacobian_at(&u, (&held, lin.as_deref()), d);
+        // The kept exact factor, when asked, else the converged iterate's.
+        #[cfg(all(test, feature = "experimental"))]
+        if newton_factor.borrow().is_none() {
+            *newton_factor.borrow_mut() = exact_factor_of(&held, lin.as_deref());
+        }
+        #[cfg(all(test, feature = "experimental"))]
+        let exact = newton_factor.borrow().clone();
+        #[cfg(all(test, feature = "experimental"))]
+        let precondition = |y: &[f64]| -> Vec<f64> {
+            match &exact {
+                Some(lu) => {
+                    let start = Instant::now();
+                    let mut z = lu.solve(y);
+                    for (value, &on) in z.iter_mut().zip(&grid.active) {
+                        if !on {
+                            *value = 0.0;
+                        }
+                    }
+                    timed(&precondition_clock, start);
+                    z
+                }
+                None => precondition(y),
+            }
+        };
         let base = push_with(&u, Some(&held), None);
         let mut computed = Vec::new();
         for (i, branch) in held.iter().enumerate() {
@@ -2284,6 +2585,12 @@ pub(crate) fn solve(
         }
         factors.responses = computed;
     }
+    #[cfg(all(test, feature = "experimental"))]
+    {
+        factors.exact = newton_factor
+            .into_inner()
+            .map(|lu| (exact_key.0, exact_key.1, lu));
+    }
     report.timing.responses = responding.elapsed().as_secs_f64();
     report.timing.residual = residual_clock.get();
     report.timing.jacobian = jacobian_clock.get();
@@ -2293,6 +2600,11 @@ pub(crate) fn solve(
     report.timing.responses_jacobian = jacobian_clock.get() - jacobian_before_responses;
     report.timing.preconditioner_solve = precondition_clock.get();
     report.timing.preconditioner_build = banded_at - projected_at;
+    #[cfg(all(test, feature = "experimental"))]
+    {
+        report.timing.preconditioner_build += exact_build_clock.get();
+        report.timing.factorizations += exact_built.get();
+    }
     // At rest no dashpot works (`statics`).
     let dissipated = if !statics && solids.iter().any(Elastic::is_viscous) {
         (0..n)

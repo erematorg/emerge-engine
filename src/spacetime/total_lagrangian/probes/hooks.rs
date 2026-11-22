@@ -1366,6 +1366,42 @@ pub(crate) fn take_reused() -> [u64; 6] {
     std::mem::take(&mut *REUSED.lock().expect("reused lock"))
 }
 
+/// The exact factors asked for (`solve`'s `exact_factor`): built, and
+/// fallen back to the approximate band, since the last take.
+static EXACT_FACTORS: std::sync::Mutex<(u64, u64)> = std::sync::Mutex::new((0, 0));
+
+pub(super) fn record_exact_factor(built: bool) {
+    let mut f = EXACT_FACTORS.lock().expect("exact factors lock");
+    if built {
+        f.0 += 1;
+    } else {
+        f.1 += 1;
+    }
+}
+
+pub(crate) fn take_exact_factors() -> (u64, u64) {
+    std::mem::take(&mut *EXACT_FACTORS.lock().expect("exact factors lock"))
+}
+
+/// The exact Jacobian's products against the step's (`solve`'s
+/// `exact_check`): how many compared, how many with no assembled form
+/// (`NaN`), and the largest relative gap, since the last take.
+static EXACT_GAPS: std::sync::Mutex<(u64, u64, f64)> = std::sync::Mutex::new((0, 0, 0.0));
+
+pub(super) fn record_exact_gap(gap: f64) {
+    let mut g = EXACT_GAPS.lock().expect("exact gaps lock");
+    if gap.is_nan() {
+        g.1 += 1;
+    } else {
+        g.0 += 1;
+        g.2 = g.2.max(gap);
+    }
+}
+
+pub(crate) fn take_exact_gaps() -> (u64, u64, f64) {
+    std::mem::take(&mut *EXACT_GAPS.lock().expect("exact gaps lock"))
+}
+
 /// The multipliers' responses' time, summed over every try a controlled
 /// step ran and over the tries it kept (`step_control`): their difference
 /// is the time of responses no kept try carries, the floor of what solving

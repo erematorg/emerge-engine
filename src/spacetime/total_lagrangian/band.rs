@@ -1,5 +1,7 @@
 //! A banded matrix and its Cholesky factor: the preconditioner the step's
-//! linear solves lean on.
+//! linear solves lean on; and a general banded matrix with its pivoted LU
+//! factor, for the exact Jacobian (test builds only until the step uses
+//! it).
 
 /// A symmetric positive definite matrix in band form, factored `L L^T`
 /// in place (Cholesky), its unknowns renumbered by `order` to keep the
@@ -114,5 +116,202 @@ impl Band {
             y[i] = (y[i] - sum) / self.data[self.at(i, i)];
         }
         (0..n).map(|k| y[self.order[k]]).collect()
+    }
+}
+
+/// A general (not symmetric) banded matrix and its LU factor with partial
+/// pivoting: the exact Jacobian the step's linear solves can lean on (the
+/// midpoint Jacobian is not symmetric: the discrete gradient's quotient,
+/// the dashpot and the relaxation branches; and it need not be dominated by
+/// its diagonal, the quadratic B-splines' mass row keeping 0.55^2 = 0.30 of
+/// its sum there).
+///
+/// Source: LAPACK 3.2, `DGBTF2` (the factor) and `DGBTRS` (the solve), read
+/// in full: Gaussian elimination with partial pivoting by row interchanges,
+/// in their band storage. Column `j` of `A` is held at `AB[kv + i - j, j]`
+/// for `j - ku <= i <= j + kl`, `kv = kl + ku` superdiagonals in `U` to
+/// allow the interchanges' fill; at step `j` the pivot is the largest
+/// entry of the column's `kl + 1` candidates (`IDAMAX`, the first largest),
+/// the rows are swapped over columns `j ..= ju`, the multipliers scaled
+/// and the trailing band updated. The solve applies the interchanges and
+/// multipliers forward, then `U` backward (`DTBSV`, `kl + ku`
+/// superdiagonals). Here `kl = ku = width`, indices from 0, unknowns
+/// renumbered by `order`.
+///
+/// Adaptation, declared: an exactly zero pivot stops the factorisation
+/// (`factor` returns false), where `DGBTF2` records it and goes on; the
+/// caller then keeps its other preconditioner.
+#[cfg(test)]
+#[derive(Clone)]
+pub(crate) struct BandLu {
+    pub(crate) n: usize,
+    pub(crate) width: usize,
+    /// `AB`, column-major, `3 width + 1` entries a column.
+    data: Vec<f64>,
+    /// `IPIV`: at step `j`, row `j` was interchanged with row `pivots[j]`.
+    pivots: Vec<usize>,
+    /// The band's position of each unknown.
+    order: Vec<usize>,
+}
+
+#[cfg(test)]
+impl BandLu {
+    /// The zero matrix on `n` unknowns in the band positions `order`.
+    pub(crate) fn new(n: usize, width: usize, order: Vec<usize>) -> Self {
+        Self {
+            n,
+            width,
+            data: vec![0.0; n * (3 * width + 1)],
+            pivots: (0..n).collect(),
+            order,
+        }
+    }
+
+    /// The storage of `A(i, j)` in band positions (`AB[kv + i - j, j]`).
+    fn at(&self, i: usize, j: usize) -> usize {
+        let (kv, rows) = (2 * self.width, 3 * self.width + 1);
+        (kv + i - j) + j * rows
+    }
+
+    /// Adds `value` at the unknowns `(k, m)` (row `k`, column `m`), which
+    /// the band must hold.
+    pub(crate) fn add(&mut self, k: usize, m: usize, value: f64) {
+        let (i, j) = (self.order[k], self.order[m]);
+        debug_assert!(i.abs_diff(j) <= self.width, "outside the band");
+        let s = self.at(i, j);
+        self.data[s] += value;
+    }
+
+    /// `P A = L U` in place (`DGBTF2`); false at an exactly zero pivot.
+    pub(crate) fn factor(&mut self) -> bool {
+        let (n, kl, ku) = (self.n, self.width, self.width);
+        let mut ju = 0;
+        for j in 0..n {
+            let km = kl.min(n - 1 - j);
+            // The first largest of the column's candidates (`IDAMAX`).
+            let mut jp = 0;
+            for t in 1..=km {
+                if self.data[self.at(j + t, j)].abs() > self.data[self.at(j + jp, j)].abs() {
+                    jp = t;
+                }
+            }
+            self.pivots[j] = j + jp;
+            if self.data[self.at(j + jp, j)] == 0.0 {
+                return false;
+            }
+            ju = ju.max((j + ku + jp).min(n - 1));
+            if jp != 0 {
+                for c in j..=ju {
+                    let (a, b) = (self.at(j + jp, c), self.at(j, c));
+                    self.data.swap(a, b);
+                }
+            }
+            if km > 0 {
+                let pivot = self.data[self.at(j, j)];
+                for t in 1..=km {
+                    let s = self.at(j + t, j);
+                    self.data[s] /= pivot;
+                }
+                for c in j + 1..=ju {
+                    let top = self.data[self.at(j, c)];
+                    if top == 0.0 {
+                        continue;
+                    }
+                    for t in 1..=km {
+                        let multiplier = self.data[self.at(j + t, j)];
+                        let s = self.at(j + t, c);
+                        self.data[s] -= multiplier * top;
+                    }
+                }
+            }
+        }
+        true
+    }
+
+    /// `A^-1 rhs` from the factor (`DGBTRS`, no transpose).
+    pub(crate) fn solve(&self, rhs: &[f64]) -> Vec<f64> {
+        let (n, kl, kv) = (self.n, self.width, 2 * self.width);
+        let mut b = vec![0.0; n];
+        for (k, &value) in rhs.iter().enumerate() {
+            b[self.order[k]] = value;
+        }
+        for j in 0..n.saturating_sub(1) {
+            let lm = kl.min(n - 1 - j);
+            b.swap(j, self.pivots[j]);
+            let top = b[j];
+            for t in 1..=lm {
+                b[j + t] -= self.data[self.at(j + t, j)] * top;
+            }
+        }
+        for i in (0..n).rev() {
+            let mut sum = b[i];
+            let end = (i + kv).min(n - 1);
+            for (c, value) in b.iter().enumerate().take(end + 1).skip(i + 1) {
+                sum -= self.data[self.at(i, c)] * value;
+            }
+            b[i] = sum / self.data[self.at(i, i)];
+        }
+        (0..rhs.len()).map(|k| b[self.order[k]]).collect()
+    }
+}
+
+#[cfg(test)]
+mod band_lu_tests {
+    use super::*;
+
+    /// `x` from `A x` on banded matrices that need the interchanges: one
+    /// nonsymmetric with a weak diagonal (smaller than its row's other
+    /// entries, so no row is dominated by it), and one whose first pivot
+    /// is zero, on unknowns numbered apart from their band positions.
+    #[test]
+    fn the_pivoted_band_lu_solves_what_needs_interchanges() {
+        let (n, w) = (40, 5);
+        let order: Vec<usize> = (0..n).map(|k| (k * 7) % n).collect();
+        let mut position = vec![0; n];
+        for (k, &i) in order.iter().enumerate() {
+            position[i] = k;
+        }
+        let weak = |i: usize, j: usize| -> f64 {
+            if i.abs_diff(j) > w {
+                0.0
+            } else if i == j {
+                0.3 + 0.1 * (i as f64 * 0.3).sin()
+            } else {
+                ((i * 13 + j * 5) as f64 * 0.71).cos() * if j > i { 1.3 } else { 0.7 }
+            }
+        };
+        let zero_first =
+            |i: usize, j: usize| -> f64 { if i == 0 && j == 0 { 0.0 } else { weak(i, j) } };
+        for entry in [&weak as &dyn Fn(usize, usize) -> f64, &zero_first] {
+            let mut band = BandLu::new(n, w, order.clone());
+            for i in 0..n {
+                for j in 0..n {
+                    let value = entry(i, j);
+                    if value != 0.0 {
+                        band.add(position[i], position[j], value);
+                    }
+                }
+            }
+            let x: Vec<f64> = (0..n).map(|k| (k as f64 * 0.37).sin() + 0.5).collect();
+            let b: Vec<f64> = (0..n)
+                .map(|k| (0..n).map(|m| entry(order[k], order[m]) * x[m]).sum())
+                .collect();
+            assert!(band.factor());
+            let solved = band.solve(&b);
+            let gap = solved
+                .iter()
+                .zip(&x)
+                .fold(0.0f64, |a, (s, t)| a.max((s - t).abs()));
+            assert!(gap <= 1e-11, "gap {gap:e}");
+        }
+    }
+
+    /// A singular matrix (a zero column) refuses the factor.
+    #[test]
+    fn a_zero_column_refuses_the_factor() {
+        let mut band = BandLu::new(2, 1, vec![0, 1]);
+        band.add(0, 1, 1.0);
+        band.add(1, 1, 1.0);
+        assert!(!band.factor());
     }
 }

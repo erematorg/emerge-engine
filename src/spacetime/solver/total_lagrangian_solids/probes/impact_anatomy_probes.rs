@@ -90,6 +90,8 @@ fn probe_impact_anatomy() {
         }
         let _ = hooks::take_responses();
         let _ = hooks::take_band_builds();
+        let _ = hooks::take_exact_gaps();
+        let _ = hooks::take_exact_factors();
         let clock = std::time::Instant::now();
         sim.step();
         let wall = clock.elapsed().as_secs_f64();
@@ -124,6 +126,18 @@ fn probe_impact_anatomy() {
                     1e3 * b[5] / b[0],
                     f.newton,
                     f.gmres
+                );
+            }
+            // `EMERGE_PROBE_EXACT_CHECK`: the exact Jacobian's products
+            // against the step's.
+            let (built, fallen) = hooks::take_exact_factors();
+            if built + fallen > 0 {
+                println!("  impact frame {n} exact factors: {built} built, {fallen} fell back");
+            }
+            let (compared, unassembled, gap) = hooks::take_exact_gaps();
+            if compared + unassembled > 0 {
+                println!(
+                    "  impact frame {n} exact Jacobian: {compared} products compared, largest relative gap {gap:.3e}, {unassembled} with no assembled form"
                 );
             }
             let t = f.timing;
