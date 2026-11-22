@@ -57,6 +57,11 @@ use crate::matter::materials::viscous_stress::{newtonian_dissipation, newtonian_
 use glam::{DMat2, DVec2};
 use rayon::prelude::*;
 
+/// The active-set method for the damage problem's quadratic program, and
+/// the damage field's step: test builds only until the step solves the
+/// damage beside the motion (fracture on the precise path).
+#[cfg(test)]
+mod active_set;
 /// The axisymmetric path's axis on the grid.
 #[cfg(all(test, feature = "experimental"))]
 #[path = "research/axisymmetric.rs"]
@@ -67,6 +72,8 @@ mod axisymmetric_probes;
 mod band;
 mod basis;
 mod contact;
+#[cfg(test)]
+mod damage;
 #[cfg(all(test, feature = "experimental"))]
 #[path = "probes/diagnostics.rs"]
 mod diagnostics;

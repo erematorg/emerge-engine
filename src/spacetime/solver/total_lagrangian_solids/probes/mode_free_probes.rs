@@ -7,6 +7,7 @@
 use super::*;
 use crate::matter::materials::solid::corotated::stress::corotated_second_pk_tangent;
 use crate::spacetime::total_lagrangian::Plane;
+use crate::tensor_algebra::dense::cholesky_solve as solve;
 
 /// Whether `EMERGE_PROBE_MODE_FREE` is set; says so once, from inside.
 pub(crate) fn on() -> bool {
@@ -33,33 +34,9 @@ pub(crate) fn cut_on() -> bool {
     })
 }
 
-/// The lower Cholesky factor of a row-major `n x n` definite matrix.
-fn cholesky(a: &[f64], n: usize) -> Vec<f64> {
-    let mut l = vec![0.0; n * n];
-    for i in 0..n {
-        for j in 0..=i {
-            let s: f64 = a[i * n + j] - (0..j).map(|k| l[i * n + k] * l[j * n + k]).sum::<f64>();
-            l[i * n + j] = if i == j {
-                assert!(s > 0.0, "not definite at {i}: {s:e}");
-                s.sqrt()
-            } else {
-                s / l[j * n + j]
-            };
-        }
-    }
-    l
-}
-
-/// `A^-1 b` from `cholesky(A)`.
-fn solve(l: &[f64], b: &[f64], n: usize) -> Vec<f64> {
-    let mut y = b.to_vec();
-    for i in 0..n {
-        y[i] = (y[i] - (0..i).map(|k| l[i * n + k] * y[k]).sum::<f64>()) / l[i * n + i];
-    }
-    for i in (0..n).rev() {
-        y[i] = (y[i] - (i + 1..n).map(|k| l[k * n + i] * y[k]).sum::<f64>()) / l[i * n + i];
-    }
-    y
+/// The lower Cholesky factor of a definite matrix (`dense::cholesky`).
+fn definite(a: &[f64], n: usize) -> Vec<f64> {
+    crate::tensor_algebra::dense::cholesky(a, n).expect("not definite")
 }
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
@@ -183,7 +160,7 @@ pub(crate) fn free_of(state: &TotalLagrangianState, particles: &[usize], points:
             (m[i * n + j], m[j * n + i], k[i * n + j], k[j * n + i]) = (a, a, b, b);
         }
     }
-    let lm = cholesky(&m, n);
+    let lm = definite(&m, n);
     // `b = sum_p m_p N(X_p) f(X_p)`: the mass-weighted load of a field
     // given at the particles; `M^-1 b` its projection on the unknowns
     // (exact for the linear fields the basis reproduces).
@@ -240,7 +217,7 @@ pub(crate) fn free_of(state: &TotalLagrangianState, particles: &[usize], points:
             }
         }
     }
-    let lk = cholesky(&k_reg, n);
+    let lk = definite(&k_reg, n);
     // Each contact point's 2 x 2 compliance `C_p = e~^T K^+ e~`, `e~ = (I -
     // M R R^T) e` the point's rows with the rigid part removed.
     let points = points.to_vec();
@@ -542,7 +519,7 @@ pub(crate) fn solve_term_of(
         1e-14,
     );
     let lambda_min = eigen.iter().copied().fold(f64::INFINITY, f64::min);
-    let lm = cholesky(&m, n);
+    let lm = definite(&m, n);
     let (mut momentum, mut weight, mut rows) = (
         vec![0.0; grid.len],
         vec![0.0; grid.len],

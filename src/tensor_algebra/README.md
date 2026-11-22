@@ -7,6 +7,7 @@ Nothing here is a physical law.
 |---|---|
 | `svd.rs` | Singular value decomposition of a 2×2 matrix, and rebuilding a matrix from its singular values. |
 | `frobenius.rs` | The Frobenius inner product: the dot product of two matrices. |
+| `quadrature.rs` | Gauss-Legendre nodes and weights on an interval. |
 | `symmetric_eigen.rs` | Eigenvalues of a small symmetric matrix and the nearest positive semidefinite matrix (test oracles). |
 
 Owns: pure mathematics used by several domains.

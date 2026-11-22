@@ -9,8 +9,14 @@ use super::MacLayout;
 
 use super::gates::gauss_legendre;
 use crate::spacetime::total_lagrangian::{ConservingSettings, Grid};
+use crate::tensor_algebra::dense::cholesky_solve as solve;
 use crate::tensor_algebra::symmetric_eigen::jacobi_eigen_symmetric_definite;
 use glam::{DMat2, DVec2};
+
+/// The lower Cholesky factor of a definite matrix (`dense::cholesky`).
+fn definite(a: &[f64], n: usize) -> Vec<f64> {
+    crate::tensor_algebra::dense::cholesky(a, n).expect("not definite")
+}
 
 fn dot(a: &[f64], b: &[f64]) -> f64 {
     a.iter().zip(b).map(|(x, y)| x * y).sum()
@@ -18,35 +24,6 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 fn mat_vec(a: &[f64], x: &[f64], n: usize) -> Vec<f64> {
     (0..n).map(|i| dot(&a[i * n..(i + 1) * n], x)).collect()
-}
-
-/// The lower Cholesky factor of a row-major `n x n` definite matrix.
-fn cholesky(a: &[f64], n: usize) -> Vec<f64> {
-    let mut l = vec![0.0; n * n];
-    for i in 0..n {
-        for j in 0..=i {
-            let s: f64 = a[i * n + j] - (0..j).map(|k| l[i * n + k] * l[j * n + k]).sum::<f64>();
-            l[i * n + j] = if i == j {
-                assert!(s > 0.0, "not definite at {i}: {s:e}");
-                s.sqrt()
-            } else {
-                s / l[j * n + j]
-            };
-        }
-    }
-    l
-}
-
-/// `A^-1 b` from `cholesky(A)`.
-fn solve(l: &[f64], b: &[f64], n: usize) -> Vec<f64> {
-    let mut y = b.to_vec();
-    for i in 0..n {
-        y[i] = (y[i] - (0..i).map(|k| l[i * n + k] * y[k]).sum::<f64>()) / l[i * n + i];
-    }
-    for i in (0..n).rev() {
-        y[i] = (y[i] - (i + 1..n).map(|k| l[k * n + i] * y[k]).sum::<f64>()) / l[i * n + i];
-    }
-    y
 }
 
 /// The rank of a set of vectors under the inner product `inner`, by
@@ -185,7 +162,7 @@ pub(crate) fn p0_core(
             (m[i * n + j], m[j * n + i], k[i * n + j], k[j * n + i]) = (a, a, b, b);
         }
     }
-    let lm = cholesky(&m, n);
+    let lm = definite(&m, n);
     // The contact rows `G` (the normal component at each contact point) and
     // the strip `S`: the unknowns with a nonzero weight in some row.
     let rows: Vec<Vec<f64>> = contacts
@@ -274,7 +251,7 @@ pub(crate) fn p0_core(
             c[a * nh + b] = dot(&h[a], &mh[b]);
         }
     }
-    let lc = cholesky(&c, nh);
+    let lc = definite(&c, nh);
     // `M_bar = (M H) C^-1 (M H)^T`, column by column.
     let mut m_bar = vec![0.0; n * n];
     for j in 0..n {
