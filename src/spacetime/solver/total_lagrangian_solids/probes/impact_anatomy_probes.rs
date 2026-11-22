@@ -9,9 +9,9 @@ use glam::{DVec2, IVec2, Vec2};
 /// The soil window's slab: 32 by 4 cm of Plasticine (Crandall 1970, fresh)
 /// resting on the floor, 2 cm cells, tolerance 1e-2 (`EMERGE_PROBE_TOLERANCE`), the rest with
 /// dissipation on (`examples/cpu/tl_window_soil.rs`).
-fn soil_slab() -> Simulation {
+fn soil_slab(refine: usize) -> Simulation {
     let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
-    let mut config = SimConfig::earth(40, 0.02, 1.0 / 60.0);
+    let mut config = SimConfig::earth(40 * refine, 0.02 / refine as f32, 1.0 / 60.0);
     config.total_lagrangian = Some(
         TotalLagrangianConfig::new(
             std::env::var("EMERGE_PROBE_TOLERANCE")
@@ -29,8 +29,8 @@ fn soil_slab() -> Simulation {
     let floor = config.boundary_thickness as f32;
     let _slab = sim.add_body(
         SpawnRegion::for_sim(&config)
-            .box_of(IVec2::new(16, 2))
-            .at(Vec2::new(20.0, floor + 1.0))
+            .box_of(IVec2::new(16 * refine as i32, 2 * refine as i32))
+            .at(Vec2::new(20.0 * refine as f32, floor + refine as f32))
             .spacing(0.5)
             .material(id)
             .mass_from(&record.relaxed, &config),
@@ -50,11 +50,17 @@ fn soil_slab() -> Simulation {
 #[ignore = "diagnostic probe: run with --ignored --nocapture"]
 fn probe_impact_anatomy() {
     use crate::spacetime::total_lagrangian::hooks;
-    let mut sim = soil_slab();
+    // `EMERGE_PROBE_REFINE`: cells per 2 cm (1, 2, 4), the same slab and
+    // brush in metres.
+    let refine: usize = std::env::var("EMERGE_PROBE_REFINE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    let mut sim = soil_slab(refine);
     let cell = f64::from(sim.config().dx_meters);
     let frame = f64::from(sim.config().dt);
     let floor = sim.config().boundary_thickness as f32;
-    let (left, right) = (12.0f32, 28.0f32);
+    let (left, right) = (12.0 * refine as f32, 28.0 * refine as f32);
     let radius = 0.015 / sim.config().dx_meters;
     let mut brushed: Option<Vec2> = None;
     let mut impact_tries = 0u32;
@@ -67,7 +73,7 @@ fn probe_impact_anatomy() {
         hooks::set_anatomy(recorded);
         if (60..90).contains(&n) && sim.total_lagrangian_frame().is_some() {
             let along = (n - 60) as f32 / 29.0;
-            let target = Vec2::new(left + along * (right - left), floor + 1.0);
+            let target = Vec2::new(left + along * (right - left), floor + refine as f32);
             let velocity = brushed.map_or(DVec2::ZERO, |last| {
                 (target - last).as_dvec2() * cell / frame
             });
@@ -85,6 +91,15 @@ fn probe_impact_anatomy() {
         let f = sim.total_lagrangian_frame().expect("on the path");
         if (92..=110).contains(&n) {
             impact_tries += f.steps + f.rejected;
+            println!(
+                "  impact frame {n}: tries {} contacts {} kinetic {:.6e} J/m heat {:.6e} J/m relaxation heat {:.3e} balance {:+.3e}",
+                f.steps + f.rejected,
+                f.contacts,
+                f.parts[0],
+                f.heat,
+                f.relaxation_heat,
+                f.balance
+            );
         }
         if n == last {
             println!(
