@@ -424,7 +424,7 @@ fn a_dropped_block_bounces_with_its_energy_kept() {
 /// excite stays in the block (measured: 6e-4 of `1/2 M v0^2` as kinetic and
 /// stored energy at the end, about 20 times what a block at rest can keep,
 /// derived). The claim is the damped block's,
-/// `a_damped_block_slides_to_rest_and_its_energy_becomes_heat`.
+/// `a_damped_block_slides_to_rest_and_its_energy_becomes_heat` (`damped_rest_tests`).
 #[test]
 fn a_block_slides_to_rest_with_its_ledger_closed() {
     let config = config(1e-1);
@@ -470,7 +470,8 @@ fn a_block_slides_to_rest_with_its_ledger_closed() {
 /// closes. The heat claim is not asserted: undamped, the block keeps its
 /// settling and sliding vibration (measured: 8e-6 of `1/2 M v0^2` at the end,
 /// about 60 times what a block at rest can keep, derived); the claim is the
-/// damped block's, `a_damped_block_slides_to_rest_and_its_energy_becomes_heat`.
+/// damped block's, `a_damped_block_slides_to_rest_and_its_energy_becomes_heat`
+/// (`damped_rest_tests`).
 #[test]
 fn a_stiff_block_slides_to_rest_with_its_ledger_closed() {
     let stiff = Elastic {

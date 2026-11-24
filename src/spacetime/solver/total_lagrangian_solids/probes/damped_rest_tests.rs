@@ -105,7 +105,7 @@ fn settled_on(
         // its own damping settles it; then until its last step holds a
         // contact.
         Start::SpawnDrop => {
-            // The drop's own ledger, frame by frame (`check_ledger_since`'s bar):
+            // The drop's own ledger, frame by frame (`check_ledger`'s bar):
             // a rest flown during the drop keeps its linearisation's energy
             // change in the balance, within its own allowance.
             let mut allowed = 0.0;
@@ -217,8 +217,12 @@ fn integrated(omega: f64, memory: &[(f64, f64)], length: f64, y: &[f64], steps: 
 
 /// The balance within the solves' bound plus each modal frame's
 /// linearisation residual and the sums' round-off, every frame
-/// (`tests/modal_flight.rs`'s criterion); no frame's heat negative. Taken
-/// on its change since `start`: for a scene that
+/// (`tests/modal_flight.rs`'s criterion); no frame's heat negative.
+fn check_ledger(name: &str, frames: &[(TotalLagrangianFrame, Vec<DVec2>)]) {
+    check_ledger_since(name, 0.0, frames);
+}
+
+/// `check_ledger` on the balance's change since `start`: for a scene that
 /// `settle` placed after settling frames on a Coulomb floor, which leave a
 /// vibration the placement drops outside any step (measured: -6.3e-8 J/m
 /// on the 1 cm block, the same stepped or rested).
@@ -677,5 +681,193 @@ fn a_set_down_slab_rests_once_its_ringing_has_decayed() {
         f.parts[0] < 1e-20,
         "its ringing is gone ({:e} J/m)",
         f.parts[0]
+    );
+}
+
+/// A block of Harbutt's Plasticine, freshly formed (its relaxed elasticity
+/// and three Zener mechanisms measured by Crandall, Kurzweil, Nigam and
+/// Remington 1970, `ViscoelasticRecord::plasticine_crandall_1970_fresh`),
+/// 8 x 4 cells of 1 cm, slides at 1 m/s on a Coulomb floor of `mu = 0.3`
+/// and stops. Damped, the vibration the sliding and the settling excite
+/// becomes heat, so the block ends keeping no more than a block at rest can,
+/// derived here (first law plus statics; no source beyond the record):
+/// - the shear its base traction holds, at most `(mu M g)^2 H / (2 G W)`
+///   (simple shear of a `W x H` block per metre of depth, `k_T = G W / H`);
+/// - its self-weight energy, `W rho^2 g^2 H^3 (1 - nu^2) / (6 E)` (plane
+///   strain, free sides, `sigma_yy = rho g (H - y)`);
+/// - the kinetic energy of the translation left (its mean speed);
+///
+/// all with the relaxed modulus (the slowest state, the largest energies).
+///
+/// The run's length is derived, not chosen: the vibration left at the stop
+/// decays at the rate the record's mechanisms give the block's own modes,
+/// the lowest mode slowest (about as `omega^2` below every mechanism's
+/// rate). At the stop (30 frames, asserted as before) the held set's
+/// constrained modes are built from the state as the rest builds them
+/// (`rest::Basis`; the run itself is unchanged), each with its state about
+/// its static offset, memory included (`y`, `Rest::damped_modes`). Each `y`
+/// is propagated exactly by the mode's own `damped_propagator`, frame by
+/// frame, to the first frame where `sum |y|^2 / 2` fits the margin the bound
+/// leaves beyond the stop's other energy (`bound - (left - E_vib)`). What
+/// the modes do not carry (velocity outside their span, the branches' part
+/// no mode holds) is taken as kept at its value at the stop: the derived
+/// length leans on no decay but the modes'. The end check is the run's,
+/// not the model's.
+/// The run goes to that frame. Asserted: the ledger every frame, the stop,
+/// and the end kinetic plus stored energy within the bound plus the
+/// ledger's worst balance, the rest of `1/2 M v0^2` having become heat (the
+/// ledger's identity).
+#[test]
+fn a_damped_block_slides_to_rest_and_its_energy_becomes_heat() {
+    const CELL_M: f32 = 0.01;
+    // Where the centre starts, cells: at 1 m/s on mu 0.3 it stops `v0^2 /
+    // (2 mu g)` = 17 cells further, clear of the right wall.
+    const SLIDE_START: f32 = 10.0;
+    let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let mut config = SimConfig::earth(40, CELL_M, 1.0 / 60.0);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-1));
+    let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    material.relaxation = Some(record.spectrum);
+    let mut sim = Simulation::empty(config);
+    let id = sim.register_material(Box::new(material)).0;
+    let floor = config.boundary_thickness as f32;
+    let _block = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(8, 4))
+            .at(Vec2::new(SLIDE_START, floor + 2.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    sim.add_boundary_condition(Box::new(crate::boundary::FrictionBoundary::new(
+        config.boundary_thickness,
+        0.3,
+    )));
+    let speed = 1.0 / CELL_M;
+    let stopping = speed * speed / (2.0 * 0.3 * config.gravity.length());
+    let (left_wall, right_wall) = (floor, config.grid_res as f32 - floor);
+    assert!(
+        SLIDE_START - 4.0 - left_wall >= 3.0 && right_wall - (SLIDE_START + stopping + 4.0) >= 3.0,
+        "scene precondition: the block comes within 3 cells of a side wall"
+    );
+    for v in sim.particles_mut().v.iter_mut() {
+        *v = Vec2::new(speed, 0.0);
+    }
+    let mut frames: Frames = Vec::new();
+    let step = |sim: &mut Simulation, frames: &mut Frames| {
+        sim.step();
+        let state = sim.total_lagrangian.as_ref().expect("on the path");
+        let frame = sim.total_lagrangian_frame().expect("on the path");
+        frames.push((frame, state.x[..state.particles].to_vec()));
+    };
+    let mean_speed = |sim: &Simulation| -> f64 {
+        let v = &sim.particles().v;
+        f64::from(v.iter().map(|v| v.x).sum::<f32>() / v.len() as f32 * CELL_M)
+    };
+    for _ in 0..30 {
+        step(&mut sim, &mut frames);
+    }
+    assert!(
+        mean_speed(&sim).abs() < 0.05,
+        "still sliding at {} m/s",
+        mean_speed(&sim)
+    );
+    // The bound, SI per metre of depth.
+    let unit = f64::from(config.grid_mass_unit_kg_per_m()) * f64::from(config.dx_meters).powi(2);
+    let mass: f64 = sim.particles().mass.iter().map(|&m| f64::from(m)).sum();
+    let kinetic0 = 0.5 * mass * f64::from(speed) * f64::from(speed) * unit;
+    let (e, nu, rho) = (
+        f64::from(record.relaxed.e_pa),
+        f64::from(record.relaxed.nu),
+        f64::from(record.relaxed.rho_kg_m3),
+    );
+    let (w, h, mu, g) = (
+        0.08f64,
+        0.04f64,
+        0.3f64,
+        f64::from(config.gravity.length() * CELL_M),
+    );
+    let m = 2.0 * kinetic0; // 1/2 m v0^2 with v0 = 1 m/s
+    let shear = (mu * m * g).powi(2) * h / (2.0 * e / (2.0 * (1.0 + nu)) * w);
+    let static_weight = w * rho * rho * g * g * h.powi(3) * (1.0 - nu * nu) / (6.0 * e);
+    let translation = |sim: &Simulation| 0.5 * m * mean_speed(sim).powi(2);
+    let kept = |f: &TotalLagrangianFrame| f.parts[0] + f.parts[1];
+    // The stop's modes and the frames their vibration needs.
+    let dt = f64::from(config.dt);
+    let (vibration, needed) = {
+        let state = sim.total_lagrangian.as_ref().expect("on the path");
+        let cache = state.cache.as_ref().expect("stepped");
+        let (planes, friction) = sim.total_lagrangian_walls();
+        let basis = rest::Basis::build(state, (&cache.grid, &planes, friction)).expect("a basis");
+        let rest = rest::Rest::start_for_settling(
+            basis,
+            state,
+            (&cache.grid, &planes),
+            (sim.total_lagrangian_gravity(), state.time, dt),
+        )
+        .unwrap_or_else(|_| panic!("the stopped block's held set gives no modes"));
+        let (modes, memory) = rest.damped_modes().expect("a damped body");
+        let energy = |ys: &[Vec<f64>]| -> f64 {
+            ys.iter()
+                .map(|y| 0.5 * y.iter().map(|e| e * e).sum::<f64>())
+                .sum()
+        };
+        let propagators: Vec<Vec<f64>> = modes
+            .iter()
+            .map(|(omega, _, _)| {
+                crate::spacetime::total_lagrangian::damped_propagator(*omega, &memory, dt)
+            })
+            .collect();
+        let mut ys: Vec<Vec<f64>> = modes.iter().map(|(_, _, y)| y.clone()).collect();
+        let vibration = energy(&ys);
+        let outside = kept(&frames.last().expect("stepped").0) - translation(&sim) - vibration;
+        let margin = shear + static_weight - outside;
+        assert!(
+            margin > 0.0,
+            "the stop's energy outside the modes, {outside:e} J/m, is already beyond the bound's {:e}",
+            shear + static_weight
+        );
+        let mut needed = 0usize;
+        while energy(&ys) > margin {
+            ys = ys
+                .iter()
+                .zip(&propagators)
+                .map(|(y, p)| {
+                    let n = y.len();
+                    (0..n)
+                        .map(|i| (0..n).map(|j| p[i * n + j] * y[j]).sum())
+                        .collect()
+                })
+                .collect();
+            needed += 1;
+        }
+        (vibration, needed)
+    };
+    for _ in 0..needed {
+        step(&mut sim, &mut frames);
+    }
+    check_ledger("damped slide", &frames);
+    let last = &frames.last().expect("stepped").0;
+    let left = kept(last);
+    let worst = frames
+        .iter()
+        .fold(0.0f64, |acc, (f, _)| acc.max(f.balance.abs()));
+    let bound = shear + static_weight + translation(&sim);
+    println!(
+        "damped slide: the stop's vibration in its modes {vibration:.3e} J/m, {needed} frames more derived; heat {:.6} of 1/2 M v0^2, kinetic {:.3e}, stored {:.3e}, their sum {left:.3e} against the at-rest bound {bound:.3e} (shear {shear:.3e}, self-weight {static_weight:.3e}, translation {:.3e}) J/m, worst balance {worst:.2e}, end speed {:.3e} m/s",
+        last.heat / kinetic0,
+        last.parts[0],
+        last.parts[1],
+        translation(&sim),
+        mean_speed(&sim)
+    );
+    assert!(
+        mean_speed(&sim).abs() < 0.05,
+        "sliding again at {} m/s",
+        mean_speed(&sim)
+    );
+    assert!(
+        left <= bound + worst,
+        "the block keeps {left:e} J/m, beyond a block at rest's {bound:e}"
     );
 }
