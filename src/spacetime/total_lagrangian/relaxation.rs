@@ -313,20 +313,48 @@ impl Relaxation {
         };
         let parts = [(0.0, mu), (lambda, 0.0)];
         let formed = [on(0).then(|| part(parts[0])), on(1).then(|| part(parts[1]))];
-        // `each`'s order: per mechanism, its shear branch then its volume one.
-        self.branches[..self.count]
+        #[cfg(all(test, feature = "experimental"))]
+        if let Some(update) = branch_update::active() {
+            return self.branches[..self.count]
+                .iter()
+                .flat_map(|pair| (0..2).filter_map(move |k| pair[k].as_ref().map(|b| (b, k))))
+                .map(|(b, k)| {
+                    let (s0, s1, _) = formed[k].expect("formed for each part a branch is on");
+                    branch_update::stress(b, (s0, s1), (c0, c1, dt), parts[k], update)
+                })
+                .fold(DMat2::ZERO, |sum, s| sum + s);
+        }
+        // Each part's branches summed into `BranchSums` (`q` and `work`), then
+        // the part's stress formed once from the sums: `branch_step_stress`
+        // is linear in each branch's `Q_bar / mu_b` (through `T`, linear) and
+        // in its `work`, the projection's coefficients (`z`, `|z|^2`) shared,
+        // so `sum_b [T(q_b) + z (work_b - <T(q_b), z>) / |z|^2] = T(Q) + z (W -
+        // <T(Q), z>) / |z|^2`. The same sum in another order: equal to
+        // round-off; the discrete gradient's identity `Z : S = sum work_b`
+        // holds in exact arithmetic as before (this engine's rearrangement,
+        // declared).
+        let guarded = 4.0 * norm2 <= 1e-28;
+        let mut sums: [Option<BranchSums>; 2] = [None, None];
+        for (b, k) in self.branches[..self.count]
             .iter()
             .flat_map(|pair| (0..2).filter_map(move |k| pair[k].as_ref().map(|b| (b, k))))
-            .map(|(b, k)| {
-                let (l, m) = parts[k];
-                let (s0, s1, ds) = formed[k].expect("formed for each part a branch is on");
-                #[cfg(all(test, feature = "experimental"))]
-                if let Some(update) = branch_update::active() {
-                    return branch_update::stress(b, (s0, s1), (c0, c1, dt), (l, m), update);
-                }
-                branch_step_stress(b, (s0, s1, ds), (&at_mid, z, norm2), dt, (l, m))
-            })
-            .fold(DMat2::ZERO, |sum, s| sum + s)
+        {
+            let (s0, s1, ds) = formed[k].expect("formed for each part a branch is on");
+            let one = branch_stress_sums(b, (s0, s1, ds), dt, guarded);
+            sums[k] = Some(sums[k].map_or(one, |sum| sum.add(one)));
+        }
+        let mut out = DMat2::ZERO;
+        for k in 0..2 {
+            let Some(sum) = sums[k] else { continue };
+            let (l, m) = parts[k];
+            let s_neq = at_mid.tangent(sum.q, l, m);
+            out += if guarded {
+                s_neq
+            } else {
+                s_neq + z * ((sum.work - colon(s_neq, z)) / norm2)
+            };
+        }
+        out
     }
 
     /// The derivative of `step_stress` in `C_{n+1}` along each of `dcs`,
@@ -666,6 +694,7 @@ fn ups_change(s: DMat2, (e1, e2): (DMat2, DMat2), mu: f64) -> f64 {
 /// at the midpoint (`at_mid`, the part law's derivatives there), projected
 /// along `z` (`norm2 = |z|^2`) so that `Z : S` is `Ups`'s change over the
 /// step plus the exponential step's heat.
+#[cfg(test)]
 fn branch_step_stress(
     b: &BranchState,
     (s0, s1, ds): (DMat2, DMat2, DMat2),
@@ -716,6 +745,36 @@ impl BranchSums {
             work: self.work + other.work,
             gradient: self.gradient + other.gradient,
         }
+    }
+}
+
+/// One branch's share of the step stress's sums (`Relaxation::step_stress`):
+/// `q = Q_bar / mu_b` and its `work`, `branch_step_stress`'s own expressions;
+/// below the quotient's guard `q` alone.
+fn branch_stress_sums(
+    b: &BranchState,
+    (s0, s1, ds): (DMat2, DMat2, DMat2),
+    dt: f64,
+    guarded: bool,
+) -> BranchSums {
+    let mu_b = b.branch.modulus;
+    let constants = step_constants(dt * mu_b / b.branch.viscosity);
+    let (phi1, phi2) = constants.weights;
+    let q_bar = (s0 - b.strain * mu_b) * phi1 + (s1 - s0) * phi2;
+    let q = q_bar * mu_b.recip();
+    let work = if guarded {
+        0.0
+    } else {
+        let (e1, heat) = exponential_step(b, (s0, s1), &constants);
+        colon(ds, s0 + s1 - e1 * (2.0 * mu_b)) / (4.0 * mu_b)
+            + ups_change(s0, (b.strain, e1), mu_b)
+            + heat
+    };
+    BranchSums {
+        q,
+        p: 0.0,
+        work,
+        gradient: DMat2::ZERO,
     }
 }
 
@@ -1062,15 +1121,16 @@ mod tests {
         }
     }
 
-    /// The step stress as each branch formed its part's stresses itself (the
-    /// earlier form): the oracle the shared form must match bit for bit.
+    /// The step stress branch by branch, each forming its part's stresses
+    /// itself (the earlier form), and the sum of the branches' sizes: the
+    /// oracle the part-summed form must match to round-off.
     fn step_stress_per_branch(
         r: &Relaxation,
         c0: DMat2,
         c1: DMat2,
         dt: f64,
         moduli: (f64, f64),
-    ) -> DMat2 {
+    ) -> (DMat2, f64) {
         let z = (c1 - c0) * 0.5;
         let norm2 = colon(z, z);
         let mid = 0.5 * (c0 + c1);
@@ -1084,16 +1144,21 @@ mod tests {
                 );
                 branch_step_stress(b, (s0, s1, ds), (&at_mid, z, norm2), dt, (l, m))
             })
-            .fold(DMat2::ZERO, |sum, s| sum + s)
+            .fold((DMat2::ZERO, 0.0), |(sum, size), s| {
+                (
+                    sum + s,
+                    size + s.to_cols_array().iter().fold(0.0f64, |m, e| m.max(e.abs())),
+                )
+            })
     }
 
-    /// The part-shared step stress is bit
-    /// for bit the per-branch one, over strained branches (both parts, the
+    /// The part-summed step stress matches the per-branch one to round-off,
+    /// over strained branches (both parts, the
     /// shear part alone, a proportional record, Crandall's), random `C_n`, `C_n+1`
     /// (steps from 1e-12 to 1e-1, the quotient's cut at 0 included) and step
     /// lengths from 1e-7 to 1e-2 s.
     #[test]
-    fn the_part_shared_step_stress_is_bitwise_the_per_branch_one() {
+    fn the_part_summed_step_stress_matches_the_per_branch_one_to_round_off() {
         let mut seed = 0x9e37_79b9_7f4a_7c15u64;
         let mut uniform = move || {
             seed ^= seed << 13;
@@ -1102,6 +1167,7 @@ mod tests {
             (seed >> 11) as f64 / (1u64 << 53) as f64 * 2.0 - 1.0
         };
         let mut checked = 0;
+        let mut worst = 0.0f64;
         let crandall = RelaxationSpectrum::plasticine_crandall_1970();
         let records = [
             (branches(0.5), (2.0e6, 1.3e6)),
@@ -1138,17 +1204,27 @@ mod tests {
                 let dt = 10f64.powf(-7.0 + 5.0 * (0.5 + 0.5 * uniform()));
                 let strained = record.committed(DMat2::IDENTITY, c0, 1e-3, moduli).0;
                 let shared = strained.step_stress(c0, c1, dt, moduli);
-                let oracle = step_stress_per_branch(&strained, c0, c1, dt, moduli);
-                let bits = |m: DMat2| m.to_cols_array().map(f64::to_bits);
-                assert_eq!(
-                    bits(shared),
-                    bits(oracle),
-                    "C_n {c0:?}, C_n+1 {c1:?}, dt {dt:e}"
+                let (oracle, size) = step_stress_per_branch(&strained, c0, c1, dt, moduli);
+                let gap = (shared - oracle)
+                    .to_cols_array()
+                    .iter()
+                    .fold(0.0f64, |m, e| m.max(e.abs()))
+                    / size.max(f64::MIN_POSITIVE);
+                worst = worst.max(gap);
+                // The same sum in another order (`Relaxation::step_stress`):
+                // a few units of round-off per branch summed, against the
+                // branches' own sizes (they may cancel). Measured: 9.4e-16.
+                assert!(
+                    gap <= 64.0 * f64::EPSILON,
+                    "C_n {c0:?}, C_n+1 {c1:?}, dt {dt:e}: relative gap {gap:e}"
                 );
                 checked += 1;
             }
         }
         assert_eq!(checked, 1600);
+        println!(
+            "part-summed step stress against the per-branch form: largest relative gap {worst:.3e}"
+        );
     }
 }
 
