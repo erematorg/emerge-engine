@@ -406,6 +406,18 @@ fn end_admission() -> bool {
 /// Acary's eq. 68 defines it (`report.impacting`), all three pass (slide
 /// 0.16982 m). Test builds: `EMERGE_PROBE_CONTACT_RULES_OFF` turns this rule,
 /// the persistent hold and the impact velocity off together, for comparison.
+/// A wall condition's weighted gap against its wall at positions `x`: its
+/// points' signed distances beyond the wall, weighted by their shares (the
+/// one definition the end admission, the persistent hold and the impact
+/// status read).
+fn wall_gap(c: &Contact, planes: &[Plane], x: &[DVec2]) -> f64 {
+    let wall = planes[c.key.2];
+    c.points
+        .iter()
+        .map(|(point, w)| w * wall.inward * (x[point.particle][wall.axis] - wall.at))
+        .sum()
+}
+
 #[cfg(all(test, feature = "experimental"))]
 fn persistent_hold() -> bool {
     std::env::var_os("EMERGE_PROBE_CONTACT_RULES_OFF").is_none()
@@ -710,12 +722,7 @@ pub(crate) fn contact_step(
             // gap, declared: removal needs an energy-consistent velocity
             // update at the impact (Laursen and Love 2002), not yet built.
             for c in left_out.into_iter().filter(|c| c.key.0 == 3) {
-                let wall = planes[c.key.2];
-                let start_gap: f64 = c
-                    .points
-                    .iter()
-                    .map(|(point, w)| w * wall.inward * (x[point.particle][wall.axis] - wall.at))
-                    .sum();
+                let start_gap = wall_gap(&c, planes, x);
                 latent.push((c, start_gap));
             }
             for (index, plane) in planes.iter().enumerate() {
@@ -774,6 +781,104 @@ pub(crate) fn contact_step(
                     },
                     (1, p, q),
                 ));
+            }
+        }
+    }
+    // The persistent contacts where the end admission is off (Acary
+    // RR-7151 eq. 42, the index set I(t) his Prop. 2 needs for e_v =
+    // O(h^2); an adaptation of the Moreau-Jean scheme, which activates by
+    // the forecast alone, eq. 18): a wall condition the forecast left out
+    // that the last step ended holding, its start gap within its contact
+    // allowance, built as `end_admission` builds it (the same own plane, at
+    // its start position). Without it `latent` stayed empty and the
+    // persistent hold below never acted: a body resting at a gap of zero
+    // with a positive multiplier (Signorini's closed contact) was let go at
+    // every step's start and fell `1/2 g h^2` (measured: a settled layer's
+    // 8 held conditions, 6 of them at gap >= 0, let go at the first frame).
+    // A condition that ended held beyond its allowance is not held again: it
+    // stands off its wall, and holding it at its start position would be a
+    // wall that is not there. The allowance at the step's start is
+    // `contact_allowance` at zero displacement without the solve's
+    // resolution term (it needs the solve's residual), or the positions'
+    // own round-off where it is larger (`touching`: the gap of a point at
+    // rest, measured 1e-17 m, is below every other term at zero motion).
+    if velocity
+        && !statics
+        && persistent_hold()
+        && !end_admission()
+        && !at_wall
+        && !last_held.is_empty()
+    {
+        let zero = vec![0.0; grid.len];
+        let within = |c: &Contact, own: &[Plane]| -> bool {
+            let (_, shares) = contact_geometry(grid, x, own, &zero, c);
+            let allowance = contact_allowance(
+                grid,
+                (x, v),
+                own,
+                &zero,
+                &shares,
+                (contact_tolerance, dt, 0.0),
+            );
+            wall_gap(c, planes, x) <= allowance.max(touching)
+        };
+        let not_reaching = |key: ContactKey, gap: f64, rate: f64| {
+            reaches(key, gap, rate).is_none().then_some(false)
+        };
+        let left_out = reaching_conditions(
+            grid,
+            traces,
+            outlines,
+            (x, v, dt),
+            planes,
+            &mut own,
+            &not_reaching,
+        );
+        for c in left_out.into_iter().filter(|c| c.key.0 == 3) {
+            if last_held.iter().any(|held| held.0 == c.key) && within(&c, &own) {
+                let start_gap = wall_gap(&c, planes, x);
+                latent.push((c, start_gap));
+            }
+        }
+        let mut on_outline = vec![false; n];
+        for &q in outlines.iter().flatten() {
+            on_outline[q] = true;
+        }
+        for (index, plane) in planes.iter().enumerate() {
+            for (p, q) in x.iter().enumerate() {
+                if penalty[p] <= 0.0
+                    || on_outline[p]
+                    || !last_held.iter().any(|held| held.0 == (0, p, index))
+                {
+                    continue;
+                }
+                let gap = plane.inward * (q[plane.axis] - plane.at);
+                if reaches(
+                    (0, p, index),
+                    gap,
+                    plane.inward * (v[p][plane.axis] - plane.speed),
+                )
+                .is_some()
+                {
+                    continue;
+                }
+                own.push(Plane {
+                    at: q[plane.axis] + plane.speed * dt,
+                    ..*plane
+                });
+                let c = Contact::at(
+                    ContactPoint {
+                        particle: p,
+                        plane: own.len() - 1,
+                        partner: None,
+                        segment: None,
+                        nodal: None,
+                    },
+                    (0, p, index),
+                );
+                if within(&c, &own) {
+                    latent.push((c, gap));
+                }
             }
         }
     }
@@ -1289,13 +1394,7 @@ pub(crate) fn contact_step(
                         })
                         .sum()
                 } else {
-                    let wall = planes[c.key.2];
-                    c.points
-                        .iter()
-                        .map(|(point, w)| {
-                            w * wall.inward * (x[point.particle][wall.axis] - wall.at)
-                        })
-                        .sum()
+                    wall_gap(c, planes, x)
                 };
                 let allowance = contact_allowance(
                     grid,
