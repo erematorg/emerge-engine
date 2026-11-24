@@ -115,6 +115,44 @@ impl TotalLagrangianConfig {
 mod frame;
 pub use frame::TotalLagrangianFrame;
 
+/// A body's view of a reference grid (`Simulation::reference_offsets`): per
+/// stacked face its particles reach, the face's kind (0 none, 1 an unstable
+/// unknown, 2 a stable unknown, 3 an extension) and an extension's sources
+/// by stacked face and coefficient bits.
+type GridView = Vec<(usize, u8, Vec<(usize, u64)>)>;
+
+/// `GridView` of the particles `ps` (indices into the grid's positions).
+fn grid_view(
+    grid: &crate::spacetime::total_lagrangian::Grid,
+    ps: std::ops::Range<usize>,
+) -> GridView {
+    let mut faces = std::collections::BTreeSet::new();
+    for p in ps {
+        for a in 0..2 {
+            grid.visit_stacked(p, a, |k, _, _| {
+                faces.insert(k);
+            });
+        }
+    }
+    faces
+        .into_iter()
+        .map(|k| {
+            let unknown = grid.slot[k];
+            if unknown != usize::MAX {
+                (k, 1 + u8::from(grid.stable_unknown[unknown]), Vec::new())
+            } else if let Some(list) = &grid.extension[k] {
+                let sources = list
+                    .iter()
+                    .map(|&(u, e)| (grid.stacked_of[u], e.to_bits()))
+                    .collect();
+                (k, 3, sources)
+            } else {
+                (k, 0, Vec::new())
+            }
+        })
+        .collect()
+}
+
 /// The path's state, kept between frames.
 #[cfg_attr(all(test, feature = "experimental"), derive(Clone))]
 pub(crate) struct TotalLagrangianState {
@@ -561,6 +599,144 @@ impl Simulation {
         )
     }
 
+    /// Each body's reference offset, in whole cells (`user_tag` to the
+    /// offset). The grid lives in the reference configuration and knows no
+    /// bodies: two bodies are separate systems only where it keeps them so.
+    /// Through it they meet three ways: an unknown both reach, a face made
+    /// stable by the other's volume (the occupation test's 3 by 3 cells), and
+    /// a degenerate face extended from the other's nearest stable block. A
+    /// body spawned close to another (a block 2 cells above a slab: 108 of
+    /// 644 unknowns shared) was glued to it before any contact. So each body
+    /// in turn, after the first, takes the first integer offset `c`, searched
+    /// by rings `max(|i|, |j|)` from (0, 0), rows then columns, for which the
+    /// grid of the bodies placed so far restricted to each of them is that
+    /// body's own grid (the same reached faces, the same unknowns and
+    /// stability, the same extension sources) and its translated particles
+    /// stay inside the lattice with their support. The deformation `F =
+    /// dx/dX` does not change under `X + c`, and every read of the reference
+    /// is invariant to it (contacts, walls and gravity read the positions in
+    /// space). Adaptation, declared: the reference lattice is shared, and
+    /// removal is a lattice per body (de Vaucorbeil, Nguyen and Hutchinson
+    /// 2020, p. 14: the grid covers only the solid in the reference
+    /// configuration). Where no offset fits in the lattice the build refuses.
+    /// Added in grid coordinates before the units: `q + c` is exact in
+    /// `f32`, so a translated body is bitwise one spawned there.
+    fn reference_offsets(
+        &self,
+        units: &GridUnits,
+        (mass, v0): (&[f64], &[f64]),
+        settings: &ConservingSettings,
+    ) -> std::collections::HashMap<u32, Vec2> {
+        let n = self.particles.len();
+        let mut order: Vec<u32> = Vec::new();
+        for body in &self.total_lagrangian_outlines {
+            if !order.contains(&body.tag) {
+                order.push(body.tag);
+            }
+        }
+        let mut rest: Vec<u32> = self.particles.user_tag[..n]
+            .iter()
+            .copied()
+            .filter(|t| !order.contains(t))
+            .collect();
+        rest.sort_unstable();
+        rest.dedup();
+        order.extend(rest);
+        let mut offsets = std::collections::HashMap::new();
+        if order.len() < 2 {
+            return offsets;
+        }
+        let layout = self.total_lagrangian_layout();
+        let members: Vec<Vec<usize>> = order
+            .iter()
+            .map(|&t| {
+                (0..n)
+                    .filter(|&p| self.particles.user_tag[p] == t)
+                    .collect()
+            })
+            .collect();
+        let place = |c: Vec2, ps: &[usize]| -> Vec<DVec2> {
+            ps.iter()
+                .map(|&p| units.position(self.particles.x[p] + c))
+                .collect()
+        };
+        let own_view = |positions: &[DVec2], ps: &[usize]| -> GridView {
+            let m: Vec<f64> = ps.iter().map(|&p| mass[p]).collect();
+            let v: Vec<f64> = ps.iter().map(|&p| v0[p]).collect();
+            let grid = contact_grid(&layout, positions, (&m, &v), settings);
+            grid_view(&grid, 0..ps.len())
+        };
+        let cells = self.config.grid_res as f32;
+        let inside = |c: Vec2, ps: &[usize]| {
+            ps.iter().all(|&p| {
+                let q = self.particles.x[p] + c;
+                q.x >= 1.5 && q.y >= 1.5 && q.x <= cells - 1.5 && q.y <= cells - 1.5
+            })
+        };
+        let mut placed: Vec<(Vec2, GridView)> = Vec::new();
+        for (b, ps) in members.iter().enumerate() {
+            let mut chosen = None;
+            for r in 0..self.config.grid_res as i32 {
+                for j in -r..=r {
+                    for i in -r..=r {
+                        if chosen.is_some() || i.abs().max(j.abs()) != r {
+                            continue;
+                        }
+                        let c = Vec2::new(i as f32, j as f32);
+                        if c != Vec2::ZERO && !inside(c, ps) {
+                            continue;
+                        }
+                        let candidate = own_view(&place(c, ps), ps);
+                        if b > 0 {
+                            // The combined grid of the bodies placed so far
+                            // and this one, each body's view against its own.
+                            let mut positions = Vec::new();
+                            let (mut m, mut v) = (Vec::new(), Vec::new());
+                            let mut ranges = Vec::new();
+                            for (k, (ck, _)) in placed.iter().enumerate() {
+                                let start = positions.len();
+                                positions.extend(place(*ck, &members[k]));
+                                m.extend(members[k].iter().map(|&p| mass[p]));
+                                v.extend(members[k].iter().map(|&p| v0[p]));
+                                ranges.push(start..positions.len());
+                            }
+                            let start = positions.len();
+                            positions.extend(place(c, ps));
+                            m.extend(ps.iter().map(|&p| mass[p]));
+                            v.extend(ps.iter().map(|&p| v0[p]));
+                            ranges.push(start..positions.len());
+                            let grid = contact_grid(&layout, &positions, (&m, &v), settings);
+                            let apart = ranges.iter().enumerate().all(|(k, range)| {
+                                let own = if k < placed.len() {
+                                    &placed[k].1
+                                } else {
+                                    &candidate
+                                };
+                                grid_view(&grid, range.clone()) == *own
+                            });
+                            if !apart {
+                                continue;
+                            }
+                        }
+                        chosen = Some((c, candidate));
+                    }
+                }
+                if chosen.is_some() {
+                    break;
+                }
+            }
+            let Some((c, own)) = chosen else {
+                panic!(
+                    "the total Lagrangian path cannot keep body {} apart from the others on its reference grid: no whole-cell offset of its reference fits in the lattice (removal: a lattice per body)",
+                    order[b]
+                );
+            };
+            offsets.insert(order[b], c);
+            placed.push((c, own));
+        }
+        offsets
+    }
+
     /// Builds the path's state from the particles as they are now, which
     /// becomes the reference configuration; `settings` are the step's. With
     /// `modal_flight`, a lone body's modes are computed here, at its spawn,
@@ -619,6 +795,17 @@ impl Simulation {
             })
             .collect();
         let mut solids: Vec<Elastic> = (0..n).map(|p| self.total_lagrangian_solid(p)).collect();
+        // Each body's reference placed where the grid keeps it a system of
+        // its own (`reference_offsets`); its particles' positions in space
+        // are unchanged.
+        let offsets = self.reference_offsets(&units, (&mass, &v0), settings);
+        for (p, at) in reference.iter_mut().enumerate().take(n) {
+            if let Some(&c) = offsets.get(&self.particles.user_tag[p])
+                && c != Vec2::ZERO
+            {
+                *at = units.position(self.particles.x[p] + c);
+            }
+        }
         // Each enclosed fluid, holding the area its polygon has in the
         // reference configuration; its mass lumped on the polygon's
         // particles in equal shares. Adaptation, declared: the fluid's
@@ -650,7 +837,7 @@ impl Simulation {
                 .filter(|&p| self.particles.user_tag[p] == body.tag)
                 .collect();
             for &q in points {
-                let at = units.position(q);
+                let at = units.position(q + offsets.get(&body.tag).copied().unwrap_or(Vec2::ZERO));
                 hosts.push(
                     own.iter()
                         .copied()
@@ -742,6 +929,40 @@ impl Simulation {
             exponential_log: Vec::new(),
         };
         state.start_momentum = (0..n).fold(DVec2::ZERO, |sum, p| sum + state.mass[p] * state.v[p]);
+        // A count, test builds only (`EMERGE_PROBE_SHARED_UNKNOWNS`): the grid
+        // unknowns reached by particles of two bodies (two `user_tag`s) in the
+        // reference configuration. Such bodies are one system there, glued
+        // through those unknowns, however far apart in space (answer 79).
+        #[cfg(all(test, feature = "experimental"))]
+        if std::env::var_os("EMERGE_PROBE_SHARED_UNKNOWNS").is_some() {
+            let grid = contact_grid(
+                &self.total_lagrangian_layout(),
+                &state.reference,
+                (&state.mass, &state.v0),
+                settings,
+            );
+            let mut owner: Vec<Option<u32>> = vec![None; grid.len];
+            let mut shared = std::collections::BTreeSet::new();
+            for (p, &tag) in self.particles.user_tag.iter().enumerate().take(n) {
+                for a in 0..2 {
+                    grid.visit(p, a, |k, _, _| match owner[k] {
+                        None => owner[k] = Some(tag),
+                        Some(t) if t != tag => {
+                            shared.insert(k);
+                        }
+                        _ => {}
+                    });
+                }
+            }
+            let tags: std::collections::BTreeSet<u32> =
+                self.particles.user_tag[..n].iter().copied().collect();
+            println!(
+                "shared unknowns: {} of {} reached by two bodies ({} bodies)",
+                shared.len(),
+                grid.len,
+                tags.len()
+            );
+        }
         if modal_flight && state.outlines.len() == 1 {
             let grid = contact_grid(
                 &self.total_lagrangian_layout(),
