@@ -674,6 +674,17 @@ impl Grid {
                     reached.dedup();
                     Some(reached)
                 }
+                Spring::Link(members) => {
+                    let mut reached = Vec::with_capacity(9 * 2 * members.len());
+                    for &r in members {
+                        for a in 0..2 {
+                            self.visit(r, a, |k, _, _| reached.push(k));
+                        }
+                    }
+                    reached.sort_unstable();
+                    reached.dedup();
+                    Some(reached)
+                }
                 Spring::Ground(..) => None,
             })
             .collect()
@@ -756,6 +767,8 @@ impl Grid {
         for spring in springs {
             match spring {
                 &Spring::Ground(p, a, stiffness) => ground(&mut band, p, a, stiffness),
+                // Ordering only (`band_links`): no value.
+                Spring::Link(_) => {}
                 Spring::Couple(members, stiffness, fallback) => {
                     let mut list = Vec::with_capacity(54);
                     for &(r, c) in members {

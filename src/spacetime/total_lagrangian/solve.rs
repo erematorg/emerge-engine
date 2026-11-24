@@ -619,6 +619,13 @@ pub(crate) enum Spring {
     /// (`Grid::approximate_jacobian`): where the band cannot hold every
     /// entry, its ground springs (the third field) stand in, as before.
     Couple(Vec<(usize, DVec2)>, f64, Vec<(usize, usize, f64)>),
+    /// The particles a body-body condition's exact gap depends on
+    /// (`exact_particles`): no value, only the band's ordering, which keeps
+    /// their unknowns together on both axes so the exact Jacobian's entries
+    /// between them lie inside the band (measured: a block landing on flat
+    /// soil, its contacts' directions axis-aligned, put 130 of a frame's
+    /// exact factors outside the band and back on the approximate one).
+    Link(Vec<usize>),
 }
 
 /// Two springs are the same factor's springs when they hold the same
@@ -633,6 +640,7 @@ impl PartialEq for Spring {
             (Self::Couple(m, k, _), Self::Couple(n, l, _)) => {
                 k == l && m.len() == n.len() && m.iter().zip(n).all(|(x, y)| x.0 == y.0)
             }
+            (Self::Link(m), Self::Link(n)) => m == n,
             _ => false,
         }
     }
@@ -1243,6 +1251,13 @@ pub(crate) fn solve(
         .flat_map(|c| -> Vec<Spring> {
             let (k, k_t) = (contact_penalty(c, penalty), k_t_of(c));
             let frictional = friction.frictional(c, planes);
+            // A condition between two bodies (a segment or a partner): its
+            // exact gap's particles kept together in the band's ordering.
+            let between = c
+                .points
+                .iter()
+                .any(|(p, _)| p.segment.is_some() || p.partner.is_some());
+            let link = between.then(|| Spring::Link(super::contact::exact_particles(c)));
             c.points
                 .iter()
                 .flat_map(|&(point, weight)| -> Vec<Spring> {
@@ -1300,6 +1315,7 @@ pub(crate) fn solve(
                         }
                     }
                 })
+                .chain(link)
                 .collect()
         })
         .collect();

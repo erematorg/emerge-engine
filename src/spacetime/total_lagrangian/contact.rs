@@ -293,6 +293,28 @@ pub(crate) struct Share {
     pub(crate) point: ContactPoint,
 }
 
+/// The particles a contact's exact gap depends on, sorted, each once: per
+/// point (`point_geometry`), the point, its partner, its segment's two ends
+/// and, with a nodal normal, its two outline neighbours. The gap is the
+/// points' weighted sum, so its push's tangent `k grad g grad g^T` couples
+/// every one of them with every other.
+pub(crate) fn exact_particles(c: &Contact) -> Vec<usize> {
+    let mut members: Vec<usize> = Vec::with_capacity(5 * c.points.len());
+    for (point, _) in &c.points {
+        members.push(point.particle);
+        members.extend(point.partner);
+        if let Some((first, second)) = point.segment {
+            members.extend([first, second]);
+        }
+        if let Some((previous, next)) = point.nodal {
+            members.extend([previous, next]);
+        }
+    }
+    members.sort_unstable();
+    members.dedup();
+    members
+}
+
 /// A contact's gap, the weighted mean of its points' (`point_geometry`),
 /// and each point's share.
 pub(crate) fn contact_geometry(
