@@ -1027,6 +1027,16 @@ fn probe_window_evaluations() {
 /// bits) and the frame's energy, folded over the frames: two runs that agree
 /// bit for bit print the same number.
 fn fold_frame(hash: &mut u64, sim: &Simulation) {
+    // The frame's observables and the controller's decisions, one line a
+    // frame: two runs' lines compared show which observables moved and on
+    // which frames a try was kept or refused differently (a lever of the
+    // tolerance class is judged by both).
+    if let Some(f) = sim.total_lagrangian_frame() {
+        println!(
+            "  frame: kept {} refused {} newton {} energy {:.12e} heat {:.12e} balance {:+.3e} kinetic {:.12e}",
+            f.steps, f.rejected, f.newton, f.energy, f.heat, f.balance, f.parts[0]
+        );
+    }
     let mut mix = |bits: u64| {
         *hash ^= bits;
         *hash = hash.wrapping_mul(0x0000_0100_0000_01b3);
@@ -1053,7 +1063,14 @@ fn probe_state_fingerprints() {
     let basis = 0xcbf2_9ce4_8422_2325u64;
     let mut hash = basis;
     let mut evaluations = 0u64;
-    let mut sim = window_drop(1e-2);
+    // `EMERGE_PROBE_DROP_TOLERANCE`: the drop's tolerance (1e-2), for a
+    // tight reference of the same scene.
+    let mut sim = window_drop(
+        std::env::var("EMERGE_PROBE_DROP_TOLERANCE")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(1e-2),
+    );
     for _ in 0..30 {
         sim.step();
         evaluations += sim

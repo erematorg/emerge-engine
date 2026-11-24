@@ -92,6 +92,9 @@ fn probe_impact_anatomy() {
         let _ = hooks::take_band_builds();
         let _ = hooks::take_exact_gaps();
         let _ = hooks::take_exact_factors();
+        let _ = hooks::take_band_reads();
+        let _ = hooks::take_response_use();
+        let _ = hooks::take_exact_misses();
         let clock = std::time::Instant::now();
         sim.step();
         let wall = clock.elapsed().as_secs_f64();
@@ -134,6 +137,22 @@ fn probe_impact_anatomy() {
             if built + fallen > 0 {
                 println!("  impact frame {n} exact factors: {built} built, {fallen} fell back");
             }
+            let (fresh, evicted) = hooks::take_exact_misses();
+            if fresh + evicted > 0 {
+                println!(
+                    "  impact frame {n} exact cache misses: {fresh} systems never seen, {evicted} seen before but evicted"
+                );
+            }
+            let (solved, read_by_newton) = hooks::take_response_use();
+            println!(
+                "  impact frame {n} responses solved {solved}, read by a multipliers' Newton step {read_by_newton}"
+            );
+            let (solves, read, unread_builds) = hooks::take_band_reads();
+            if solves > 0 {
+                println!(
+                    "  impact frame {n} approximate band: {solves} solves, {read} read its values, {unread_builds} builds never read"
+                );
+            }
             let (compared, unassembled, gap) = hooks::take_exact_gaps();
             if compared + unassembled > 0 {
                 println!(
@@ -161,7 +180,7 @@ fn probe_impact_anatomy() {
                 t.factorizations
             );
             println!(
-                "  impact frame {n}: tries {} contacts {} kinetic {:.6e} J/m heat {:.6e} J/m relaxation heat {:.3e} balance {:+.3e}",
+                "  impact frame {n}: tries {} contacts {} kinetic {:.16e} J/m heat {:.16e} J/m relaxation heat {:.16e} balance {:+.16e}",
                 f.steps + f.rejected,
                 f.contacts,
                 f.parts[0],
@@ -171,6 +190,12 @@ fn probe_impact_anatomy() {
             );
         }
         if n == last {
+            let (gap, compared) = hooks::take_collapse();
+            if compared > 0 {
+                println!(
+                    "collapse check: {compared} directions compared, largest relative gap {gap:.3e}"
+                );
+            }
             println!(
                 "R1: responses over frames 92-110 {:.1} ms, {:.1} ms in kept tries ({:.0} % in tries no kept one carries), frames {:.1} ms",
                 1e3 * responses_all,
@@ -182,6 +207,19 @@ fn probe_impact_anatomy() {
                 "summary: tries over frames 92-110 {impact_tries}, kinetic at frame {n} {:.4} J/m, heat {:.6e} J/m, balance {:+.3e} J/m, rest frames {}, rest entry losses so far counted in balance",
                 f.parts[0], f.heat, f.balance, f.modal_rest_frames
             );
+            // The same at full precision (shortest round-trip form): the
+            // identity check of a bit-identical lever.
+            let p = sim.particles();
+            let mut hash = 0xcbf2_9ce4_8422_2325u64;
+            for (x, v) in p.x.iter().zip(&p.v) {
+                for value in [x.x, x.y, v.x, v.y] {
+                    hash = (hash ^ u64::from(value.to_bits())).wrapping_mul(0x0100_0000_01b3);
+                }
+            }
+            println!(
+                "bits: kinetic {:?} heat {:?} balance {:?} state {hash:016x}",
+                f.parts[0], f.heat, f.balance
+            );
         }
         if !recorded {
             continue;
@@ -190,6 +228,14 @@ fn probe_impact_anatomy() {
         // error, refused unconverged).
         let mut table = [[0u32; 3]; 4];
         let mut rows_over = 0u32;
+        // The refused tries' rows' energy split (`hooks::set_rows_split`):
+        // summed over the refusals, and the refusals the held-through rows
+        // alone would refuse (their part over a quarter of the goal).
+        let (mut through, mut released, mut stuck, mut admitted, mut predicted) =
+            (0.0f64, 0.0f64, 0.0f64, 0.0f64, 0.0f64);
+        let mut non_reaching = 0u32;
+        // Refusals in which each class alone is over a quarter of the goal.
+        let mut over = [0u32; 4];
         for t in &tries {
             let order = (t[4].max(0.0) as usize).min(3);
             let outcome = if t[8].is_nan() {
@@ -201,7 +247,25 @@ fn probe_impact_anatomy() {
             if outcome == 1 && t[2] > 0.25 {
                 rows_over += 1;
             }
+            // Non-reaching refusals only: in a reaching pair the rows' part
+            // decides nothing (`step_control`'s reaching branch).
+            if outcome == 1 && t[7] == 0.0 {
+                through += t[9];
+                released += t[10];
+                stuck += t[11];
+                admitted += t[12];
+                predicted += t[13];
+                non_reaching += 1;
+                for (k, part) in t[9..13].iter().enumerate() {
+                    if *part > 0.25 {
+                        over[k] += 1;
+                    }
+                }
+            }
         }
+        println!(
+            "frame {n} rows split over the non-reaching refusals ({non_reaching}; sums of / goal^2): held through {through:.3e} (4 K_rows {predicted:.3e}), released {released:.3e}, not held at the start with start gap <= 0 {stuck:.3e}, with start gap > 0 {admitted:.3e}; refusals each alone exceeds a quarter in [through, released, gap <= 0, gap > 0]: {over:?}"
+        );
         println!(
             "frame {n}: {} tries, kept {} refused {} | by order [kept, refused, unconverged]: 0 {:?} 1 {:?} 2 {:?} other {:?} | refused with rows / goal^2 > 1/4: {rows_over} | contacts {} | kinetic {:.3e} J/m",
             tries.len(),

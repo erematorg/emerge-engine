@@ -130,7 +130,7 @@ pub(crate) struct Grid {
     /// the grid stays on the reference configuration, so the matrix does
     /// not change while the masses do not. Shared by the grid's clones (the
     /// controller's tries), which are the same grid.
-    pub(crate) mass_matrix: std::sync::Arc<std::sync::Mutex<Option<MassMatrix>>>,
+    pub(crate) mass_matrix: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<MassMatrix>>>>,
     /// The band's empty form, the point count and the body-body couplings'
     /// unknowns it was built for (`Grid::empty_band`), shared by the grid's
     /// clones.
@@ -437,8 +437,16 @@ impl Grid {
     /// it again. Only the summation order differs from the pass: its
     /// round-off, not its value.
     pub(crate) fn consistent_mass_times(&self, y: &[f64], mass: &[f64]) -> Vec<f64> {
-        let mut kept = self.mass_matrix.lock().expect("the mass matrix's lock");
-        if kept.as_ref().is_none_or(|m| m.mass != mass) {
+        // The kept matrix taken under the lock and read outside it: the
+        // products of tries and responses solved side by side run at once
+        // (the lock held through the product made them run one at a time).
+        let kept = self
+            .mass_matrix
+            .lock()
+            .expect("the mass matrix's lock")
+            .clone()
+            .filter(|m| m.mass == mass);
+        let matrix = kept.unwrap_or_else(|| {
             let mut entries: Vec<(usize, usize, f64)> = Vec::new();
             for (p, &mp) in mass.iter().enumerate() {
                 for a in 0..2 {
@@ -473,9 +481,10 @@ impl Grid {
                 }
             }
             matrix.start.push(matrix.value.len());
-            *kept = Some(matrix);
-        }
-        let matrix = kept.as_ref().expect("assembled above");
+            let matrix = std::sync::Arc::new(matrix);
+            *self.mass_matrix.lock().expect("the mass matrix's lock") = Some(matrix.clone());
+            matrix
+        });
         (0..self.len)
             .map(|k| {
                 let (a, b) = (matrix.start[k], matrix.start[k + 1]);
@@ -638,6 +647,38 @@ impl Grid {
         out
     }
 
+    /// The approximate band's empty form for `particles` points and held
+    /// `springs`: its ordering and width, without its values (`empty_band`).
+    /// The exact Jacobian's factor takes the same ordering and width, and
+    /// reads them here without assembling the approximate values.
+    pub(crate) fn band_structure(&self, particles: usize, springs: &[Spring]) -> Band {
+        self.empty_band(particles, &self.band_links(springs))
+    }
+
+    /// The unknowns each body-body coupling of `springs` reaches: the
+    /// band's ordering keeps each group together (`build_empty_band`).
+    fn band_links(&self, springs: &[Spring]) -> Vec<Vec<usize>> {
+        springs
+            .iter()
+            .filter_map(|spring| match spring {
+                Spring::Couple(members, ..) => {
+                    let mut reached = Vec::with_capacity(54);
+                    for &(r, c) in members {
+                        for a in 0..2 {
+                            if c[a] != 0.0 {
+                                self.visit(r, a, |k, _, _| reached.push(k));
+                            }
+                        }
+                    }
+                    reached.sort_unstable();
+                    reached.dedup();
+                    Some(reached)
+                }
+                Spring::Ground(..) => None,
+            })
+            .collect()
+    }
+
     /// `inertia M_eps + K` plus the held particles' penalties (`springs`:
     /// particle, lattice, stiffness; `inertia` is the midpoint's `2 /
     /// dt^2`), `K` the stiffness of the solid's linear elasticity (`sigma =
@@ -656,28 +697,7 @@ impl Grid {
     ) -> Band {
         #[cfg(all(test, feature = "experimental"))]
         let clock = std::time::Instant::now();
-        // The unknowns each body-body coupling reaches: the band's ordering
-        // keeps each group together (`build_empty_band`).
-        let links: Vec<Vec<usize>> = springs
-            .iter()
-            .filter_map(|spring| match spring {
-                Spring::Couple(members, ..) => {
-                    let mut reached = Vec::with_capacity(54);
-                    for &(r, c) in members {
-                        for a in 0..2 {
-                            if c[a] != 0.0 {
-                                self.visit(r, a, |k, _, _| reached.push(k));
-                            }
-                        }
-                    }
-                    reached.sort_unstable();
-                    reached.dedup();
-                    Some(reached)
-                }
-                Spring::Ground(..) => None,
-            })
-            .collect();
-        let mut band = self.empty_band(mass.len(), &links);
+        let mut band = self.band_structure(mass.len(), springs);
         #[cfg(all(test, feature = "experimental"))]
         let ordered = clock.elapsed().as_secs_f64();
         let inert = |k: usize| self.massless().is_some_and(|none| none[k]);

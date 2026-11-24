@@ -35,6 +35,8 @@ pub(crate) fn newton_on_multipliers(
 ) -> bool {
     let responses = &solution.responses;
     let count = responses.len();
+    #[cfg(all(test, feature = "experimental"))]
+    super::hooks::add_responses_read(count);
     if count == 0 {
         return false;
     }

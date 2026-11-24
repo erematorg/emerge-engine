@@ -1379,6 +1379,53 @@ pub(super) fn record_exact_factor(built: bool) {
     }
 }
 
+/// The approximate band's use per solve (`solve`): solves, those that
+/// read its values (the linear start or the fallback preconditioner), and
+/// the band builds made by solves that never read them.
+static BAND_READS: std::sync::Mutex<(u64, u64, u64)> = std::sync::Mutex::new((0, 0, 0));
+
+pub(super) fn record_band_read(built: bool, read: bool) {
+    // `EMERGE_PROBE_BAND_READS`: each solve that read the band's values
+    // printed, for a whole test run to count them.
+    static PRINT: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    if read && *PRINT.get_or_init(|| std::env::var_os("EMERGE_PROBE_BAND_READS").is_some()) {
+        println!("APPROXIMATE BAND READ");
+    }
+    let mut b = BAND_READS.lock().expect("band reads lock");
+    b.0 += 1;
+    if read {
+        b.1 += 1;
+    } else if built {
+        b.2 += 1;
+    }
+}
+
+pub(crate) fn take_band_reads() -> (u64, u64, u64) {
+    std::mem::take(&mut *BAND_READS.lock().expect("band reads lock"))
+}
+
+/// The exact factor's cache misses (`solve`): systems never seen in the
+/// run, and systems seen before but no longer kept. Keys are the
+/// coefficient's bits and the springs' debug form (test builds only).
+static EXACT_MISSES: std::sync::Mutex<(u64, u64)> = std::sync::Mutex::new((0, 0));
+static EXACT_SEEN: std::sync::Mutex<Option<std::collections::HashSet<String>>> =
+    std::sync::Mutex::new(None);
+
+pub(super) fn record_exact_miss(key: String) {
+    let mut seen = EXACT_SEEN.lock().expect("exact seen lock");
+    let fresh = seen.get_or_insert_with(Default::default).insert(key);
+    let mut m = EXACT_MISSES.lock().expect("exact misses lock");
+    if fresh {
+        m.0 += 1;
+    } else {
+        m.1 += 1;
+    }
+}
+
+pub(crate) fn take_exact_misses() -> (u64, u64) {
+    std::mem::take(&mut *EXACT_MISSES.lock().expect("exact misses lock"))
+}
+
 pub(crate) fn take_exact_factors() -> (u64, u64) {
     std::mem::take(&mut *EXACT_FACTORS.lock().expect("exact factors lock"))
 }
@@ -1414,6 +1461,22 @@ pub(super) fn count_responses(all: f64, kept: f64) {
     sums.1 += kept;
 }
 
+/// The contact responses solved and those a multipliers' Newton step read
+/// (`solve`, `newton_on_multipliers`), since the last take.
+static RESPONSE_USE: std::sync::Mutex<(u64, u64)> = std::sync::Mutex::new((0, 0));
+
+pub(super) fn add_responses_solved(count: usize) {
+    RESPONSE_USE.lock().expect("response use lock").0 += count as u64;
+}
+
+pub(super) fn add_responses_read(count: usize) {
+    RESPONSE_USE.lock().expect("response use lock").1 += count as u64;
+}
+
+pub(crate) fn take_response_use() -> (u64, u64) {
+    std::mem::take(&mut *RESPONSE_USE.lock().expect("response use lock"))
+}
+
 pub(crate) fn take_responses() -> (f64, f64) {
     std::mem::take(&mut *RESPONSES.lock().expect("responses lock"))
 }
@@ -1422,21 +1485,38 @@ pub(crate) fn take_responses() -> (f64, f64) {
 /// error / goal, rows / goal^2, rest / (divisor^2 goal^2), order, unclamped
 /// deadbeat ratio, held, reaching, outcome]` (outcome 0 kept, 1 refused on
 /// its error, 2 refused unconverged; set by `add_try_class`).
-static ANATOMY: std::sync::Mutex<Option<Vec<[f64; 9]>>> = std::sync::Mutex::new(None);
+static ANATOMY: std::sync::Mutex<Option<Vec<[f64; 14]>>> = std::sync::Mutex::new(None);
+
+thread_local! {
+    /// The last pair's rows' energy split (`held_rows_energy`): the rows
+    /// held at the start and at both tries' ends, the others, and four times
+    /// the held-through rows' start kinetic energy (the order-0 prediction
+    /// `E_rows = 4 K_rows(n)` for rows the hold reverses each piece).
+    static ROWS_SPLIT: std::cell::Cell<[f64; 5]> = const { std::cell::Cell::new([0.0; 5]) };
+}
+
+pub(super) fn set_rows_split(split: [f64; 5]) {
+    ROWS_SPLIT.with(|s| s.set(split));
+}
+
+pub(super) fn take_rows_split() -> [f64; 5] {
+    ROWS_SPLIT.with(|s| s.replace([0.0; 5]))
+}
 
 pub(crate) fn set_anatomy(on: bool) {
     *ANATOMY.lock().expect("anatomy lock") = on.then(Vec::new);
 }
 
-pub(super) fn anatomy_try(fields: [f64; 8]) {
+pub(super) fn anatomy_try(fields: [f64; 13]) {
     if let Some(records) = ANATOMY.lock().expect("anatomy lock").as_mut() {
-        let mut row = [f64::NAN; 9];
-        row[..8].copy_from_slice(&fields);
+        let mut row = [f64::NAN; 14];
+        row[..8].copy_from_slice(&fields[..8]);
+        row[9..].copy_from_slice(&fields[8..]);
         records.push(row);
     }
 }
 
-pub(crate) fn take_anatomy() -> Vec<[f64; 9]> {
+pub(crate) fn take_anatomy() -> Vec<[f64; 14]> {
     ANATOMY
         .lock()
         .expect("anatomy lock")
@@ -1638,4 +1718,23 @@ pub(crate) fn take_band_counts() -> (usize, usize, usize) {
         BAND_WIDEST.swap(0, Relaxed),
         BAND_LIFTED.swap(0, Relaxed),
     )
+}
+
+/// The collapsed branch tangents against their per-branch form
+/// (`EMERGE_PROBE_COLLAPSE_CHECK`): the largest relative gap and the count.
+static COLLAPSE: std::sync::Mutex<(f64, u64)> = std::sync::Mutex::new((0.0, 0));
+
+pub(super) fn collapse_check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("EMERGE_PROBE_COLLAPSE_CHECK").is_some())
+}
+
+pub(super) fn record_collapse_gap(gap: f64) {
+    let mut c = COLLAPSE.lock().expect("collapse lock");
+    c.0 = c.0.max(gap);
+    c.1 += 1;
+}
+
+pub(crate) fn take_collapse() -> (f64, u64) {
+    std::mem::take(&mut *COLLAPSE.lock().expect("collapse lock"))
 }

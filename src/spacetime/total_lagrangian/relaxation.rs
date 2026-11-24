@@ -290,6 +290,10 @@ impl Relaxation {
         let z = dc * 0.5;
         let norm2 = colon(z, z);
         let mid = 0.5 * (c0 + c1);
+        // The part law's derivatives at the midpoint, formed once for every
+        // branch (`CorotatedAt`: the same expressions as
+        // `corotated_second_pk_tangent`, so the same bits).
+        let at_mid = CorotatedAt::new(mid);
         // A part's stresses at both ends and at the midpoint, and its
         // increment, are the same for every branch on that part: formed once
         // per part, the same expressions on the same inputs, so the sum is
@@ -320,7 +324,7 @@ impl Relaxation {
                 if let Some(update) = branch_update::active() {
                     return branch_update::stress(b, (s0, s1), (c0, c1, dt), (l, m), update);
                 }
-                branch_step_stress(b, (s0, s1, ds), (mid, z, norm2), dt, (l, m))
+                branch_step_stress(b, (s0, s1, ds), (&at_mid, z, norm2), dt, (l, m))
             })
             .fold(DMat2::ZERO, |sum, s| sum + s)
     }
@@ -333,7 +337,9 @@ impl Relaxation {
     /// Valid for branches whose `(mu_b, eta_b)` do not depend on the state:
     /// `h`, `phi1`, `phi2`, the decay and the lag are then constant in
     /// `C_{n+1}`; a strain- or temperature-dependent record would add terms
-    /// in `dh/dC`.
+    /// in `dh/dC`. `at_mid` is `CorotatedAt::new` of the midpoint `C_m =
+    /// (C_n + C_{n+1}) / 2`, formed by the caller and shared with the law's
+    /// own tangent there (`Elastic::step_stress_tangents`).
     pub(crate) fn step_stress_tangents<const N: usize>(
         &self,
         c0: DMat2,
@@ -341,11 +347,11 @@ impl Relaxation {
         dt: f64,
         moduli: (f64, f64),
         dcs: [DMat2; N],
+        at_mid: &CorotatedAt,
     ) -> [DMat2; N] {
         let dc = c1 - c0;
         let z = dc * 0.5;
         let norm2 = colon(z, z);
-        let mid = 0.5 * (c0 + c1);
         let (lambda, mu) = moduli;
         let on = |part: usize| {
             self.branches[..self.count]
@@ -353,7 +359,7 @@ impl Relaxation {
                 .any(|b| b[part].is_some())
         };
         let parts = [(0.0, mu), (lambda, 0.0)];
-        let (at_mid, at_end) = (CorotatedAt::new(mid), CorotatedAt::new(c1));
+        let at_end = CorotatedAt::new(c1);
         let formed = |(l, m): (f64, f64)| {
             (
                 corotated_second_pk(c0, l, m),
@@ -366,22 +372,64 @@ impl Relaxation {
             on(0).then(|| formed(parts[0])),
             on(1).then(|| formed(parts[1])),
         ];
-        let mut out = [DMat2::ZERO; N];
+        // Each part's branches summed into `BranchSums`, then the part's
+        // derivative formed once from the sums (`collapsed_step_stress_tangents`).
+        let guarded = 4.0 * norm2 <= 1e-28;
+        let mut sums: [Option<BranchSums>; 2] = [None, None];
         for (b, k) in self.branches[..self.count]
             .iter()
             .flat_map(|pair| (0..2).filter_map(move |k| pair[k].as_ref().map(|b| (b, k))))
         {
-            let (s0, s1, ds, s1_along) = formed[k].expect("formed for each part a branch is on");
-            let terms = branch_step_stress_tangents(
-                b,
-                (s0, s1, ds, &s1_along),
-                (z, norm2, &at_mid),
-                dt,
-                parts[k],
-                dcs,
-            );
-            for (o, t) in out.iter_mut().zip(terms) {
-                *o += t;
+            let (s0, s1, ds, _) = formed[k].expect("formed for each part a branch is on");
+            let one = branch_sums(b, (s0, s1, ds), dt, guarded);
+            sums[k] = Some(sums[k].map_or(one, |sum| sum.add(one)));
+        }
+        let mut out = [DMat2::ZERO; N];
+        for k in 0..2 {
+            if let (Some(sum), Some((_, _, _, s1_along))) = (sums[k], &formed[k]) {
+                let terms = collapsed_step_stress_tangents(
+                    sum,
+                    s1_along,
+                    (z, norm2, at_mid),
+                    parts[k],
+                    dcs,
+                    guarded,
+                );
+                for (o, t) in out.iter_mut().zip(terms) {
+                    *o += t;
+                }
+            }
+        }
+        // The per-branch form it collapses, compared when asked: the gap
+        // relative to the sum of the branches' own sizes (branches of one
+        // part may cancel).
+        #[cfg(all(test, feature = "experimental"))]
+        if hooks::collapse_check() {
+            let mut old = [DMat2::ZERO; N];
+            let mut size = [0.0f64; N];
+            for (b, k) in self.branches[..self.count]
+                .iter()
+                .flat_map(|pair| (0..2).filter_map(move |k| pair[k].as_ref().map(|b| (b, k))))
+            {
+                let (s0, s1, ds, s1_along) =
+                    formed[k].expect("formed for each part a branch is on");
+                let terms = branch_step_stress_tangents(
+                    b,
+                    (s0, s1, ds, &s1_along),
+                    (z, norm2, at_mid),
+                    dt,
+                    parts[k],
+                    dcs,
+                );
+                for i in 0..N {
+                    old[i] += terms[i];
+                    size[i] += largest_entry(terms[i]);
+                }
+            }
+            for i in 0..N {
+                hooks::record_collapse_gap(
+                    largest_entry(out[i] - old[i]) / size[i].max(f64::MIN_POSITIVE),
+                );
             }
         }
         out
@@ -432,7 +480,11 @@ impl Relaxation {
                     b.strain = end;
                     continue;
                 }
-                let (end, made) = exponential_step(b, (s0, s1), dt);
+                let (end, made) = exponential_step(
+                    b,
+                    (s0, s1),
+                    &step_constants(dt * b.branch.modulus / b.branch.viscosity),
+                );
                 heat += made;
                 b.strain = end;
             }
@@ -496,18 +548,19 @@ fn step_constants(h: f64) -> StepConstants {
     }
     const SLOTS: usize = 8;
     thread_local! {
-        static KEPT: std::cell::RefCell<(usize, [Option<StepConstants>; SLOTS])> =
-            const { std::cell::RefCell::new((0, [None; SLOTS])) };
+        static KEPT: std::cell::RefCell<(usize, [Option<StepConstants>; SLOTS], usize)> =
+            const { std::cell::RefCell::new((0, [None; SLOTS], 0)) };
     }
     KEPT.with(|kept| {
         let mut kept = kept.borrow_mut();
-        if let Some(found) = kept
-            .1
-            .iter()
-            .flatten()
-            .find(|c| c.h.to_bits() == h.to_bits())
-        {
-            return *found;
+        // From the slot after the last one found: the branches ask in the
+        // same cycle every call, so the next one asked is usually there.
+        let from = kept.2;
+        for i in (0..SLOTS).map(|i| (from + i) % SLOTS) {
+            if let Some(found) = kept.1[i].filter(|c| c.h.to_bits() == h.to_bits()) {
+                kept.2 = (i + 1) % SLOTS;
+                return found;
+            }
         }
         let made = StepConstants::new(h);
         let slot = kept.0;
@@ -527,15 +580,15 @@ fn step_constants(h: f64) -> StepConstants {
 /// `e(s) = (E_n - E*_n) e^(-s) + (E*_n+1 - E*_n) expm1(-s) / h`, in closed
 /// form above `h = 0.1` and by 6-point Gauss-Legendre below (no
 /// cancellation).
-fn exponential_step(b: &BranchState, (s0, s1): (DMat2, DMat2), dt: f64) -> (DMat2, f64) {
-    let Branch {
-        modulus: mu,
-        viscosity: eta,
-    } = b.branch;
-    let h = dt * mu / eta;
+fn exponential_step(
+    b: &BranchState,
+    (s0, s1): (DMat2, DMat2),
+    constants: &StepConstants,
+) -> (DMat2, f64) {
+    let mu = b.branch.modulus;
+    let h = constants.h;
     let (target0, target1) = (s0 * mu.recip(), s1 * mu.recip());
     let e0 = b.strain;
-    let constants = step_constants(h);
     let decay = constants.decay;
     let rise = target1 - target0;
     // `1 - (1 - e^-h) / h`, the lag behind a moving target.
@@ -610,29 +663,153 @@ fn ups_change(s: DMat2, (e1, e2): (DMat2, DMat2), mu: f64) -> f64 {
 }
 
 /// One branch's step stress (the module's header): the force at `Q_bar`
-/// at the midpoint `mid`, projected along `z` (`norm2 = |z|^2`) so that `Z :
-/// S` is `Ups`'s change over the step plus the exponential step's heat.
+/// at the midpoint (`at_mid`, the part law's derivatives there), projected
+/// along `z` (`norm2 = |z|^2`) so that `Z : S` is `Ups`'s change over the
+/// step plus the exponential step's heat.
 fn branch_step_stress(
     b: &BranchState,
     (s0, s1, ds): (DMat2, DMat2, DMat2),
-    (mid, z, norm2): (DMat2, DMat2, f64),
+    (at_mid, z, norm2): (&CorotatedAt, DMat2, f64),
     dt: f64,
     (l, m): (f64, f64),
 ) -> DMat2 {
     let mu_b = b.branch.modulus;
-    let (phi1, phi2) = step_constants(dt * mu_b / b.branch.viscosity).weights;
+    let constants = step_constants(dt * mu_b / b.branch.viscosity);
+    let (phi1, phi2) = constants.weights;
     let q_bar = (s0 - b.strain * mu_b) * phi1 + (s1 - s0) * phi2;
-    let s_neq = corotated_second_pk_tangent(mid, q_bar, l, m) * mu_b.recip();
+    let s_neq = at_mid.tangent(q_bar, l, m) * mu_b.recip();
     if 4.0 * norm2 <= 1e-28 {
         return s_neq;
     }
-    let (e1, heat) = exponential_step(b, (s0, s1), dt);
+    let (e1, heat) = exponential_step(b, (s0, s1), &constants);
     // `Ups(C_n+1, E_n+1) - Ups(C_n, E_n+1)` from the increment, plus
     // `Ups(C_n, E_n+1) - Ups(C_n, E_n)`, plus the heat.
     let work = colon(ds, s0 + s1 - e1 * (2.0 * mu_b)) / (4.0 * mu_b)
         + ups_change(s0, (b.strain, e1), mu_b)
         + heat;
     s_neq + z * ((work - colon(s_neq, z)) / norm2)
+}
+
+/// One part's branches summed: `q = sum Q_bar_b / mu_b`, `p = sum phi2_b /
+/// mu_b`, `work = sum work_b` and `gradient = sum W_b` (each branch's
+/// `work'` gradient, `branch_step_stress_tangents`). Every per-branch term
+/// of that function's derivative enters through these four, linearly: `T =
+/// CorotatedAt::tangent` is linear in its argument and `second_along` in
+/// `x`, and the projection's `k`, `k'` are linear in the numerators with
+/// coefficients the branches share (`z`, `|z|^2`). So the part's derivative
+/// is the per-branch sum's, formed once (`collapsed_step_stress_tangents`):
+/// the same expression summed in another order, equal to round-off (this
+/// engine's rearrangement, declared; checked against the per-branch form).
+#[derive(Clone, Copy)]
+struct BranchSums {
+    q: DMat2,
+    p: f64,
+    work: f64,
+    gradient: DMat2,
+}
+
+impl BranchSums {
+    fn add(self, other: Self) -> Self {
+        Self {
+            q: self.q + other.q,
+            p: self.p + other.p,
+            work: self.work + other.work,
+            gradient: self.gradient + other.gradient,
+        }
+    }
+}
+
+/// One branch's share of `BranchSums`; below the quotient's guard only `q`
+/// and `p` (the projection is not formed there).
+fn branch_sums(
+    b: &BranchState,
+    (s0, s1, ds): (DMat2, DMat2, DMat2),
+    dt: f64,
+    guarded: bool,
+) -> BranchSums {
+    let mu_b = b.branch.modulus;
+    let h = dt * mu_b / b.branch.viscosity;
+    let constants = step_constants(h);
+    let (phi1, phi2) = constants.weights;
+    let q_bar = (s0 - b.strain * mu_b) * phi1 + (s1 - s0) * phi2;
+    let (q, p) = (q_bar * mu_b.recip(), phi2 * mu_b.recip());
+    if guarded {
+        return BranchSums {
+            q,
+            p,
+            work: 0.0,
+            gradient: DMat2::ZERO,
+        };
+    }
+    let (e1, heat) = exponential_step(b, (s0, s1), &constants);
+    let work = colon(ds, s0 + s1 - e1 * (2.0 * mu_b)) / (4.0 * mu_b)
+        + ups_change(s0, (b.strain, e1), mu_b)
+        + heat;
+    let (decay, lag) = (constants.decay, constants.lag);
+    let rise = (s1 - s0) * mu_b.recip();
+    let e00 = b.strain - s0 * mu_b.recip();
+    let heat_gradient = if h > 0.1 {
+        let v = rise * h.recip();
+        let u = e00 + v;
+        (u * (1.0 - decay * decay) - (v + u) * (2.0 * (1.0 - decay)) + v * (2.0 * h)) * (0.5 / h)
+    } else {
+        constants
+            .gauss
+            .iter()
+            .zip(GAUSS_WEIGHTS)
+            .fold(DMat2::ZERO, |sum, (&(decay_s, f), w)| {
+                let e = e00 * decay_s + rise * f;
+                sum + e * (w * f)
+            })
+            * (0.5 * h)
+    };
+    let ups_gradient =
+        -(s0 * 2.0 - (b.strain + e1) * mu_b + (b.strain - e1) * mu_b) * (lag / (4.0 * mu_b));
+    let gradient = (s0 + s1 - e1 * (2.0 * mu_b) + ds - ds * (2.0 * lag)) * (4.0 * mu_b).recip()
+        + ups_gradient
+        + heat_gradient;
+    BranchSums {
+        q,
+        p,
+        work,
+        gradient,
+    }
+}
+
+/// A part's branches' derivative along each of `dcs` from their sums
+/// (`BranchSums`): `branch_step_stress_tangents`' expressions with `Q_bar /
+/// mu_b`, `phi2 / mu_b`, `work` and its gradient replaced by the sums.
+fn collapsed_step_stress_tangents<const N: usize>(
+    sum: BranchSums,
+    s1_along: &[DMat2; N],
+    (z, norm2, at_mid): (DMat2, f64, &CorotatedAt),
+    (l, m): (f64, f64),
+    dcs: [DMat2; N],
+    guarded: bool,
+) -> [DMat2; N] {
+    let second = at_mid.second_along(dcs.map(|a| a * 0.5), sum.q, l, m);
+    let dsn: [DMat2; N] =
+        std::array::from_fn(|i| at_mid.tangent(s1_along[i], l, m) * sum.p + second[i]);
+    if guarded {
+        return dsn;
+    }
+    let s_neq = at_mid.tangent(sum.q, l, m);
+    let numerator = sum.work - colon(s_neq, z);
+    let k = numerator / norm2;
+    std::array::from_fn(|i| {
+        let work_p = colon(sum.gradient, s1_along[i]);
+        let zp = dcs[i] * 0.5;
+        let norm2_p = 2.0 * colon(z, zp);
+        let numerator_p = work_p - colon(dsn[i], z) - colon(s_neq, zp);
+        let k_p = (numerator_p * norm2 - numerator * norm2_p) / (norm2 * norm2);
+        dsn[i] + zp * k + z * k_p
+    })
+}
+
+/// The largest entry's size.
+#[cfg(all(test, feature = "experimental"))]
+fn largest_entry(a: DMat2) -> f64 {
+    a.to_cols_array().iter().fold(0.0f64, |m, e| m.max(e.abs()))
 }
 
 /// One branch's `branch_step_stress` differentiated in `C_{n+1}` along each
@@ -645,6 +822,9 @@ fn branch_step_stress(
 /// from `E_n+1' = lag S_P'(C_n+1)[a] / mu_b` and the heat's derivative in the
 /// heat's own branch (`h` decides, not the direction). The second derivative
 /// and the projection are this engine's derivation, declared.
+/// Kept, test builds only, as the oracle of its collapsed form
+/// (`collapsed_step_stress_tangents`).
+#[cfg(all(test, feature = "experimental"))]
 fn branch_step_stress_tangents<const N: usize>(
     b: &BranchState,
     (s0, s1, ds, s1_along): (DMat2, DMat2, DMat2, &[DMat2; N]),
@@ -665,7 +845,7 @@ fn branch_step_stress_tangents<const N: usize>(
     if 4.0 * norm2 <= 1e-28 {
         return std::array::from_fn(s_neq_along);
     }
-    let (e1, heat) = exponential_step(b, (s0, s1), dt);
+    let (e1, heat) = exponential_step(b, (s0, s1), &constants);
     let work = colon(ds, s0 + s1 - e1 * (2.0 * mu_b)) / (4.0 * mu_b)
         + ups_change(s0, (b.strain, e1), mu_b)
         + heat;
@@ -894,6 +1074,7 @@ mod tests {
         let z = (c1 - c0) * 0.5;
         let norm2 = colon(z, z);
         let mid = 0.5 * (c0 + c1);
+        let at_mid = CorotatedAt::new(mid);
         r.each(moduli)
             .map(|(b, (l, m))| {
                 let (s0, s1, ds) = (
@@ -901,7 +1082,7 @@ mod tests {
                     corotated_second_pk(c1, l, m),
                     corotated_second_pk_increment(c0, c1, l, m),
                 );
-                branch_step_stress(b, (s0, s1, ds), (mid, z, norm2), dt, (l, m))
+                branch_step_stress(b, (s0, s1, ds), (&at_mid, z, norm2), dt, (l, m))
             })
             .fold(DMat2::ZERO, |sum, s| sum + s)
     }
@@ -1065,7 +1246,8 @@ mod tangent_tests {
         for step in [5e-2, 1e-3, 1e-5] {
             for dt in [1e-3, 1e-5, 1e-7] {
                 let c1 = c0 + direction * step;
-                let derived = start.step_stress_tangents(c0, c1, dt, moduli, units);
+                let at_mid = CorotatedAt::new(0.5 * (c0 + c1));
+                let derived = start.step_stress_tangents(c0, c1, dt, moduli, units, &at_mid);
                 for (a, t) in units.iter().zip(derived) {
                     let gap = [1e-6, 1e-7, 1e-8]
                         .iter()

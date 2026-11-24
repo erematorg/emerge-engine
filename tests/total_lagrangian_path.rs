@@ -197,8 +197,14 @@ fn run_measured(sim: &mut Simulation, frames: usize) -> (f64, f32, f64) {
     let (mut worst, mut deepest) = (0.0f64, 0.0f32);
     let clock = std::time::Instant::now();
     // The drift the solves allow (their residuals' and contacts' work
-    // bounds, accumulated) and the round-off of the energy's sums.
-    let mut allowed = 0.0f64;
+    // bounds, accumulated) and the round-off of the energy's sums. The
+    // frame's balance is counted from the simulation's start, so a run
+    // that continues an earlier one starts from the balance it carries in:
+    // that one was checked against its own run's bound, and carrying it
+    // as is allows no more than carrying that bound would.
+    let mut allowed = sim
+        .total_lagrangian_frame()
+        .map_or(0.0, |frame| frame.balance.abs());
     let mut impulse = 0.0f64;
     let mut tightest = 0.0f64;
     let mut replay = Vec::new();

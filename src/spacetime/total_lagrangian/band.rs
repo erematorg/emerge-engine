@@ -1,7 +1,6 @@
 //! A banded matrix and its Cholesky factor: the preconditioner the step's
 //! linear solves lean on; and a general banded matrix with its pivoted LU
-//! factor, for the exact Jacobian (test builds only until the step uses
-//! it).
+//! factor, for the exact Jacobian.
 
 /// A symmetric positive definite matrix in band form, factored `L L^T`
 /// in place (Cholesky), its unknowns renumbered by `order` to keep the
@@ -141,7 +140,6 @@ impl Band {
 /// Adaptation, declared: an exactly zero pivot stops the factorisation
 /// (`factor` returns false), where `DGBTF2` records it and goes on; the
 /// caller then keeps its other preconditioner.
-#[cfg(test)]
 #[derive(Clone)]
 pub(crate) struct BandLu {
     pub(crate) n: usize,
@@ -154,7 +152,6 @@ pub(crate) struct BandLu {
     order: Vec<usize>,
 }
 
-#[cfg(test)]
 impl BandLu {
     /// The zero matrix on `n` unknowns in the band positions `order`.
     pub(crate) fn new(n: usize, width: usize, order: Vec<usize>) -> Self {
@@ -208,19 +205,27 @@ impl BandLu {
             }
             if km > 0 {
                 let pivot = self.data[self.at(j, j)];
-                for t in 1..=km {
-                    let s = self.at(j + t, j);
-                    self.data[s] /= pivot;
+                // `A(j + t, j)` for `t` from 1 to `km`, contiguous (`at`).
+                let first = self.at(j + 1, j);
+                for value in &mut self.data[first..first + km] {
+                    *value /= pivot;
                 }
+                // Column `j`'s multipliers `L(j + t, j)` and each later
+                // column's `A(j + t, c)` are contiguous in `t` in this storage
+                // (`at`): zipped slices, the same product and difference on
+                // each entry as indexed one by one.
+                let rows = 3 * kl + 1;
                 for c in j + 1..=ju {
                     let top = self.data[self.at(j, c)];
                     if top == 0.0 {
                         continue;
                     }
-                    for t in 1..=km {
-                        let multiplier = self.data[self.at(j + t, j)];
-                        let s = self.at(j + t, c);
-                        self.data[s] -= multiplier * top;
+                    let target = self.at(j + 1, c);
+                    let (head, tail) = self.data.split_at_mut(c * rows);
+                    let multipliers = &head[first..first + km];
+                    let column = &mut tail[target - c * rows..target - c * rows + km];
+                    for (value, &multiplier) in column.iter_mut().zip(multipliers) {
+                        *value -= multiplier * top;
                     }
                 }
             }
@@ -235,21 +240,34 @@ impl BandLu {
         for (k, &value) in rhs.iter().enumerate() {
             b[self.order[k]] = value;
         }
+        let rows = 3 * self.width + 1;
         for j in 0..n.saturating_sub(1) {
             let lm = kl.min(n - 1 - j);
             b.swap(j, self.pivots[j]);
             let top = b[j];
-            for t in 1..=lm {
-                b[j + t] -= self.data[self.at(j + t, j)] * top;
+            // The column's multipliers `L(j + t, j)`, contiguous from slot
+            // `kv + 1` (`self.at(j + t, j)`).
+            let multipliers = &self.data[j * rows + kv + 1..j * rows + kv + 1 + lm];
+            for (value, &l) in b[j + 1..=j + lm].iter_mut().zip(multipliers) {
+                *value -= l * top;
             }
         }
-        for i in (0..n).rev() {
-            let mut sum = b[i];
-            let end = (i + kv).min(n - 1);
-            for (c, value) in b.iter().enumerate().take(end + 1).skip(i + 1) {
-                sum -= self.data[self.at(i, c)] * value;
+        // `U x = b` by columns (`DTBSV`, upper, no transpose, unit stride:
+        // `X(J) = X(J) / A(KPLUS1, J)`, then `X(I) -= TEMP A(L + I, J)` for
+        // `I` from `J - 1` down to `J - K`), each column read contiguously
+        // in this storage; by rows, every entry was `3 w + 1` slots from the
+        // last (measured: a solve 13 times the approximate band's).
+        for j in (0..n).rev() {
+            let column = &self.data[j * rows..(j + 1) * rows];
+            b[j] /= column[kv];
+            let temp = b[j];
+            // Each `X(I)` takes one product per column: the order over `I`
+            // changes no sum, so slices zipped (no bounds checks) give the
+            // same numbers as `DTBSV`'s descending loop.
+            let lo = j.saturating_sub(kv);
+            for (value, &u) in b[lo..j].iter_mut().zip(&column[kv + lo - j..kv]) {
+                *value -= temp * u;
             }
-            b[i] = sum / self.data[self.at(i, i)];
         }
         (0..rhs.len()).map(|k| b[self.order[k]]).collect()
     }

@@ -153,6 +153,8 @@ impl StepControl {
 /// condition; infinite when `S` is not positive definite (two held rows
 /// dependent), for the caller to take the whole kinetic difference.
 fn held_rows_energy((start, whole, halves): (&State, &State, &State), mass: &[f64]) -> f64 {
+    #[cfg(all(test, feature = "experimental"))]
+    hooks::set_rows_split([0.0; 5]);
     let Some(cache) = halves.cache.as_ref() else {
         return 0.0;
     };
@@ -199,6 +201,77 @@ fn held_rows_energy((start, whole, halves): (&State, &State, &State), mass: &[f6
     let solved: Vec<Vec<f64>> = rows.iter().map(|row| band.solve(row)).collect();
     let m = rows.len();
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+    // The split (`hooks::set_rows_split`), a measurement: each subset's own
+    // energy `1/2 r^T S_sub^-1 r` on its rows, the held-through ones (held at
+    // the start and at both tries' ends) and the rest, and the held-through
+    // rows' start rates' energy times four.
+    #[cfg(all(test, feature = "experimental"))]
+    {
+        let held_in = |state: &State, c: &Contact| {
+            state.cache.as_ref().is_some_and(|cache| {
+                cache
+                    .contacts
+                    .iter()
+                    .any(|k| k.key == c.key && k.multiplier > 0.0)
+            })
+        };
+        let through: Vec<bool> = held
+            .iter()
+            .map(|&(c, _)| [start, whole, halves].iter().all(|state| held_in(state, c)))
+            .collect();
+        // The others' classes: held at the start and not at some end
+        // (released); not held at the start, with the start gap at or below
+        // zero (the rows' list and the start-gap status disagree) or above
+        // it (a true admission).
+        let at_start: Vec<bool> = held.iter().map(|&(c, _)| held_in(start, c)).collect();
+        let start_gap: Vec<f64> = held
+            .iter()
+            .map(|&(c, planes)| contact_geometry(grid, &start.x, planes, &zeros, c).0)
+            .collect();
+        let start_rates: Vec<f64> = held
+            .iter()
+            .map(|&(c, planes)| {
+                let (_, shares) = contact_geometry(grid, &start.x, planes, &zeros, c);
+                shares
+                    .iter()
+                    .map(|s| {
+                        s.spread
+                            .iter()
+                            .map(|&(r, w)| s.weight * w * s.normal.dot(start.v[r]))
+                            .sum::<f64>()
+                    })
+                    .sum()
+            })
+            .collect();
+        let energy = |pick: &dyn Fn(usize) -> bool, rates: &[f64]| -> f64 {
+            let picked: Vec<usize> = (0..m).filter(|&i| pick(i)).collect();
+            let k = picked.len();
+            if k == 0 {
+                return 0.0;
+            }
+            let mut a = vec![0.0; k * k];
+            for (x, &i) in picked.iter().enumerate() {
+                for (y, &j) in picked.iter().enumerate() {
+                    a[x * k + y] = 0.5 * (dot(&rows[i], &solved[j]) + dot(&rows[j], &solved[i]));
+                }
+            }
+            let b: Vec<f64> = picked.iter().map(|&i| rates[i]).collect();
+            match crate::tensor_algebra::dense::cholesky(&a, k) {
+                Some(l) => {
+                    let x = crate::tensor_algebra::dense::cholesky_solve(&l, &b, k);
+                    0.5 * b.iter().zip(&x).map(|(p, q)| p * q).sum::<f64>()
+                }
+                None => f64::INFINITY,
+            }
+        };
+        hooks::set_rows_split([
+            energy(&|i| through[i], &moved),
+            energy(&|i| !through[i] && at_start[i], &moved),
+            energy(&|i| !at_start[i] && start_gap[i] <= 0.0, &moved),
+            energy(&|i| !at_start[i] && start_gap[i] > 0.0, &moved),
+            4.0 * energy(&|i| through[i], &start_rates),
+        ]);
+    }
     // The projection's checks (`hooks::set_rows_check`): the particles'
     // kinetic sum of the difference against `1/2 dv_g^T M_c dv_g`, `dv_g`
     // its `M_c` projection on the grid, and the rows' rates read at the
@@ -505,7 +578,7 @@ fn same_try(kept: &Try, ran: &Try) -> (bool, bool) {
                         c.to_bits() == d.to_bits()
                             && s == t
                             && used == use_d
-                            && band.same_bits(other)
+                            && super::solve::same_band(band, other)
                     },
                 )
         }
@@ -1474,16 +1547,24 @@ pub fn controlled_step(
             // step, estimate and model parts against the goal; its outcome is
             // attached where the try is classed (`hooks::add_try_class`).
             #[cfg(all(test, feature = "experimental"))]
-            hooks::anatomy_try([
-                dt,
-                error / goal,
-                rows_energy / (goal * goal),
-                rest_part / (divisor * divisor * goal * goal),
-                order,
-                unclamped,
-                f64::from(u8::from(whole_reports.iter().any(|r| r.contacts > 0))),
-                f64::from(u8::from(reaching)),
-            ]);
+            {
+                let split = hooks::take_rows_split();
+                hooks::anatomy_try([
+                    dt,
+                    error / goal,
+                    rows_energy / (goal * goal),
+                    rest_part / (divisor * divisor * goal * goal),
+                    order,
+                    unclamped,
+                    f64::from(u8::from(whole_reports.iter().any(|r| r.contacts > 0))),
+                    f64::from(u8::from(reaching)),
+                    split[0] / (goal * goal),
+                    split[1] / (goal * goal),
+                    split[2] / (goal * goal),
+                    split[3] / (goal * goal),
+                    split[4] / (goal * goal),
+                ]);
+            }
             // `EMERGE_PROBE_REACH_POINTS`, a measurement: on a reaching pair,
             // each point whose beyond status differs between the start and
             // either end, against each plane it ends beyond: its start gap,

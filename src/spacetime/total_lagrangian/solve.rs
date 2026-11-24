@@ -2,8 +2,48 @@
 //! push, weight) and Newton's method with a Jacobian-free GMRES.
 
 use super::*;
-use std::cell::Cell;
 use std::time::Instant;
+
+/// The solve's shared counters and clocks, as `std::cell::Cell` but safe to
+/// share with the contact responses solved in parallel (a mutex around a
+/// copy, uncontended outside them): `get` and `set` as `Cell`'s.
+struct Cell<T: Copy>(std::sync::Mutex<T>);
+
+impl<T: Copy> Cell<T> {
+    fn new(value: T) -> Self {
+        Self(std::sync::Mutex::new(value))
+    }
+
+    fn get(&self) -> T {
+        *self.0.lock().expect("a solve cell's lock")
+    }
+
+    fn set(&self, value: T) {
+        *self.0.lock().expect("a solve cell's lock") = value;
+    }
+}
+
+/// The solve's shared caches, as `SharedCell` but shareable (a
+/// reader-writer lock): `borrow` reads, `borrow_mut` writes.
+struct SharedCell<T>(std::sync::RwLock<T>);
+
+impl<T> SharedCell<T> {
+    fn new(value: T) -> Self {
+        Self(std::sync::RwLock::new(value))
+    }
+
+    fn borrow(&self) -> std::sync::RwLockReadGuard<'_, T> {
+        self.0.read().expect("a solve cache's lock")
+    }
+
+    fn borrow_mut(&self) -> std::sync::RwLockWriteGuard<'_, T> {
+        self.0.write().expect("a solve cache's lock")
+    }
+
+    fn into_inner(self) -> T {
+        self.0.into_inner().expect("a solve cache's lock")
+    }
+}
 
 /// Adds the time since `start` to `clock` (`Timing`).
 fn timed(clock: &Cell<f64>, start: Instant) {
@@ -30,15 +70,24 @@ pub(super) fn exact_check() -> bool {
     *SET.get_or_init(|| std::env::var_os("EMERGE_PROBE_EXACT_CHECK").is_some())
 }
 
-/// Whether `EMERGE_PROBE_EXACT_FACTOR` is set (read once): GMRES's
-/// preconditioner, Newton's and the responses', is the exact Jacobian of
-/// the iterate (`exact_jacobian`), factored with partial pivoting
+/// Whether GMRES's preconditioner, Newton's and the responses', is the
+/// exact Jacobian (`exact_jacobian`), factored with partial pivoting
 /// (`BandLu`), where it assembles and fits the band; the approximate band
-/// otherwise. A probe knob, in test builds only, until it is measured.
+/// otherwise. On: measured on the impact probe and the fingerprint scenes,
+/// 16 % less time, the same tries and rebounds, the energies within 2e-9,
+/// and the drop as close to its tight reference (1e-4) as without it or
+/// closer (tolerance class: the linear solves end at round-off instead of
+/// GMRES's tolerance). Test builds: `EMERGE_PROBE_EXACT_FACTOR_OFF` turns it
+/// off, for comparison.
 #[cfg(all(test, feature = "experimental"))]
 pub(super) fn exact_factor() -> bool {
     static SET: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-    *SET.get_or_init(|| std::env::var_os("EMERGE_PROBE_EXACT_FACTOR").is_some())
+    *SET.get_or_init(|| std::env::var_os("EMERGE_PROBE_EXACT_FACTOR_OFF").is_none())
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+pub(super) fn exact_factor() -> bool {
+    true
 }
 
 /// A plane contact point's part of its contact's push along a direction
@@ -178,7 +227,7 @@ pub(crate) struct Factors {
     /// length the step controller makes in a step (`JACOBIAN_FACTORS`), so
     /// a run of equal steps factors each once instead of at every try
     /// (`solve`).
-    pub(crate) jacobian: Vec<(f64, Vec<Spring>, Band, u64)>,
+    pub(crate) jacobian: Vec<(f64, Vec<Spring>, LazyBand, u64)>,
     /// Counts the factors' uses (`solve`), so that `absorb` keeps the
     /// most recently used whatever cache they come from.
     pub(crate) clock: u64,
@@ -195,11 +244,132 @@ pub(crate) struct Factors {
     /// The step controller logs a halves try's first piece, to take it for
     /// a whole try at its length (`Factors::replay`).
     pub(crate) log: Option<Vec<Selection>>,
-    /// The exact Jacobian's factor (`exact_factor`), with the system it was
-    /// built for (the selected band's coefficient and springs): kept as
-    /// the approximate band is, rebuilt where that one is not reused.
-    #[cfg(all(test, feature = "experimental"))]
-    pub(crate) exact: Option<(f64, Vec<Spring>, super::band::BandLu)>,
+    /// The exact Jacobian's factors (`exact_factor`), each with the system
+    /// it was built for (the selected band's coefficient and springs),
+    /// latest first: kept as the approximate bands are, one per system the
+    /// step meets (a frame's whole try and its halves select two), at most
+    /// `JACOBIAN_FACTORS`. One kept factor alone made every frame rebuild
+    /// it, each system evicting the other's (measured: 801 builds over 800
+    /// frames of a driven square, 315 s of its 393).
+    /// Shared, not copied: a factor never changes once built, and the step
+    /// controller copies the cache for each try (measured: the copies of
+    /// two kept factors cost a driven square 11 s of its 113).
+    pub(crate) exact: Vec<(f64, Vec<Spring>, std::sync::Arc<ExactFactor>)>,
+    /// The exact factor's mass terms, assembled into its band before any
+    /// other term (`exact_factor_of`), by the bits of the inertia
+    /// coefficient and of `eps` and the band's structure (its width and
+    /// order, which bodies in contact change): the terms depend on these,
+    /// the grid and its active set alone, the same for every build of a
+    /// try's passes. Kept as the factors are, latest first, at most
+    /// `JACOBIAN_FACTORS`.
+    pub(crate) mass_bases: Vec<MassBase>,
+}
+
+/// A kept mass base (`Factors::mass_bases`): the coefficient's and `eps`'s
+/// bits, the band's width and order, and the band holding the mass terms
+/// alone (`None` where an entry fell outside the band or the terms have no
+/// assembled form).
+pub(crate) type MassBase = (
+    (u64, u64, usize, Vec<usize>),
+    std::sync::Arc<Option<super::band::BandLu>>,
+);
+
+/// An approximate band kept by its system, built on its first read: a
+/// solve reads its values only for the linear start or where the exact
+/// factor does not assemble (measured: on the impact's heaviest frame, 108
+/// of 278 builds were never read). Shared by the cache's copies, so a band
+/// a try builds is the one every copy of that entry reads. Its inputs (the
+/// grid, masses, volumes and moduli, the coefficient and springs it is kept
+/// by) do not change while it is kept, so a band built later has the bits
+/// one built at once would.
+pub(crate) type LazyBand = std::sync::Arc<std::sync::OnceLock<Band>>;
+
+/// Whether two kept bands are the same numbers: the same cell, or both
+/// built to the same bits. One built and one not compare unequal (a reuse
+/// refused, the try then run: never a wrong reuse).
+pub(crate) fn same_band(a: &LazyBand, b: &LazyBand) -> bool {
+    std::sync::Arc::ptr_eq(a, b)
+        || matches!((a.get(), b.get()), (Some(x), Some(y)) if x.same_bits(y))
+}
+
+/// The exact Jacobian's factor (`exact_factor`): the pivoted LU of its
+/// banded part `A`, and its low-rank part `U V^T` (each enclosed fluid's
+/// pressure term, the gauge), solved by the Sherman-Morrison-Woodbury
+/// formula (Nocedal and Wright 2006, App. A, eqs. A.27-A.28): `(A + U
+/// V^T)^-1 d = A^-1 d - Z (I + V^T Z)^-1 V^T A^-1 d`, `Z = A^-1 U` kept, so a
+/// solve is one band solve and `p` dot products. Those terms couple every
+/// point of a ring (or every unknown, the gauge): in the band they would
+/// make it as wide as the body.
+pub(crate) struct ExactFactor {
+    lu: super::band::BandLu,
+    /// `A^-1 u_i` and `v_i` per low-rank term, and `(I + V^T Z)^-1`, row by
+    /// row.
+    z: Vec<Vec<f64>>,
+    v: Vec<Vec<f64>>,
+    inverse: Vec<f64>,
+}
+
+impl ExactFactor {
+    /// From the factored band and the low-rank terms `(u_i, v_i)`; none
+    /// where `I + V^T A^-1 U` is singular (the sum then has no inverse).
+    fn new(lu: super::band::BandLu, terms: Vec<(Vec<f64>, Vec<f64>)>) -> Option<Self> {
+        let p = terms.len();
+        let (us, v): (Vec<Vec<f64>>, Vec<Vec<f64>>) = terms.into_iter().unzip();
+        let z: Vec<Vec<f64>> = us.iter().map(|u| lu.solve(u)).collect();
+        let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
+        // `I + V^T Z`, inverted by Gauss-Jordan with partial pivoting.
+        let mut m = vec![0.0; p * p];
+        let mut inverse = vec![0.0; p * p];
+        for i in 0..p {
+            for j in 0..p {
+                m[i * p + j] = f64::from(u8::from(i == j)) + dot(&v[i], &z[j]);
+            }
+            inverse[i * p + i] = 1.0;
+        }
+        for c in 0..p {
+            let pivot =
+                (c..p).max_by(|&a, &b| m[a * p + c].abs().total_cmp(&m[b * p + c].abs()))?;
+            if m[pivot * p + c] == 0.0 {
+                return None;
+            }
+            for j in 0..p {
+                m.swap(c * p + j, pivot * p + j);
+                inverse.swap(c * p + j, pivot * p + j);
+            }
+            let scale = m[c * p + c].recip();
+            for j in 0..p {
+                m[c * p + j] *= scale;
+                inverse[c * p + j] *= scale;
+            }
+            for r in (0..p).filter(|&r| r != c) {
+                let f = m[r * p + c];
+                for j in 0..p {
+                    m[r * p + j] -= f * m[c * p + j];
+                    inverse[r * p + j] -= f * inverse[c * p + j];
+                }
+            }
+        }
+        Some(Self { lu, z, v, inverse })
+    }
+
+    fn solve(&self, rhs: &[f64]) -> Vec<f64> {
+        let mut y = self.lu.solve(rhs);
+        let p = self.z.len();
+        if p > 0 {
+            let t: Vec<f64> = self
+                .v
+                .iter()
+                .map(|v| v.iter().zip(&y).map(|(a, b)| a * b).sum::<f64>())
+                .collect();
+            for (i, z) in self.z.iter().enumerate() {
+                let s: f64 = (0..p).map(|j| self.inverse[i * p + j] * t[j]).sum();
+                for (e, zk) in y.iter_mut().zip(z) {
+                    *e -= s * zk;
+                }
+            }
+        }
+        y
+    }
 }
 
 /// One logged selection (`Factors::log`).
@@ -259,7 +429,7 @@ impl Factors {
         &mut self,
         coefficient: f64,
         springs: Vec<Spring>,
-        build: impl FnOnce(&[Spring]) -> Band,
+        build: impl FnOnce(&[Spring]) -> LazyBand,
     ) -> bool {
         let exact = self
             .jacobian
@@ -340,7 +510,7 @@ impl Factors {
             if (rebuilt && !built)
                 || front.0.to_bits() != chosen.to_bits()
                 || front.1 != *springs
-                || !front.2.same_bits(&band)
+                || !same_band(&front.2, &band)
             {
                 return false;
             }
@@ -384,6 +554,26 @@ impl Factors {
         self.jacobian
             .sort_by_key(|entry| std::cmp::Reverse(entry.3));
         self.jacobian.truncate(JACOBIAN_FACTORS);
+        // The exact factors likewise, this cache's own first: a factor
+        // another try built for a system this one does not hold is kept,
+        // as its band is (without it, a frame's whole try and its halves
+        // each rebuilt theirs, every frame).
+        for (c, springs, lu) in &other.exact {
+            if !self
+                .exact
+                .iter()
+                .any(|(mine, held, _)| mine == c && held == springs)
+            {
+                self.exact.push((*c, springs.clone(), lu.clone()));
+            }
+        }
+        self.exact.truncate(JACOBIAN_FACTORS);
+        for base in &other.mass_bases {
+            if !self.mass_bases.iter().any(|mine| mine.0 == base.0) {
+                self.mass_bases.push(base.clone());
+            }
+        }
+        self.mass_bases.truncate(JACOBIAN_FACTORS);
     }
 }
 
@@ -683,7 +873,7 @@ pub(crate) fn solve(
     // same values again.
     // The iterate and, per point, the first Piola stress, `F_n+1` and the law's stress.
     type Kept = Option<(Vec<f64>, Vec<(DMat2, DMat2, DMat2)>)>;
-    let last_stresses: std::cell::RefCell<Kept> = std::cell::RefCell::new(None);
+    let last_stresses: SharedCell<Kept> = SharedCell::new(None);
     let evaluate_internal = |u: &[f64]| -> Vec<f64> {
         evaluations.set(evaluations.get() + 1);
         #[cfg(all(test, feature = "experimental"))]
@@ -817,8 +1007,8 @@ pub(crate) fn solve(
     // iterate matches bit for bit, filled by the first pass until its start
     // parts are kept. A probe that samples every evaluation turns it off,
     // and `EMERGE_PROBE_NO_START_FORCES` (test builds) for the identity check.
-    let kept_forces: std::cell::RefCell<Vec<KeptForce>> =
-        std::cell::RefCell::new(reused.as_ref().map_or_else(Vec::new, |kept| {
+    let kept_forces: SharedCell<Vec<KeptForce>> =
+        SharedCell::new(reused.as_ref().map_or_else(Vec::new, |kept| {
             kept.forces
                 .iter()
                 .chain(&kept.previous_force)
@@ -827,8 +1017,7 @@ pub(crate) fn solve(
         }));
     // The last evaluated internal force with its iterate, kept with the
     // start parts for the next pass (`StartParts::previous_force`).
-    let last_force: std::cell::RefCell<Option<(Vec<f64>, Vec<f64>)>> =
-        std::cell::RefCell::new(None);
+    let last_force: SharedCell<Option<(Vec<f64>, Vec<f64>)>> = SharedCell::new(None);
     let collecting = Cell::new(reused.is_none());
     #[cfg(all(test, feature = "experimental"))]
     let keeping =
@@ -869,7 +1058,7 @@ pub(crate) fn solve(
     // The walls' push on the particles held on their planes (`step`),
     // `max(0, lambda - k g)` along the inward normal, `g` the particle's
     // distance to the plane at the step's end.
-    // The push `max(0, lambda - k g) n` spread over its particles; with
+    // The contacts' push `max(0, lambda - k g) n` spread over their particles; with
     // `frozen`, the given contacts' `lambda - k g` without the clamp and
     // none on the others (the semismooth Newton's frozen active set).
     // `bump`: one contact's normal (or tangential) multiplier raised by the
@@ -936,8 +1125,14 @@ pub(crate) fn solve(
                 }
             }
         }
-        // Each enclosed fluid's push on its polygon, `p grad A(x_m)` at the
-        // step's midpoint (`enclosure`), always active.
+        out
+    };
+    // Each enclosed fluid's push on its polygon, `p grad A(x_m)` at the
+    // step's midpoint (`enclosure`), always active, added into `out`. Apart
+    // from the contacts' `push_with`: a frozen set's differences and the
+    // responses' right-hand sides are the contacts' alone (the enclosures'
+    // derivative is `enclosure_push_product`'s, taken once).
+    let add_enclosure_push = |u: &[f64], out: &mut [f64]| {
         for e in enclosures {
             let at = |q: usize, share: f64| {
                 x[q] + share * DVec2::new(grid.read(u, q, 0).0, grid.read(u, q, 1).0)
@@ -955,9 +1150,13 @@ pub(crate) fn solve(
                 }
             }
         }
+    };
+    // The whole push, the contacts' then the enclosures'.
+    let push = |u: &[f64]| {
+        let mut out = push_with(u, None, None);
+        add_enclosure_push(u, &mut out);
         out
     };
-    let push = |u: &[f64]| push_with(u, None, None);
     // The enclosed fluids' push derivative along `d`, exactly: with `p =
     // lambda - k (A(x_1) - A_0)`, `dp = -k grad A(x_1) . d` and, the area's
     // gradient linear in the positions, `d grad A(x_m) = grad A(d / 2)`, so
@@ -1135,29 +1334,50 @@ pub(crate) fn solve(
     // accepted step size. What it costs in GMRES iterations is measured, not
     // bounded here.
     let coefficient = inertia / (dt * dt);
-    let mut factorizations = 0;
     // The probes' replay (`hooks::watch_gmres_replay`): this system's own
     // exact factor, kept below only if the one in use is reused.
     #[cfg(all(test, feature = "experimental"))]
     let exact_candidate = hooks::gmres_replay()
         .then(|| grid.approximate_jacobian((mass, v0, solids), eps, coefficient, &springs));
-    let built = factors.select(coefficient, springs, |springs| {
-        grid.approximate_jacobian((mass, v0, solids), eps, coefficient, springs)
-    });
-    if built {
-        #[cfg(all(test, feature = "experimental"))]
-        hooks::record_factor(coefficient);
-        factorizations += 1;
-    }
+    factors.select(coefficient, springs, |_| LazyBand::default());
     // The exact factor kept for this system, if any (`Factors::exact`).
-    #[cfg(all(test, feature = "experimental"))]
     let exact_key = (factors.jacobian[0].0, factors.jacobian[0].1.clone());
+    let kept_exact = factors
+        .exact
+        .iter()
+        .position(|(c, springs, _)| *c == exact_key.0 && *springs == exact_key.1)
+        .map(|found| factors.exact.remove(found).2);
     #[cfg(all(test, feature = "experimental"))]
-    let kept_exact = match factors.exact.take() {
-        Some((c, springs, lu)) if c == exact_key.0 && springs == exact_key.1 => Some(lu),
-        _ => None,
+    if kept_exact.is_none() {
+        hooks::record_exact_miss(format!("{:x} {:?}", exact_key.0.to_bits(), exact_key.1));
+    }
+    // The selected band, built at its first read with the coefficient and
+    // springs it is kept by.
+    let (band_coefficient, band_springs, band_cell) = (
+        factors.jacobian[0].0,
+        factors.jacobian[0].1.clone(),
+        factors.jacobian[0].2.clone(),
+    );
+    let band_built = Cell::new(0u64);
+    let band = || -> &Band {
+        band_cell.get_or_init(|| {
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::record_factor(band_coefficient);
+            band_built.set(band_built.get() + 1);
+            grid.approximate_jacobian((mass, v0, solids), eps, band_coefficient, &band_springs)
+        })
     };
-    let band = &factors.jacobian[0].2;
+    // Its ordering and width alone, for the exact factor (`band_structure`).
+    let structure = std::cell::OnceCell::new();
+    let structure = || -> &Band {
+        structure.get_or_init(|| match band_cell.get() {
+            Some(built) => built.clone(),
+            None => grid.band_structure(mass.len(), &band_springs),
+        })
+    };
+    // Whether this solve reads the band's values (`hooks::record_band_read`).
+    #[cfg(all(test, feature = "experimental"))]
+    let band_read = Cell::new(false);
     #[cfg(all(test, feature = "experimental"))]
     let exact_band = exact_candidate.filter(|_| factors.jacobian[0].0 != coefficient);
     let banded_at = clock.elapsed().as_secs_f64();
@@ -1190,7 +1410,6 @@ pub(crate) fn solve(
         projection,
         ..Default::default()
     };
-    report.timing.factorizations = factorizations;
     let mut r = residual(&u);
     #[cfg(all(test, feature = "experimental"))]
     hooks::add_evaluation(0);
@@ -1272,259 +1491,13 @@ pub(crate) fn solve(
     // are compared, the step having no objective. The free flight leaves
     // the solution far behind once the step is several periods of the
     // body's vibration long.
-    let zero = vec![0.0; grid.len];
-    // A later pass of the same piece: the last pass's solution, compared
-    // with the start `dt v_n` in place of the linear start (the multipliers
-    // moved a little between passes, the solution with them). The residuals
-    // decide, as between the two first starts. Measured on the Plasticine
-    // window drop: Newton's line-search trials 2442 to 2262 on its
-    // first-touch frame, the energy at frame 90 moved by 5e-7 J/m (below the
-    // state's sensitivity to Newton's own end tolerance, 2.7e-6 J/m).
-    let previous = reused.as_ref().and_then(|kept| kept.previous.clone());
-    #[cfg(all(test, feature = "experimental"))]
-    let mut starts = (admissible(&u), false);
-    if let Some(previous) = previous {
-        if admissible(&previous) {
-            let r_previous = residual(&previous);
-            if !admissible(&u) || largest(&r_previous) < largest(&r) {
-                (u, r) = (previous, r_previous);
-            }
-        }
-    } else {
-        #[cfg(all(test, feature = "experimental"))]
-        hooks::add_evaluation(2);
-        let linear: Vec<f64> = band
-            .solve(&residual(&zero))
-            .iter()
-            .zip(&grid.active)
-            .map(|(e, &on)| if on { -e } else { 0.0 })
-            .collect();
-        #[cfg(all(test, feature = "experimental"))]
-        {
-            starts = (admissible(&u), admissible(&linear));
-        }
-        if admissible(&linear) {
-            #[cfg(all(test, feature = "experimental"))]
-            hooks::add_evaluation(2);
-            let r_linear = residual(&linear);
-            if !admissible(&u) || largest(&r_linear) < largest(&r) {
-                (u, r) = (linear, r_linear);
-            }
-        }
-    }
-    // No admissible start among those: the start state itself (`u = 0`,
-    // each point's deformation its start's), admissible whenever the step
-    // starts admissible. The line search below only shortens a step from
-    // its iterate toward that iterate, so from an inadmissible start no
-    // trial is ever admissible, whatever the step's length (measured: a
-    // soft block's impact, one point at det F ~ 0+ at the start, the
-    // predictor and the linear start past it, every Newton iteration's
-    // backtracking at its floor, the step halved to 1e-14 s). Test builds:
-    // `EMERGE_PROBE_ADMISSIBLE_START`, under evaluation.
-    #[cfg(all(test, feature = "experimental"))]
-    if std::env::var_os("EMERGE_PROBE_ADMISSIBLE_START").is_some()
-        && !admissible(&u)
-        && admissible(&zero)
-    {
-        hooks::add_evaluation(2);
-        r = residual(&zero);
-        u = zero.clone();
-    }
-    report.start_residual = largest(&r) / scale;
-    report.residual_allowed = (settings.newton_tolerance * scale).max(floor);
-    report.grid_speed = largest(&v_n);
-    #[cfg(all(test, feature = "experimental"))]
-    let least_det = |w: &[f64]| {
-        (0..n)
-            .map(|p| deformation_at(w, p).determinant())
-            .fold(f64::INFINITY, f64::min)
-    };
-    #[cfg(all(test, feature = "experimental"))]
-    let mut homotopy_solution: Option<Vec<f64>> = None;
-    #[cfg(all(test, feature = "experimental"))]
-    {
-        if hooks::on() {
-            // Where the start's least det F sits, and how many particles
-            // it inverts.
-            let dets: Vec<f64> = (0..n)
-                .map(|p| deformation_at(&u, p).determinant())
-                .collect();
-            let at = (0..n).fold(0, |a, p| if dets[p] < dets[a] { p } else { a });
-            let inverted = dets.iter().filter(|&&d| d <= 0.0).count();
-            hooks::line(format!(
-                "start: free flight admissible {}, linear start admissible {}, start residual {:.2e} of scale {scale:.2e}, least det F {:.3e} at particle {at} x ({:.3}, {:.3}), {inverted} particles inverted, largest grid speed {:.2e}",
-                starts.0,
-                starts.1,
-                report.start_residual,
-                least_det(&u),
-                x[at].x,
-                x[at].y,
-                report.grid_speed
-            ));
-        }
-        if hooks::homotopy() > 0 {
-            let r0 = residual(&zero);
-            let precondition = |y: &[f64]| -> Vec<f64> {
-                let mut z = band.solve(y);
-                for (value, &on) in z.iter_mut().zip(&grid.active) {
-                    if !on {
-                        *value = 0.0;
-                    }
-                }
-                z
-            };
-            // The same Jacobian product as the solve's, at `w`.
-            let jacobian_at = |w: &[f64], d: &[f64]| -> Vec<f64> {
-                let size = d.iter().fold(0.0f64, |m, e| m.max(e.abs()));
-                if size == 0.0 {
-                    return vec![0.0; grid.len];
-                }
-                let base = w.iter().fold(0.0f64, |m, e| m.max(e.abs()));
-                let h = central_difference_step(grid.cell, base, size);
-                let plus: Vec<f64> = w.iter().zip(d).map(|(a, b)| a + h * b).collect();
-                let minus: Vec<f64> = w.iter().zip(d).map(|(a, b)| a - h * b).collect();
-                let scaled: Vec<f64> = d.iter().map(|e| inertia * e / (dt * dt)).collect();
-                let mut out = grid.mass_times(&scaled, mass, eps);
-                for (o, (p, m)) in out.iter_mut().zip(forces(&plus).iter().zip(forces(&minus))) {
-                    *o += (p - m) / (2.0 * h);
-                }
-                for (value, &on) in out.iter_mut().zip(&grid.active) {
-                    if !on {
-                        *value = 0.0;
-                    }
-                }
-                out
-            };
-            let mut w = zero.clone();
-            let mut lambda = 0.0f64;
-            let mut increment = 1.0 / f64::from(hooks::homotopy());
-            let (mut solves, mut newton_total, mut gmres_total) = (0u32, 0u32, 0u32);
-            let mut least = f64::INFINITY;
-            let mut outcome = String::from("reached");
-            while lambda < 1.0 {
-                let target = (lambda + increment).min(1.0);
-                let shifted = |y: &[f64]| -> Vec<f64> {
-                    residual(y)
-                        .iter()
-                        .zip(&r0)
-                        .map(|(a, b)| a - (1.0 - target) * b)
-                        .collect()
-                };
-                let mut y = w.clone();
-                let mut ry = shifted(&y);
-                let mut converged = false;
-                let mut iterations = 0u32;
-                loop {
-                    let worst = largest(&ry);
-                    if worst / scale <= settings.newton_tolerance {
-                        converged = true;
-                        break;
-                    }
-                    if iterations >= settings.max_newton || worst.is_nan() {
-                        break;
-                    }
-                    iterations += 1;
-                    let minus: Vec<f64> = ry.iter().map(|e| -e).collect();
-                    let (delta, its) = gmres(
-                        &|d: &[f64]| jacobian_at(&y, d),
-                        &minus,
-                        (&precondition, &grid.active),
-                        settings.gmres_tolerance,
-                        settings,
-                    );
-                    gmres_total += its;
-                    let mut t = 1.0;
-                    loop {
-                        let trial: Vec<f64> =
-                            y.iter().zip(&delta).map(|(a, b)| a + t * b).collect();
-                        if !admissible(&trial) {
-                            t *= 0.5;
-                            if t < 1e-12 {
-                                break;
-                            }
-                            continue;
-                        }
-                        let rt = shifted(&trial);
-                        if largest(&rt) < worst || t < 1e-3 {
-                            y = trial;
-                            ry = rt;
-                            break;
-                        }
-                        t *= 0.5;
-                    }
-                }
-                solves += 1;
-                newton_total += iterations;
-                if converged && hooks::fold() {
-                    // Power iteration on J for the largest magnitude, on
-                    // J^-1 (GMRES solves) for the least.
-                    let size = |z: &[f64]| z.iter().map(|e| e * e).sum::<f64>().sqrt();
-                    let start: Vec<f64> = (0..grid.len)
-                        .map(|k| {
-                            if grid.active[k] {
-                                ((k * 7919) % 101) as f64 - 50.0
-                            } else {
-                                0.0
-                            }
-                        })
-                        .collect();
-                    let (mut z, mut largest_eig) = (start.clone(), 0.0);
-                    for _ in 0..20 {
-                        let norm = size(&z).max(f64::MIN_POSITIVE);
-                        z.iter_mut().for_each(|e| *e /= norm);
-                        z = jacobian_at(&y, &z);
-                        largest_eig = size(&z);
-                    }
-                    let (mut z, mut least_eig) = (start, f64::INFINITY);
-                    for _ in 0..12 {
-                        let norm = size(&z).max(f64::MIN_POSITIVE);
-                        z.iter_mut().for_each(|e| *e /= norm);
-                        let (solved, _) = gmres(
-                            &|d: &[f64]| jacobian_at(&y, d),
-                            &z,
-                            (&precondition, &grid.active),
-                            settings.gmres_tolerance,
-                            settings,
-                        );
-                        z = solved;
-                        least_eig = 1.0 / size(&z).max(f64::MIN_POSITIVE);
-                    }
-                    hooks::line(format!(
-                        "fold watch at lambda {target:.4}: least |eigenvalue| {least_eig:.3e}, largest {largest_eig:.3e}, ratio {:.3e}, least det F {:.3e}",
-                        least_eig / largest_eig,
-                        least_det(&y)
-                    ));
-                }
-                if converged {
-                    lambda = target;
-                    least = least.min(least_det(&y));
-                    w = y;
-                    increment = (2.0 * increment).min(1.0);
-                } else {
-                    increment *= 0.5;
-                    if increment < 1e-4 {
-                        outcome = format!(
-                            "stalled at lambda {lambda:.4} (the next increment's Newton left residual {:.2e}, least det F there {:.3e})",
-                            largest(&ry) / scale,
-                            least_det(&y)
-                        );
-                        break;
-                    }
-                }
-            }
-            hooks::line(format!(
-                "homotopy from u = 0: {outcome}, lambda {lambda:.4} in {solves} solves, Newton {newton_total}, GMRES {gmres_total}, least det F on the path {least:.3e}"
-            ));
-            if lambda >= 1.0 {
-                homotopy_solution = Some(w);
-            }
-        }
-    }
     // Masked like the solvers: a held face's entries stay zero, or a
     // Jacobian product would move it.
     let precondition = |y: &[f64]| -> Vec<f64> {
         let start = Instant::now();
-        let mut z = band.solve(y);
+        #[cfg(all(test, feature = "experimental"))]
+        band_read.set(true);
+        let mut z = band().solve(y);
         for (value, &on) in z.iter_mut().zip(&grid.active) {
             if !on {
                 *value = 0.0;
@@ -1580,8 +1553,7 @@ pub(crate) fn solve(
     let kept_linear = reused
         .as_ref()
         .and_then(|kept| kept.previous_linear.clone());
-    let last_linear: std::cell::RefCell<Option<(Vec<f64>, Vec<Linearised>)>> =
-        std::cell::RefCell::new(None);
+    let last_linear: SharedCell<Option<(Vec<f64>, Vec<Linearised>)>> = SharedCell::new(None);
     // Each particle's linearisation at `u`, once per Newton iterate; `None`
     // when the product is taken by differences.
     let linearised_at = |u: &[f64]| -> Option<Vec<Linearised>> {
@@ -1770,10 +1742,12 @@ pub(crate) fn solve(
         }
         out
     };
-    // The Jacobian `jacobian_at` applies, assembled: dense and row-major
-    // over the unknowns, `J[k][m]` the product's entry `k` along the
-    // unknown `m`, from the same terms by their exact forms (test builds
-    // only until the step factors it):
+    // The Jacobian `jacobian_at` applies, assembled: each term's entry `J[k]
+    // [m]` (the product's entry `k` along the unknown `m`) handed to `sink`
+    // as it is made, only those a term reaches, so its cost follows the
+    // terms' supports, not the unknowns' square; every entry receives its
+    // terms in the same order whatever the sink. From the same terms by
+    // their exact forms:
     // - the mass, `inertia / dt^2 M_eps`: the consistent mass `sum_p m_p
     //   N_k N_m` on each lattice times `1 - eps`, plus `eps` times the
     //   lumped one (`Grid::mass_times`);
@@ -1785,47 +1759,64 @@ pub(crate) fn solve(
     //   tangential's, `k a_n a_n^T`, plus `k_t a_t a_t^T` sticking or `mu k
     //   a_t a_n^T` slipping;
     // - the gauge's `kappa w w^T`;
-    // - the rows of the inactive unknowns zero, as the product's.
-    // None where a term has no assembled form here: a contact holding a
-    // segment (its derivative by differences), an enclosure, massless
-    // unknowns, the hoop; `jacobian_at` alone then.
+    // - the rows of the inactive unknowns zero, as the product's: none of
+    //   their entries is handed on.
+    // The enclosed fluids' pressure terms and the gauge are rank one: they
+    // are handed on as low-rank terms (`ExactFactor`), not into the band.
+    // False where a term has no assembled form here: a contact holding a
+    // segment (its derivative by differences), massless unknowns, the hoop;
+    // `jacobian_at` alone then.
     #[cfg(all(test, feature = "experimental"))]
-    let exact_jacobian = |held: &[ContactBranch], lin: &[Linearised]| -> Option<Vec<f64>> {
-        if hoop.is_some()
-            || grid.massless().is_some()
-            || !enclosures.is_empty()
-            || contacts
-                .iter()
-                .zip(held)
-                .any(|(c, b)| b.pressed && holds_segment(c))
-        {
-            return None;
+    let hooped = hoop.is_some();
+    #[cfg(not(all(test, feature = "experimental")))]
+    let hooped = false;
+    let exact_jacobian = |u: &[f64],
+                          held: &[ContactBranch],
+                          lin: &[Linearised],
+                          (with_mass, with_rest): (bool, bool),
+                          sink: &mut dyn FnMut(usize, usize, f64),
+                          low_rank: &mut Vec<(Vec<f64>, Vec<f64>)>|
+     -> bool {
+        if hooped || grid.massless().is_some() {
+            return false;
         }
         let len = grid.len;
-        let mut j = vec![0.0; len * len];
+        let mut add = |k: usize, m: usize, value: f64| {
+            if grid.active[k] {
+                sink(k, m, value);
+            }
+        };
         let scale = inertia / (dt * dt);
-        for (p, &mp) in mass.iter().enumerate().take(n) {
-            for a in 0..2 {
-                let mut list = Vec::with_capacity(16);
-                grid.visit(p, a, |k, w, _| list.push((k, w)));
-                for &(k, wk) in &list {
-                    for &(m, wm) in &list {
-                        j[k * len + m] += scale * (1.0 - eps) * mp * wk * wm;
+        if with_mass {
+            for (p, &mp) in mass.iter().enumerate().take(n) {
+                for a in 0..2 {
+                    let mut list = Vec::with_capacity(16);
+                    grid.visit(p, a, |k, w, _| list.push((k, w)));
+                    for &(k, wk) in &list {
+                        for &(m, wm) in &list {
+                            add(k, m, scale * (1.0 - eps) * mp * wk * wm);
+                        }
                     }
                 }
             }
+            for (k, &lumped) in grid.lumped.iter().enumerate().take(len) {
+                add(k, k, scale * eps * lumped);
+            }
         }
-        for k in 0..len {
-            j[k * len + k] += scale * eps * grid.lumped[k];
+        if !with_rest {
+            return true;
         }
+        // Each particle's reach, in buffers reused from one particle to the
+        // next (the same entries in the same order, no allocation each).
+        let mut reach: [Vec<(usize, DVec2)>; 2] = [Vec::new(), Vec::new()];
         for p in 0..n {
             if v0[p] <= 0.0 {
                 continue;
             }
             let t = &lin[p];
             let f0 = f_now[p];
-            let mut reach: [Vec<(usize, DVec2)>; 2] = [Vec::new(), Vec::new()];
             for (a, list) in reach.iter_mut().enumerate() {
+                list.clear();
                 grid.visit(p, a, |k, _, g| list.push((k, g)));
             }
             for b in 0..2 {
@@ -1852,14 +1843,67 @@ pub(crate) fn solve(
                     for (a, list) in reach.iter().enumerate() {
                         let row = first.row(a);
                         for &(k, gk) in list {
-                            j[k * len + m] += row.dot(gk);
+                            add(k, m, row.dot(gk));
                         }
                     }
                 }
             }
         }
-        for (c, branch) in contacts.iter().zip(held) {
+        for (i, (c, branch)) in contacts.iter().zip(held).enumerate() {
             if !branch.pressed {
+                continue;
+            }
+            // A contact holding a segment: its push's derivative is the
+            // product's own, central differences of that push alone
+            // (`jacobian_at`), taken here along each unknown its particles
+            // reach (its point, the segment's ends, the nodal neighbours)
+            // and read on the same unknowns: a local block, as many columns
+            // as those unknowns.
+            if holds_segment(c) {
+                let mut particles: Vec<usize> = Vec::new();
+                for &(point, _) in &c.points {
+                    particles.push(point.particle);
+                    if let Some((first, second)) = point.segment {
+                        particles.extend([first, second]);
+                    }
+                    if let Some((previous, next)) = point.nodal {
+                        particles.extend([previous, next]);
+                    }
+                }
+                particles.sort_unstable();
+                particles.dedup();
+                let mut reached: Vec<usize> = Vec::new();
+                for &q in &particles {
+                    for a in 0..2 {
+                        grid.visit(q, a, |k, _, _| reached.push(k));
+                    }
+                }
+                reached.sort_unstable();
+                reached.dedup();
+                let alone: Vec<ContactBranch> = held
+                    .iter()
+                    .enumerate()
+                    .map(|(j, b)| ContactBranch {
+                        pressed: j == i,
+                        ..*b
+                    })
+                    .collect();
+                let base = u.iter().fold(0.0f64, |m, e| m.max(e.abs()));
+                let h = central_difference_step(grid.cell, base, 1.0);
+                let mut shifted = u.to_vec();
+                for &m in &reached {
+                    shifted[m] = u[m] + h;
+                    let plus = push_with(&shifted, Some(&alone), None);
+                    shifted[m] = u[m] - h;
+                    let minus = push_with(&shifted, Some(&alone), None);
+                    shifted[m] = u[m];
+                    for &k in &reached {
+                        let value = (plus[k] - minus[k]) / (2.0 * h);
+                        if value != 0.0 {
+                            add(k, m, -value);
+                        }
+                    }
+                }
                 continue;
             }
             let k = contact_penalty(c, penalty);
@@ -1895,25 +1939,74 @@ pub(crate) fn solve(
             } else {
                 (mu.on_slip(branch.slip) * k, &a_n)
             };
-            for q in 0..len {
-                for m in 0..len {
-                    j[q * len + m] += k * a_n[q] * a_n[m] + tangential * a_t[q] * read[m];
+            // Over the weights' supports: elsewhere both products vanish.
+            let rows: Vec<usize> = (0..len)
+                .filter(|&q| a_n[q] != 0.0 || a_t[q] != 0.0)
+                .collect();
+            let columns: Vec<usize> = (0..len)
+                .filter(|&m| a_n[m] != 0.0 || read[m] != 0.0)
+                .collect();
+            for &q in &rows {
+                for &m in &columns {
+                    add(q, m, k * a_n[q] * a_n[m] + tangential * a_t[q] * read[m]);
                 }
             }
+        }
+        // Each enclosed fluid's push derivative, less (`jacobian_at`; the
+        // product `enclosure_push_product`): `dp grad A(x_m) + p grad A(d /
+        // 2)`, `dp = -k grad A(x_1) . d`. The first is rank one, `+k U V^T`
+        // with `U` the midpoint gradients spread on the grid and `V` the end
+        // gradients read from it (handed on as a low-rank term); the second
+        // couples each point to its two neighbours on the polygon,
+        // `grad_i A = (y_{i+1} - y_{i-1}, x_{i-1} - x_{i+1}) / 2`
+        // (`area_gradient`), read here at `d / 2`: banded.
+        let moved = |y: &[f64], q: usize| DVec2::new(grid.read(y, q, 0).0, grid.read(y, q, 1).0);
+        for e in enclosures {
+            let end = |q: usize| x[q] + moved(u, q);
+            let mid = |q: usize| x[q] + 0.5 * moved(u, q);
+            let pressure = enclosure_pressure(e, end);
+            let count = e.points.len();
+            let (mut spread, mut read) = (vec![0.0; len], vec![0.0; len]);
+            for (i, &q) in e.points.iter().enumerate() {
+                let (g_mid, g_end) = (
+                    area_gradient(&e.points, mid, i),
+                    area_gradient(&e.points, end, i),
+                );
+                for a in 0..2 {
+                    grid.visit(q, a, |k, w, _| {
+                        if grid.active[k] {
+                            spread[k] += w * g_mid[a];
+                        }
+                        read[k] += w * g_end[a];
+                    });
+                }
+                // `d force_i[a] / d moved_j[b]` for the two neighbours `j`,
+                // negated (the push is subtracted): `p / 4` with the signs of
+                // `area_gradient`.
+                let (next, previous) =
+                    (e.points[(i + 1) % count], e.points[(i + count - 1) % count]);
+                for (j, sign) in [(next, 1.0), (previous, -1.0)] {
+                    for (a, b, c) in [(0, 1, 1.0), (1, 0, -1.0)] {
+                        let coefficient = -0.25 * pressure * sign * c;
+                        let mut rows: Vec<(usize, f64)> = Vec::new();
+                        grid.visit(q, a, |k, w, _| rows.push((k, w)));
+                        grid.visit(j, b, |m, wm, _| {
+                            for &(k, wk) in &rows {
+                                add(k, m, coefficient * wk * wm);
+                            }
+                        });
+                    }
+                }
+            }
+            for value in spread.iter_mut() {
+                *value *= e.penalty;
+            }
+            low_rank.push((spread, read));
         }
         if let Some((_, w, kappa)) = &gauge {
-            for q in 0..len {
-                for m in 0..len {
-                    j[q * len + m] += kappa * w[q] * w[m];
-                }
-            }
+            low_rank.push((w.iter().map(|e| kappa * e).collect(), w.clone()));
         }
-        for (q, &on) in grid.active.iter().enumerate() {
-            if !on {
-                j[q * len..(q + 1) * len].iter_mut().for_each(|e| *e = 0.0);
-            }
-        }
-        Some(j)
+        true
     };
     let jacobian_at = |u: &[f64],
                        (held, lin): (&[ContactBranch], Option<&[Linearised]>),
@@ -2058,8 +2151,25 @@ pub(crate) fn solve(
         // The exact Jacobian's product against this one, when asked.
         #[cfg(all(test, feature = "experimental"))]
         if let (true, Some(lin)) = (exact_check(), lin) {
-            if let Some(j) = exact_jacobian(held, lin) {
-                let len = grid.len;
+            let len = grid.len;
+            let mut j = vec![0.0; len * len];
+            let mut low_rank = Vec::new();
+            let assembled = exact_jacobian(
+                u,
+                held,
+                lin,
+                (true, true),
+                &mut |k, m, value| j[k * len + m] += value,
+                &mut low_rank,
+            );
+            for (a, b) in &low_rank {
+                for k in 0..len {
+                    for m in 0..len {
+                        j[k * len + m] += a[k] * b[m];
+                    }
+                }
+            }
+            if assembled {
                 let size = out.iter().fold(0.0f64, |m, e| m.max(e.abs()));
                 let gap = (0..len)
                     .map(|k| (0..len).map(|m| j[k * len + m] * d[m]).sum::<f64>())
@@ -2075,57 +2185,111 @@ pub(crate) fn solve(
     };
     // The exact Jacobian of an iterate in the approximate band's ordering
     // and width, factored (`exact_factor`): none without the knob, without
-    // linearisations, with the gauge (its rank-one term is outside the
-    // band), where a term has no assembled form, where an entry falls
-    // outside the band, or at a zero pivot; each such fallback counted. The
+    // linearisations, where a term has no assembled form, where an entry
+    // falls outside the band, at a zero pivot, or where `I + V^T A^-1 U` is
+    // singular (`ExactFactor::new`); each such fallback counted. The
     // inactive unknowns' rows are the identity, as the masked preconditioner
     // leaves them.
-    #[cfg(all(test, feature = "experimental"))]
     let exact_build_clock = Cell::new(0.0);
-    #[cfg(all(test, feature = "experimental"))]
     let exact_built = Cell::new(0u64);
-    #[cfg(all(test, feature = "experimental"))]
-    let newton_factor: std::cell::RefCell<Option<super::band::BandLu>> =
-        std::cell::RefCell::new(kept_exact);
-    #[cfg(all(test, feature = "experimental"))]
-    let exact_factor_of =
-        |held: &[ContactBranch], lin: Option<&[Linearised]>| -> Option<super::band::BandLu> {
-            if !exact_factor() {
-                return None;
-            }
-            let start = Instant::now();
-            let built = (|| {
-                let lin = lin?;
-                if gauge.is_some() {
-                    return None;
+    let newton_factor: SharedCell<Option<std::sync::Arc<ExactFactor>>> =
+        SharedCell::new(kept_exact);
+    // The exact factor's mass terms (`exact_factor_of`): this system's kept
+    // ones (`Factors::mass_bases`, the same coefficient, `eps` and band
+    // structure), else assembled at the first build.
+    let kept_bases: Vec<MassBase> = factors.mass_bases.clone();
+    let mass_base: std::sync::OnceLock<MassBase> = std::sync::OnceLock::new();
+    let exact_factor_of = |u: &[f64],
+                           held: &[ContactBranch],
+                           lin: Option<&[Linearised]>|
+     -> Option<std::sync::Arc<ExactFactor>> {
+        if !exact_factor() {
+            return None;
+        }
+        let start = Instant::now();
+        let built = (|| {
+            let lin = lin?;
+            let len = grid.len;
+            let band = structure();
+            // The mass terms, the first each entry receives and the same at
+            // every iterate of the solve (its `dt`, grid and active set):
+            // assembled once, each build starting from a copy, so every
+            // entry receives the same values in the same order.
+            let key = (
+                coefficient.to_bits(),
+                eps.to_bits(),
+                band.width,
+                band.order.clone(),
+            );
+            let (_, base) = mass_base.get_or_init(|| {
+                if let Some(kept) = kept_bases.iter().find(|b| b.0 == key) {
+                    return kept.clone();
                 }
-                let j = exact_jacobian(held, lin)?;
-                let len = grid.len;
                 let mut lu = super::band::BandLu::new(len, band.width, band.order.clone());
-                for k in 0..len {
-                    for m in 0..len {
-                        let value = j[k * len + m];
+                let mut outside = false;
+                let assembled = exact_jacobian(
+                    u,
+                    held,
+                    lin,
+                    (true, false),
+                    &mut |k, m, value| {
                         if value == 0.0 {
-                            continue;
+                            return;
                         }
                         if band.order[k].abs_diff(band.order[m]) > band.width {
-                            return None;
+                            outside = true;
+                            return;
                         }
                         lu.add(k, m, value);
+                    },
+                    &mut Vec::new(),
+                );
+                (
+                    key.clone(),
+                    std::sync::Arc::new((assembled && !outside).then_some(lu)),
+                )
+            });
+            let mut lu = Option::clone(base)?;
+            let mut outside = false;
+            let mut low_rank = Vec::new();
+            let assembled = exact_jacobian(
+                u,
+                held,
+                lin,
+                (false, true),
+                &mut |k, m, value| {
+                    if value == 0.0 {
+                        return;
                     }
-                    if !grid.active[k] {
-                        lu.add(k, k, 1.0);
+                    if band.order[k].abs_diff(band.order[m]) > band.width {
+                        outside = true;
+                        return;
                     }
-                }
-                lu.factor().then_some(lu)
-            })();
-            timed(&exact_build_clock, start);
-            hooks::record_exact_factor(built.is_some());
-            if built.is_some() {
-                exact_built.set(exact_built.get() + 1);
+                    lu.add(k, m, value);
+                },
+                &mut low_rank,
+            );
+            if !assembled || outside {
+                return None;
             }
-            built
-        };
+            for (k, &active) in grid.active.iter().enumerate().take(len) {
+                if !active {
+                    lu.add(k, k, 1.0);
+                }
+            }
+            if !lu.factor() {
+                return None;
+            }
+            ExactFactor::new(lu, low_rank).map(std::sync::Arc::new)
+        })();
+        timed(&exact_build_clock, start);
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::record_exact_factor(built.is_some());
+        if built.is_some() {
+            exact_built.set(exact_built.get() + 1);
+        }
+        built
+    };
     // Newton's best residual so far and the iterations since it improved:
     // five without a new best (a converging step takes two to four) is a
     // stagnation, a residual whose own evaluation noise sits above the
@@ -2166,6 +2330,270 @@ pub(crate) fn solve(
             most.max(e.penalty * area_round_off(e, end) * widest)
         })
     };
+    let zero = vec![0.0; grid.len];
+    // A later pass of the same piece: the last pass's solution, compared
+    // with the start `dt v_n` in place of the linear start (the multipliers
+    // moved a little between passes, the solution with them). The residuals
+    // decide, as between the two first starts. Measured on the Plasticine
+    // window drop: Newton's line-search trials 2442 to 2262 on its
+    // first-touch frame, the energy at frame 90 moved by 5e-7 J/m (below the
+    // state's sensitivity to Newton's own end tolerance, 2.7e-6 J/m).
+    let previous = reused.as_ref().and_then(|kept| kept.previous.clone());
+    #[cfg(all(test, feature = "experimental"))]
+    let mut starts = (admissible(&u), false);
+    if let Some(previous) = previous {
+        if admissible(&previous) {
+            let r_previous = residual(&previous);
+            if !admissible(&u) || largest(&r_previous) < largest(&r) {
+                (u, r) = (previous, r_previous);
+            }
+        }
+    } else {
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::add_evaluation(2);
+        // From the exact Jacobian at the step's start when it assembles (the
+        // kept factor of this system if any, else built here and kept for
+        // Newton's iterates: one factor per solve as before), else from the
+        // approximate band.
+        let r_zero = residual(&zero);
+        if newton_factor.borrow().is_none() {
+            *newton_factor.borrow_mut() =
+                exact_factor_of(&zero, &branches(&zero), linearised_at(&zero).as_deref());
+        }
+        let solved = match newton_factor.borrow().as_ref() {
+            Some(lu) => lu.solve(&r_zero),
+            None => {
+                #[cfg(all(test, feature = "experimental"))]
+                band_read.set(true);
+                band().solve(&r_zero)
+            }
+        };
+        let linear: Vec<f64> = solved
+            .iter()
+            .zip(&grid.active)
+            .map(|(e, &on)| if on { -e } else { 0.0 })
+            .collect();
+        #[cfg(all(test, feature = "experimental"))]
+        {
+            starts = (admissible(&u), admissible(&linear));
+        }
+        if admissible(&linear) {
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::add_evaluation(2);
+            let r_linear = residual(&linear);
+            if !admissible(&u) || largest(&r_linear) < largest(&r) {
+                (u, r) = (linear, r_linear);
+            }
+        }
+    }
+    // No admissible start among those: the start state itself (`u = 0`,
+    // each point's deformation its start's), admissible whenever the step
+    // starts admissible. The line search below only shortens a step from
+    // its iterate toward that iterate, so from an inadmissible start no
+    // trial is ever admissible, whatever the step's length (measured: a
+    // soft block's impact, one point at det F ~ 0+ at the start, the
+    // predictor and the linear start past it, every Newton iteration's
+    // backtracking at its floor, the step halved to 1e-14 s). Test builds:
+    // `EMERGE_PROBE_ADMISSIBLE_START`, under evaluation.
+    #[cfg(all(test, feature = "experimental"))]
+    if std::env::var_os("EMERGE_PROBE_ADMISSIBLE_START").is_some()
+        && !admissible(&u)
+        && admissible(&zero)
+    {
+        hooks::add_evaluation(2);
+        r = residual(&zero);
+        u = zero.clone();
+    }
+    report.start_residual = largest(&r) / scale;
+    report.residual_allowed = (settings.newton_tolerance * scale).max(floor);
+    report.grid_speed = largest(&v_n);
+    #[cfg(all(test, feature = "experimental"))]
+    let least_det = |w: &[f64]| {
+        (0..n)
+            .map(|p| deformation_at(w, p).determinant())
+            .fold(f64::INFINITY, f64::min)
+    };
+    #[cfg(all(test, feature = "experimental"))]
+    let mut homotopy_solution: Option<Vec<f64>> = None;
+    #[cfg(all(test, feature = "experimental"))]
+    {
+        if hooks::on() {
+            // Where the start's least det F sits, and how many particles
+            // it inverts.
+            let dets: Vec<f64> = (0..n)
+                .map(|p| deformation_at(&u, p).determinant())
+                .collect();
+            let at = (0..n).fold(0, |a, p| if dets[p] < dets[a] { p } else { a });
+            let inverted = dets.iter().filter(|&&d| d <= 0.0).count();
+            hooks::line(format!(
+                "start: free flight admissible {}, linear start admissible {}, start residual {:.2e} of scale {scale:.2e}, least det F {:.3e} at particle {at} x ({:.3}, {:.3}), {inverted} particles inverted, largest grid speed {:.2e}",
+                starts.0,
+                starts.1,
+                report.start_residual,
+                least_det(&u),
+                x[at].x,
+                x[at].y,
+                report.grid_speed
+            ));
+        }
+        if hooks::homotopy() > 0 {
+            let r0 = residual(&zero);
+            let precondition = |y: &[f64]| -> Vec<f64> {
+                let mut z = band().solve(y);
+                for (value, &on) in z.iter_mut().zip(&grid.active) {
+                    if !on {
+                        *value = 0.0;
+                    }
+                }
+                z
+            };
+            // The same Jacobian product as the solve's, at `w`.
+            let jacobian_at = |w: &[f64], d: &[f64]| -> Vec<f64> {
+                let size = d.iter().fold(0.0f64, |m, e| m.max(e.abs()));
+                if size == 0.0 {
+                    return vec![0.0; grid.len];
+                }
+                let base = w.iter().fold(0.0f64, |m, e| m.max(e.abs()));
+                let h = central_difference_step(grid.cell, base, size);
+                let plus: Vec<f64> = w.iter().zip(d).map(|(a, b)| a + h * b).collect();
+                let minus: Vec<f64> = w.iter().zip(d).map(|(a, b)| a - h * b).collect();
+                let scaled: Vec<f64> = d.iter().map(|e| inertia * e / (dt * dt)).collect();
+                let mut out = grid.mass_times(&scaled, mass, eps);
+                for (o, (p, m)) in out.iter_mut().zip(forces(&plus).iter().zip(forces(&minus))) {
+                    *o += (p - m) / (2.0 * h);
+                }
+                for (value, &on) in out.iter_mut().zip(&grid.active) {
+                    if !on {
+                        *value = 0.0;
+                    }
+                }
+                out
+            };
+            let mut w = zero.clone();
+            let mut lambda = 0.0f64;
+            let mut increment = 1.0 / f64::from(hooks::homotopy());
+            let (mut solves, mut newton_total, mut gmres_total) = (0u32, 0u32, 0u32);
+            let mut least = f64::INFINITY;
+            let mut outcome = String::from("reached");
+            while lambda < 1.0 {
+                let target = (lambda + increment).min(1.0);
+                let shifted = |y: &[f64]| -> Vec<f64> {
+                    residual(y)
+                        .iter()
+                        .zip(&r0)
+                        .map(|(a, b)| a - (1.0 - target) * b)
+                        .collect()
+                };
+                let mut y = w.clone();
+                let mut ry = shifted(&y);
+                let mut converged = false;
+                let mut iterations = 0u32;
+                loop {
+                    let worst = largest(&ry);
+                    if worst / scale <= settings.newton_tolerance {
+                        converged = true;
+                        break;
+                    }
+                    if iterations >= settings.max_newton || worst.is_nan() {
+                        break;
+                    }
+                    iterations += 1;
+                    let minus: Vec<f64> = ry.iter().map(|e| -e).collect();
+                    let (delta, its) = gmres(
+                        &|d: &[f64]| jacobian_at(&y, d),
+                        &minus,
+                        (&precondition, &grid.active),
+                        settings.gmres_tolerance,
+                        settings,
+                    );
+                    gmres_total += its;
+                    let mut t = 1.0;
+                    loop {
+                        let trial: Vec<f64> =
+                            y.iter().zip(&delta).map(|(a, b)| a + t * b).collect();
+                        if !admissible(&trial) {
+                            t *= 0.5;
+                            if t < 1e-12 {
+                                break;
+                            }
+                            continue;
+                        }
+                        let rt = shifted(&trial);
+                        if largest(&rt) < worst || t < 1e-3 {
+                            y = trial;
+                            ry = rt;
+                            break;
+                        }
+                        t *= 0.5;
+                    }
+                }
+                solves += 1;
+                newton_total += iterations;
+                if converged && hooks::fold() {
+                    // Power iteration on J for the largest magnitude, on
+                    // J^-1 (GMRES solves) for the least.
+                    let size = |z: &[f64]| z.iter().map(|e| e * e).sum::<f64>().sqrt();
+                    let start: Vec<f64> = (0..grid.len)
+                        .map(|k| {
+                            if grid.active[k] {
+                                ((k * 7919) % 101) as f64 - 50.0
+                            } else {
+                                0.0
+                            }
+                        })
+                        .collect();
+                    let (mut z, mut largest_eig) = (start.clone(), 0.0);
+                    for _ in 0..20 {
+                        let norm = size(&z).max(f64::MIN_POSITIVE);
+                        z.iter_mut().for_each(|e| *e /= norm);
+                        z = jacobian_at(&y, &z);
+                        largest_eig = size(&z);
+                    }
+                    let (mut z, mut least_eig) = (start, f64::INFINITY);
+                    for _ in 0..12 {
+                        let norm = size(&z).max(f64::MIN_POSITIVE);
+                        z.iter_mut().for_each(|e| *e /= norm);
+                        let (solved, _) = gmres(
+                            &|d: &[f64]| jacobian_at(&y, d),
+                            &z,
+                            (&precondition, &grid.active),
+                            settings.gmres_tolerance,
+                            settings,
+                        );
+                        z = solved;
+                        least_eig = 1.0 / size(&z).max(f64::MIN_POSITIVE);
+                    }
+                    hooks::line(format!(
+                        "fold watch at lambda {target:.4}: least |eigenvalue| {least_eig:.3e}, largest {largest_eig:.3e}, ratio {:.3e}, least det F {:.3e}",
+                        least_eig / largest_eig,
+                        least_det(&y)
+                    ));
+                }
+                if converged {
+                    lambda = target;
+                    least = least.min(least_det(&y));
+                    w = y;
+                    increment = (2.0 * increment).min(1.0);
+                } else {
+                    increment *= 0.5;
+                    if increment < 1e-4 {
+                        outcome = format!(
+                            "stalled at lambda {lambda:.4} (the next increment's Newton left residual {:.2e}, least det F there {:.3e})",
+                            largest(&ry) / scale,
+                            least_det(&y)
+                        );
+                        break;
+                    }
+                }
+            }
+            hooks::line(format!(
+                "homotopy from u = 0: {outcome}, lambda {lambda:.4} in {solves} solves, Newton {newton_total}, GMRES {gmres_total}, least det F on the path {least:.3e}"
+            ));
+            if lambda >= 1.0 {
+                homotopy_solution = Some(w);
+            }
+        }
+    }
     let (mut best, mut since_best) = (f64::INFINITY, 0u32);
     loop {
         let worst = largest(&r);
@@ -2219,19 +2647,15 @@ pub(crate) fn solve(
         let minus_r: Vec<f64> = r.iter().map(|e| -e).collect();
         // The exact factor, when asked (`exact_factor_of`): the one kept for
         // this system (`Factors::exact`), else this iterate's, kept for the
-        // later iterates and solves; `EMERGE_PROBE_EXACT_EVERY` asks for
-        // each iterate's.
-        #[cfg(all(test, feature = "experimental"))]
-        if newton_factor.borrow().is_none()
-            || std::env::var_os("EMERGE_PROBE_EXACT_EVERY").is_some()
-        {
-            *newton_factor.borrow_mut() = exact_factor_of(&held, lin.as_deref());
+        // later iterates and solves.
+        if newton_factor.borrow().is_none() {
+            *newton_factor.borrow_mut() = exact_factor_of(&u, &held, lin.as_deref());
         }
-        #[cfg(all(test, feature = "experimental"))]
-        let exact = newton_factor.borrow().clone();
-        #[cfg(all(test, feature = "experimental"))]
+        // Read in place: a copy per iterate moved the whole factor, `n (3 w
+        // + 1)` numbers, each time.
+        let exact = newton_factor.borrow();
         let precondition = |y: &[f64]| -> Vec<f64> {
-            match &exact {
+            match exact.as_ref() {
                 Some(lu) => {
                     let start = Instant::now();
                     let mut z = lu.solve(y);
@@ -2518,15 +2942,14 @@ pub(crate) fn solve(
         let lin = linearised_at(&u);
         let jacobian = |d: &[f64]| jacobian_at(&u, (&held, lin.as_deref()), d);
         // The kept exact factor, when asked, else the converged iterate's.
-        #[cfg(all(test, feature = "experimental"))]
         if newton_factor.borrow().is_none() {
-            *newton_factor.borrow_mut() = exact_factor_of(&held, lin.as_deref());
+            *newton_factor.borrow_mut() = exact_factor_of(&u, &held, lin.as_deref());
         }
-        #[cfg(all(test, feature = "experimental"))]
-        let exact = newton_factor.borrow().clone();
-        #[cfg(all(test, feature = "experimental"))]
+        // Read in place: a copy per iterate moved the whole factor, `n (3 w
+        // + 1)` numbers, each time.
+        let exact = newton_factor.borrow();
         let precondition = |y: &[f64]| -> Vec<f64> {
-            match &exact {
+            match exact.as_ref() {
                 Some(lu) => {
                     let start = Instant::now();
                     let mut z = lu.solve(y);
@@ -2542,7 +2965,8 @@ pub(crate) fn solve(
             }
         };
         let base = push_with(&u, Some(&held), None);
-        let mut computed = Vec::new();
+        // Each response's right-hand side and start, in the contacts' order.
+        let mut tasks = Vec::new();
         for (i, branch) in held.iter().enumerate() {
             if !branch.pressed {
                 continue;
@@ -2564,32 +2988,55 @@ pub(crate) fn solve(
                     .map(|(_, _, du)| du.as_slice());
                 #[cfg(all(test, feature = "experimental"))]
                 let last = last.filter(|_| !hooks::cold_responses());
+                tasks.push((i, tangential, key, b, last));
+            }
+        }
+        // The responses are independent linear solves: solved in parallel,
+        // each the same computation as alone, and gathered in the same
+        // order, so they are bitwise the serial ones.
+        let solved: Vec<(Vec<f64>, u32, f64)> = tasks
+            .par_iter()
+            .map(|(_, _, _, b, last)| {
                 let start = Instant::now();
                 let (du, iterations) = gmres_from(
                     &jacobian,
-                    &b,
-                    last,
+                    b,
+                    *last,
                     (&precondition, &grid.active),
                     settings.gmres_tolerance,
                     settings,
                 );
-                report.timing.gmres += start.elapsed().as_secs_f64();
-                report.gmres += iterations;
-                computed.push((key, tangential, du.clone()));
-                responses.push(Response {
-                    contact: i,
-                    tangential,
-                    du,
-                });
-            }
+                (du, iterations, start.elapsed().as_secs_f64())
+            })
+            .collect();
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::add_responses_solved(tasks.len());
+        let mut computed = Vec::new();
+        for ((i, tangential, key, _, _), (du, iterations, seconds)) in tasks.iter().zip(solved) {
+            report.timing.gmres += seconds;
+            report.gmres += iterations;
+            computed.push((*key, *tangential, du.clone()));
+            responses.push(Response {
+                contact: *i,
+                tangential: *tangential,
+                du,
+            });
         }
         factors.responses = computed;
     }
     #[cfg(all(test, feature = "experimental"))]
+    hooks::record_band_read(band_built.get() > 0, band_read.get());
     {
-        factors.exact = newton_factor
-            .into_inner()
-            .map(|lu| (exact_key.0, exact_key.1, lu));
+        if let Some(lu) = newton_factor.into_inner() {
+            factors.exact.insert(0, (exact_key.0, exact_key.1, lu));
+            factors.exact.truncate(JACOBIAN_FACTORS);
+        }
+        if let Some(base) = mass_base.into_inner()
+            && !factors.mass_bases.iter().any(|b| b.0 == base.0)
+        {
+            factors.mass_bases.insert(0, base);
+            factors.mass_bases.truncate(JACOBIAN_FACTORS);
+        }
     }
     report.timing.responses = responding.elapsed().as_secs_f64();
     report.timing.residual = residual_clock.get();
@@ -2600,10 +3047,9 @@ pub(crate) fn solve(
     report.timing.responses_jacobian = jacobian_clock.get() - jacobian_before_responses;
     report.timing.preconditioner_solve = precondition_clock.get();
     report.timing.preconditioner_build = banded_at - projected_at;
-    #[cfg(all(test, feature = "experimental"))]
     {
         report.timing.preconditioner_build += exact_build_clock.get();
-        report.timing.factorizations += exact_built.get();
+        report.timing.factorizations = band_built.get() + exact_built.get();
     }
     // At rest no dashpot works (`statics`).
     let dissipated = if !statics && solids.iter().any(Elastic::is_viscous) {

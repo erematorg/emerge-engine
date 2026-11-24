@@ -110,6 +110,16 @@ pub struct TotalLagrangianFrame {
     /// can drift by their sum, beyond the external and wall impulses.
     pub residual_impulse: DVec2,
     pub impulse_round_off: f64,
+    /// The round-off of a pushed frame's work, J/m
+    /// (`Simulation::push_total_lagrangian_each`): the work `m a . (x_1 -
+    /// x_0)` reads the stored positions, each step rounding a position by
+    /// up to `eps / 2` of its size, while the displacement can be many
+    /// orders smaller (the difference itself is exact, Sterbenz); so `eps /
+    /// 2 (steps + 1) sum_p m_p |a_p| max(|x_0|, |x_1|)`, the one more for a
+    /// flight's update. Gravity's needs no such term: its potential `m g .
+    /// x` is summed from the positions themselves, inside the energy sums'
+    /// round-off. Zero in a frame with no push.
+    pub push_round_off: f64,
     /// Whether the frame was a flight carried by the body's modes, with no
     /// step (`TotalLagrangianConfig::modal_flight`); and then its energy's
     /// change under the material's own law, J/m, which the linear modes do
@@ -184,10 +194,11 @@ impl TotalLagrangianFrame {
     /// The energy this frame may leave unbalanced, J/m, by what it
     /// declares: its solves' residual work and contact work bound, its
     /// modal segments' energy bound (`modal_energy_bound`), which holds a rest
-    /// entry's projection loss (`rest_entry_loss`) inside it. A ledger that
-    /// accumulates it bounds the balance, beside the energy sums' round-off.
+    /// entry's projection loss (`rest_entry_loss`) inside it, and a push's
+    /// round-off (`push_round_off`). A ledger that accumulates it bounds the
+    /// balance, beside the energy sums' round-off.
     pub fn ledger_allowance(&self) -> f64 {
-        self.residual_work + self.contact_work_bound + self.modal_energy_bound
+        self.residual_work + self.contact_work_bound + self.modal_energy_bound + self.push_round_off
     }
 }
 

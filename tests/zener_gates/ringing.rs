@@ -331,3 +331,175 @@ fn a_confined_zener_slab_rings_down_in_uniaxial_strain_at_the_exact_p_wave_rate(
         );
     }
 }
+
+/// Crandall et al.'s fresh Plasticine (NASA CR-66953, 1970, sec. 12): its
+/// first shear resonance, 266 ft/s at 943 Hz, is held out of the record
+/// (whose relaxed modulus is set from the 738 Hz point). A free square of
+/// the whole record (relaxed moduli, density, spectrum) is driven in its
+/// pure-shear Lame mode (`ring_square`) by a force at 943 Hz until the
+/// start's transient has decayed; the steady response's complex amplitude
+/// gives the shear modulus the engine shows at that frequency and so its
+/// phase speed, Crandall's quantity (Blanc et al. eq. 24), with no model
+/// between the run and the number.
+///
+/// - The drive is constant over each frame (`push_total_lagrangian_each`):
+///   a staircase whose values are `A cos(w t)` at the frames' middles has
+///   the fundamental `A sinc(w h / 2) cos(w t)` exactly; its harmonics, at
+///   the frame rate plus or minus `w`, are 40 times the drive's frequency
+///   and their response is below 1e-4 of the mode's (derived on the page).
+/// - Steady state, `q = V / (i w)` for the modal velocity's complex
+///   amplitude `V` (fitted at the frames' ends over the last periods): `q''
+///   + K^2 (mu* / rho) q = F` gives `mu* / rho = (i w F / V + w^2) / K^2`,
+///   `K = sqrt(2) pi / L`, and the phase speed `c = |z| / sqrt(m)`, with
+///   `m = (|z| + Re z) / 2` and `z = mu* / rho`
+///   (`RelaxationSpectrum::phase_speed_factor`'s form).
+///
+/// The error budget was written before the first run: the engine within 1 %
+/// of its own record from 16 cells on; the record's fit allowed 2.7 % from
+/// the measurement there; so the engine within 3.7 % of Crandall's 266
+/// ft/s, inside their measurements' repeatability (2-6 %). Measured: the
+/// record 1.31 % below the measurement; the engine 0.22, 0.10 and 0.07 %
+/// below its record at 8, 16 and 32 cells, 1.38 % below Crandall at 32.
+#[test]
+#[ignore = "real-data probe: run with --ignored --nocapture"]
+fn probe_a_plasticine_square_driven_at_943_hz_shows_crandalls_shear_speed() {
+    let record =
+        emerge::materials::relaxation::ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let hz = record.check.frequency_hz;
+    let measured = record.check.speed_m_s;
+    let own = record.shear_speed(hz);
+    println!(
+        "Crandall 1970, fresh: measured {measured:.3} m/s at {hz} Hz; the record's own {own:.3} m/s there ({:+.2} %)",
+        100.0 * (own / measured - 1.0)
+    );
+    for cells in [8, 16, 32] {
+        let (c, strain, beyond, tightest) = driven_square(&record, hz, cells);
+        println!(
+            "{cells:>2} cells: engine {c:.3} m/s, against its record {:+.3} %, against Crandall {:+.3} %; largest strain {strain:.2e}, beyond the limit {beyond}, balance {tightest:.3e} of the solves' bound",
+            100.0 * (c / own - 1.0),
+            100.0 * (c / measured - 1.0)
+        );
+        assert_eq!(beyond, 0, "{cells} cells: beyond the record's strain limit");
+        assert!(strain < 1e-5, "{cells} cells: strain {strain:e}");
+        assert!(
+            tightest <= 1.0,
+            "{cells} cells: balance {tightest:e} of the bound"
+        );
+        if cells >= 16 {
+            assert!(
+                (c / own - 1.0).abs() < 0.01,
+                "{cells} cells: {c} against the record's {own}"
+            );
+            assert!(
+                (c / measured - 1.0).abs() < 0.037,
+                "{cells} cells: {c} against Crandall's {measured}"
+            );
+        }
+    }
+}
+
+/// The square of `cells` cells driven at `hz`: the engine's phase speed
+/// there, its largest strain, the steps beyond the record's limit and the
+/// ledger's tightest ratio to its bound.
+fn driven_square(
+    record: &emerge::materials::relaxation::ViscoelasticRecord,
+    hz: f64,
+    cells: i32,
+) -> (f64, f64, u32, f64) {
+    const FRAMES_PER_PERIOD: usize = 40;
+    const PERIODS: usize = 20;
+    const FITTED_PERIODS: usize = 8;
+    // The drive's acceleration, m/s^2: a modal velocity of about 3e-4 m/s
+    // at the resonance's gain (loss factor 0.225), a shear strain of about
+    // 4e-6, below the record's 1e-5.
+    const DRIVE_M_S2: f64 = 0.4;
+    let omega = 2.0 * PI * hz;
+    let side = record.shear_speed(hz) / (2f64.sqrt() * hz);
+    let dx = side / f64::from(cells);
+    let mut config = SimConfig::earth(
+        3 * cells as usize,
+        dx as f32,
+        (1.0 / (hz * FRAMES_PER_PERIOD as f64)) as f32,
+    );
+    config.gravity = Vec2::ZERO;
+    config.min_dt = config.min_dt.min(1e-10);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-3));
+    let h = f64::from(config.dt);
+    let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    material.relaxation = Some(record.spectrum);
+    let mut sim = Simulation::empty(config);
+    let id = sim.register_material(Box::new(material)).0;
+    let l = cells as f32;
+    let corner = Vec2::splat(l);
+    let _square = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::splat(cells))
+            .at(corner + Vec2::splat(0.5 * l))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    let k = std::f32::consts::PI / l;
+    let shape = move |x: Vec2| -> glam::DVec2 {
+        let q = x - corner;
+        glam::DVec2::new(
+            f64::from((k * q.x).cos() * (k * q.y).sin()),
+            -f64::from((k * q.x).sin() * (k * q.y).cos()),
+        )
+    };
+    let modal_velocity = move |sim: &Simulation| -> f64 {
+        let p = sim.particles();
+        let (mut num, mut den) = (0.0f64, 0.0f64);
+        for i in 0..p.len() {
+            let s = shape(p.x[i]);
+            let v = glam::DVec2::new(f64::from(p.v[i].x), f64::from(p.v[i].y)) * dx;
+            num += f64::from(p.mass[i]) * v.dot(s);
+            den += f64::from(p.mass[i]) * s.dot(s);
+        }
+        num / den
+    };
+    let shapes: Vec<glam::DVec2> = sim.particles().x.iter().map(|&x| shape(x)).collect();
+    // The path's state exists from its first frame: one frame at rest.
+    sim.step();
+    let mut ledger = Ledger::default();
+    let (mut cc, mut cs, mut ss, mut vc, mut vs) = (0.0, 0.0, 0.0, 0.0, 0.0);
+    let frames = PERIODS * FRAMES_PER_PERIOD;
+    for frame in 0..frames {
+        let middle = (frame as f64 + 0.5) * h;
+        let a = DRIVE_M_S2 * (omega * middle).cos();
+        let forces: Vec<(usize, glam::DVec2)> = shapes
+            .iter()
+            .enumerate()
+            .map(|(p, &s)| (p, s * a))
+            .collect();
+        sim.push_total_lagrangian_each(&forces);
+        sim.step();
+        ledger.frame(&sim);
+        if frame >= frames - FITTED_PERIODS * FRAMES_PER_PERIOD {
+            let t = (frame + 1) as f64 * h;
+            let (c, s) = ((omega * t).cos(), (omega * t).sin());
+            let v = modal_velocity(&sim);
+            cc += c * c;
+            cs += c * s;
+            ss += s * s;
+            vc += v * c;
+            vs += v * s;
+        }
+    }
+    // Least squares `v(t) = a cos(w t) + b sin(w t)`; `V = a - i b`.
+    let det = cc * ss - cs * cs;
+    let (a, b) = ((vc * ss - vs * cs) / det, (vs * cc - vc * cs) / det);
+    let half = 0.5 * omega * h;
+    let force = DRIVE_M_S2 * half.sin() / half;
+    // `i w F / V` with `V = a - i b`: `i w F (a + i b) / |V|^2`.
+    let size = a * a + b * b;
+    let (re, im) = (-omega * force * b / size, omega * force * a / size);
+    let wavenumber = 2f64.sqrt() * PI / side;
+    let (zr, zi) = (
+        (re + omega * omega) / wavenumber.powi(2),
+        im / wavenumber.powi(2),
+    );
+    let modulus = zr.hypot(zi);
+    let speed = modulus / ((modulus + zr) / 2.0).sqrt();
+    (speed, ledger.strain, ledger.beyond, ledger.tightest)
+}

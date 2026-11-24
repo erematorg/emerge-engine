@@ -716,8 +716,7 @@ impl Elastic {
         // of the whole step stress for a law without a derived tangent (the
         // branches' would otherwise be counted twice), and as the derived
         // one's test oracle.
-        let derived_branches =
-            self.is_relaxing() && self.second_pk_tangent(c1, DMat2::ZERO).is_some();
+        let derived_branches = self.is_relaxing() && self.has_derived_tangent();
         if self.is_relaxing() && !derived_branches {
             return dcs.map(|dc| self.step_stress_tangent_by_differences(c0, c1, dt, dc));
         }
@@ -738,8 +737,21 @@ impl Elastic {
                 (s_mid, g, self.second_pk(c1))
             })
         };
+        // The corotated law's derivatives at `C_m`, formed once for every
+        // direction, the law's and the branches' (`CorotatedAt`): the same
+        // expressions as `corotated_second_pk_tangent`, so the same bits.
+        use crate::matter::materials::solid::corotated::stress::CorotatedAt;
+        let corotated = matches!(self.law, ElasticLaw::Corotated);
+        let at_mid = (corotated || derived_branches).then(|| CorotatedAt::new(mid));
+        let law_tangent = |dc: DMat2| match &at_mid {
+            Some(at) if corotated => {
+                let (lambda, mu) = self.lame();
+                Some(at.tangent(0.5 * dc, lambda, mu))
+            }
+            _ => self.second_pk_tangent(mid, 0.5 * dc),
+        };
         let mut out = dcs.map(|dc| {
-            let Some(d_mid) = self.second_pk_tangent(mid, 0.5 * dc) else {
+            let Some(d_mid) = law_tangent(dc) else {
                 // Differences of the whole step stress, the fiber's with it.
                 return self.step_stress_tangent_by_differences(c0, c1, dt, dc);
             };
@@ -764,10 +776,10 @@ impl Elastic {
                 law
             }
         });
-        if derived_branches {
-            let branches = self
-                .relaxation
-                .step_stress_tangents(c0, c1, dt, self.lame(), dcs);
+        if let (true, Some(at_mid)) = (derived_branches, &at_mid) {
+            let branches =
+                self.relaxation
+                    .step_stress_tangents(c0, c1, dt, self.lame(), dcs, at_mid);
             for (o, b) in out.iter_mut().zip(branches) {
                 *o += b;
             }
@@ -777,6 +789,18 @@ impl Elastic {
 
     /// The derivative of `second_pk` at `c` along `d`, `matter`'s derived
     /// tangent of the law; `None` for a law without one.
+    /// Whether the law has a derived tangent (`second_pk_tangent` is `Some`),
+    /// asked without computing one.
+    fn has_derived_tangent(&self) -> bool {
+        matches!(
+            self.law,
+            ElasticLaw::Ogden(_)
+                | ElasticLaw::Barotropic
+                | ElasticLaw::NeoHookean
+                | ElasticLaw::Corotated
+        )
+    }
+
     fn second_pk_tangent(&self, c: DMat2, d: DMat2) -> Option<DMat2> {
         let (lambda, mu) = (self.bulk - self.mu, self.mu);
         match self.law {

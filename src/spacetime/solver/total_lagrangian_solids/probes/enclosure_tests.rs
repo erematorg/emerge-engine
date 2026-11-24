@@ -136,3 +136,22 @@ fn an_enclosed_fluid_holds_its_area_against_a_muscle() {
         "the momentum is kept: {momentum}"
     );
 }
+
+/// Count-only: the exact Jacobian's products against the step's on the
+/// enclosed block (`EMERGE_PROBE_EXACT_CHECK`): the enclosure's push
+/// derivative assembled exactly.
+#[test]
+#[ignore = "probe: run with EMERGE_PROBE_EXACT_CHECK=1 --ignored --nocapture"]
+fn probe_enclosure_exact_jacobian() {
+    use crate::spacetime::total_lagrangian::hooks;
+    let mut held = block(true);
+    let _ = hooks::take_exact_gaps();
+    for frame in 1..=12 {
+        held.step();
+        let (compared, unassembled, gap) = hooks::take_exact_gaps();
+        let (built, fallen) = hooks::take_exact_factors();
+        println!(
+            "enclosure frame {frame}: products compared {compared}, unassembled {unassembled}, largest relative gap {gap:.3e}; exact factors built {built}, fell back {fallen}"
+        );
+    }
+}

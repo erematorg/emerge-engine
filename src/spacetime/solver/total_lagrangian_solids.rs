@@ -1079,6 +1079,16 @@ impl Simulation {
                 .map(|p| state.mass[p] * state.applied[p].dot(state.x[p] - from[p]))
                 .sum();
             state.external_work += work;
+            frame.push_round_off = 0.5
+                * f64::EPSILON
+                * f64::from(frame.steps + 1)
+                * (0..state.particles)
+                    .map(|p| {
+                        state.mass[p]
+                            * state.applied[p].length()
+                            * state.x[p].length().max(from[p].length())
+                    })
+                    .sum::<f64>();
             state.applied.clear();
         }
         frame.energy = self.total_lagrangian_energy(&state);

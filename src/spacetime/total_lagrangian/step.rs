@@ -384,8 +384,12 @@ fn end_admission() -> bool {
 /// Whether a wall condition the forecast left out but the last step ended
 /// holding is held from this step's start, as a persistent contact (Acary
 /// RR-7151 eq. 42, index set `I(t)`; his Prop. 2 needs `I(t) = I_k` over the
-/// step for `e_v = O(h^2)`). The status is read from the multiplier, as for
-/// `StepReport::impacting`. Why: a point at rest on the floor starts with a
+/// step for `e_v = O(h^2)`). The status is read from the last step's held
+/// list (a condition it ended holding, its multiplier positive); the impact
+/// status, `StepReport::impacting`, reads each condition's start gap
+/// against its allowance instead (Acary eq. 68), so a condition the last
+/// step released inside its allowance is neither held here nor impacting.
+/// Why: a point at rest on the floor starts with a
 /// gap of round-off size and no approach speed, so the forecast `g + h U <=
 /// 0` leaves it out; it falls `1/2 g h^2` and the end admission catches it,
 /// each piece alike. Measured, a block at rest: 4 floor conditions admitted

@@ -120,13 +120,25 @@ fn a_body_at_rest_without_gravity_steps_and_steps_once_flicked() {
     assert_eq!(sim.particles().x, start, "nothing acts, nothing moves");
     let all: Vec<usize> = (0..sim.particles().len()).collect();
     sim.kick_total_lagrangian_particles(&all[..all.len() / 2], DVec2::new(0.1, 0.0));
+    // The balance is counted from the start: it is held to the solves'
+    // bounds accumulated over the frames, plus the round-off of the
+    // energy's sums (`n eps` times their terms' sizes, the frame ledger's
+    // own form).
+    let count = sim.particles().len() as f64;
+    let mut allowed = 0.0f64;
     for _ in 0..3 {
         sim.step();
         let f = sim.total_lagrangian_frame().expect("on the path");
+        allowed += f.residual_work + f.contact_work_bound;
+        let round_off = count
+            * f64::EPSILON
+            * (f.parts.iter().map(|e| e.abs()).sum::<f64>() + f.heat.abs() + f.start_energy.abs());
         assert!(
-            f.balance.abs() <= f.residual_work + f.contact_work_bound,
-            "the kick's work is booked: balance {:.3e}",
-            f.balance
+            f.balance.abs() <= allowed + round_off,
+            "the kick's work is booked: balance {:.3e} beyond {:.3e} (solves) plus {:.3e} (sums)",
+            f.balance,
+            allowed,
+            round_off
         );
     }
     assert!(sim.particles().x != start, "the flicked body moves");

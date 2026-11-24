@@ -297,8 +297,9 @@ impl ViscoelasticRecord {
     /// "119 lbs/cu. ft." (p. 27), their Poisson's ratio 0.434, frequency
     /// independent over 700-2800 Hz (p. 29), and their loss factor as
     /// `RelaxationSpectrum::plasticine_crandall_1970`. Relaxed `mu_r` about
-    /// 7.05 MPa, `E_r` 20.2 MPa; the check differs from the record's own
-    /// speed there by 2.7 % (the fit's dispersion against the measured one).
+    /// 7.05 MPa, `E_r` 20.2 MPa; the record's own speed at the check's
+    /// frequency is 1.31 % below the measured one (the fit's dispersion
+    /// against the measured one).
     pub fn plasticine_crandall_1970_fresh() -> Self {
         Self::plasticine(
             (feet(258.0), 738.0),

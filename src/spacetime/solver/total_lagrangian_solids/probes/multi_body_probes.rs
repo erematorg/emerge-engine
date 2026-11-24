@@ -609,3 +609,88 @@ pub(super) fn set_body_scales(
     println!("knob active: per-body tolerance energies {e0:?}");
     hooks::set_body_scales(Some((body_of, e0)));
 }
+
+/// Count-only: the exact Jacobian on a block landing on another
+/// (`e4_scene`), where the contacts hold segments: its products against
+/// the step's (`EMERGE_PROBE_EXACT_CHECK`), the factors built and fallen
+/// back, per frame.
+#[test]
+#[ignore = "probe: run with EMERGE_PROBE_EXACT_CHECK=1 --ignored --nocapture"]
+fn probe_segment_exact_jacobian() {
+    let (mut sim, _) = e4_scene();
+    let _ = hooks::take_exact_gaps();
+    let _ = hooks::take_exact_factors();
+    let clock = std::time::Instant::now();
+    for frame in 1..=frames() {
+        sim.step();
+        let (compared, unassembled, gap) = hooks::take_exact_gaps();
+        let (built, fallen) = hooks::take_exact_factors();
+        if compared + unassembled + built + fallen > 0 {
+            println!(
+                "segments frame {frame} at {:.2} s: products compared {compared}, unassembled {unassembled}, largest relative gap {gap:.3e}; exact factors built {built}, fell back {fallen}",
+                clock.elapsed().as_secs_f64()
+            );
+        }
+    }
+}
+
+/// The impact benchmark's twin on deformable ground: a Plasticine block
+/// dropped onto a Plasticine slab resting on the floor (Crandall et al.'s
+/// fresh record for both, its relaxed moduli and spectrum), so the block's
+/// landing is a contact between two deformable bodies, held through
+/// segments, never a rigid plane. Count and time per frame: the frame's
+/// wall time, its tries and refused tries, Newton iterations, the exact
+/// factors built and fallen back, and the ledger's balance against its
+/// bound. Run with `--ignored --nocapture`.
+#[test]
+#[ignore = "benchmark probe: block landing on a soil body; run with --ignored --nocapture"]
+fn probe_block_on_soil() {
+    let record = crate::materials::relaxation::ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let mut config = SimConfig::earth(48, 0.01, FRAME_S as f32);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+    let mut sim = Simulation::empty(config);
+    let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    material.relaxation = Some(record.spectrum);
+    let id = sim.register_material(Box::new(material)).0;
+    let floor = config.boundary_thickness as f32;
+    // The soil: 40 cells by 6, on the floor.
+    let _soil = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(40, 6))
+            .at(Vec2::new(24.0, floor + 3.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    // The block: 6 cells by 4, its bottom 2 cells above the soil.
+    let _block = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(6, 4))
+            .at(Vec2::new(24.0, floor + 6.0 + 2.0 + 2.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    let _ = hooks::take_exact_factors();
+    let mut allowed = 0.0f64;
+    let mut total = 0.0f64;
+    for frame in 1..=frames() {
+        let clock = std::time::Instant::now();
+        sim.step();
+        let wall = clock.elapsed().as_secs_f64();
+        total += wall;
+        let f = sim.total_lagrangian_frame().expect("the path is on");
+        allowed += f.ledger_allowance();
+        let (built, fallen) = hooks::take_exact_factors();
+        println!(
+            "soil frame {frame}: {:.1} ms, steps {}, rejected {}, newton {}, exact factors built {built} fell back {fallen}, balance {:+.3e} against {:.3e} J/m",
+            1e3 * wall,
+            f.steps,
+            f.rejected,
+            f.newton,
+            f.balance,
+            allowed
+        );
+    }
+    println!("soil total: {total:.2} s over {} frames", frames());
+}
