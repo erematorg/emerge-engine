@@ -152,7 +152,10 @@ impl StepControl {
 /// velocity), `M_c` the consistent mass of the particles. Zero with no held
 /// condition; infinite when `S` is not positive definite (two held rows
 /// dependent), for the caller to take the whole kinetic difference.
-fn held_rows_energy((start, whole, halves): (&State, &State, &State), mass: &[f64]) -> f64 {
+fn held_rows_energy(
+    (start, whole, halves): (&State, &State, &State),
+    (mass, epsilon): (&[f64], f64),
+) -> f64 {
     #[cfg(all(test, feature = "experimental"))]
     hooks::set_rows_split([0.0; 5]);
     let Some(cache) = halves.cache.as_ref() else {
@@ -197,8 +200,36 @@ fn held_rows_energy((start, whole, halves): (&State, &State, &State), mass: &[f6
         rows.push(row);
         moved.push(rate);
     }
-    let band = grid.mass_band(mass, 0.0);
+    // The halves' solve factored this grid's mass band already
+    // (`Factors::mass`, `grid.mass_band(mass, epsilon)`): the same band
+    // when `epsilon` is exactly zero, rebuilt otherwise. The cache's grid
+    // and masses are fixed for its life, and a change of bodies builds a
+    // new cache (`Simulation::build_total_lagrangian_state`, `cache: None`).
+    let rebuilt;
+    let band = match cache.factors.mass.as_ref() {
+        Some(kept) if epsilon.to_bits() == 0 => kept,
+        _ => {
+            rebuilt = grid.mass_band(mass, 0.0);
+            &rebuilt
+        }
+    };
     let solved: Vec<Vec<f64>> = rows.iter().map(|row| band.solve(row)).collect();
+    // `EMERGE_PROBE_MASS_CHECK`: the kept band's solves against a band
+    // built fresh, bit for bit.
+    #[cfg(all(test, feature = "experimental"))]
+    if std::env::var_os("EMERGE_PROBE_MASS_CHECK").is_some() {
+        let fresh = grid.mass_band(mass, 0.0);
+        for (row, kept) in rows.iter().zip(&solved) {
+            let again = fresh.solve(row);
+            assert!(
+                again
+                    .iter()
+                    .zip(kept)
+                    .all(|(a, b)| a.to_bits() == b.to_bits()),
+                "the kept mass band differs from a fresh one"
+            );
+        }
+    }
     let m = rows.len();
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     // The split (`hooks::set_rows_split`), a measurement: each subset's own
@@ -1248,12 +1279,13 @@ pub fn controlled_step(
             // halves' first piece is not seen); the elastic part keeps divisor
             // 3 everywhere.
             let (kinetic_part, elastic_part) = (parts.0 * parts.0, parts.1 * parts.1);
-            let rows_energy = match held_rows_energy((&start, &whole, &halves), mass) {
-                // Two held rows dependent: the whole kinetic difference as
-                // the rows' part (`held_rows_energy`).
-                e if e.is_infinite() => kinetic_part,
-                e => e,
-            };
+            let rows_energy =
+                match held_rows_energy((&start, &whole, &halves), (mass, settings.epsilon)) {
+                    // Two held rows dependent: the whole kinetic difference as
+                    // the rows' part (`held_rows_energy`).
+                    e if e.is_infinite() => kinetic_part,
+                    e => e,
+                };
             let rest_part = (kinetic_part - rows_energy).max(0.0) + elastic_part;
             let rows_energy = if rows_off() { 0.0 } else { rows_energy };
             let pair_error = (rows_energy + rest_part / (divisor * divisor)).sqrt();

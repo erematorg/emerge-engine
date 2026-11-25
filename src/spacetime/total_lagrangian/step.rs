@@ -1175,7 +1175,9 @@ pub(crate) fn contact_step(
                 .collect()
         };
         for candidate in candidates.iter().chain(&everywhere) {
-            if beyond_tolerance(candidate) && !contacts.iter().any(|c| c.key == candidate.key) {
+            // Membership first: a contact in the set was judged at this
+            // geometry by `retain_mut` already.
+            if !contacts.iter().any(|c| c.key == candidate.key) && beyond_tolerance(candidate) {
                 contacts.push(candidate.clone());
                 moved = true;
             }
