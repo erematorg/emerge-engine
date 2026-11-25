@@ -18,6 +18,45 @@ pub struct Elastic {
     pub bulk_viscosity: f64,
     pub relaxation: Relaxation,
     pub active: Option<ActiveFiber>,
+    /// The phase-field damage at the particle (`Damage`; none, intact).
+    pub damage: Option<Damage>,
+}
+
+/// A particle's phase-field damage, `d` in `[0, 1]`, at the step's start
+/// (`d0`, committed) and end (`d1`, the step's unknown; equal to `d0`
+/// outside a step). The tension part of the corotated law is degraded by
+/// `omega(d) = (1 - d)^2` (`phase_field::degradation`, Zhang et al. 2022,
+/// after eq. 9): stored energy `omega(d) psi+ + psi-`, the split on
+/// principal stretches of Zhang et al. 2022, eq. 7, applied to this
+/// engine's corotated energy instead of their neo-Hookean one (an
+/// adaptation, declared in `phase_field`'s module doc).
+///
+/// Adapted, declared: the relaxation branches are not degraded. They enter
+/// neither the degraded stress, nor the degraded stored energy, nor the
+/// crack's driving force `psi+`, so the stress stays the derivative of the
+/// same energy whose tension part drives the crack, and the step's ledger
+/// closes. This supersedes the drive `psi_bar+ + sum Upsilon` planned
+/// before. Its physical consequence: the branches' elastic energy does not
+/// drive the crack, so under fast loading (branches not yet relaxed) a body
+/// cracks later than it would with that energy in the drive; part of a
+/// rate-dependent toughness then comes from this choice, not from a
+/// measurement. Under slow loading the two choices agree. To revisit after
+/// reading in full the finite viscoelastic phase-field models (Yin and
+/// Kaliske; Dammass, Kalina, Ambati and Kaestner 2023; Ciambella, Lancioni
+/// and Stortini 2025).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Damage {
+    pub d0: f64,
+    pub d1: f64,
+}
+
+impl Damage {
+    /// The degradation's step mean, `g_bar = (omega(d0) + omega(d1)) / 2`,
+    /// the product rule's factor on the tension part's discrete gradient.
+    pub(crate) fn mean_degradation(&self) -> f64 {
+        use crate::matter::materials::solid::phase_field::degradation;
+        0.5 * (degradation(self.d0).0 + degradation(self.d1).0)
+    }
 }
 
 /// A muscle fiber in the solid: its measured record, its direction in the
@@ -116,6 +155,7 @@ impl Elastic {
             bulk_viscosity: 0.0,
             relaxation: Relaxation::none(),
             active: None,
+            damage: None,
         }
     }
 
@@ -148,6 +188,7 @@ impl Elastic {
             bulk_viscosity: 0.0,
             relaxation: Relaxation::none(),
             active: None,
+            damage: None,
         }
     }
 
@@ -179,6 +220,7 @@ impl Elastic {
             bulk_viscosity: 0.0,
             relaxation: Relaxation::none(),
             active: None,
+            damage: None,
         }
     }
 
@@ -193,6 +235,7 @@ impl Elastic {
             bulk_viscosity: 0.0,
             relaxation: Relaxation::none(),
             active: None,
+            damage: None,
         }
     }
 
@@ -214,7 +257,24 @@ impl Elastic {
             bulk_viscosity: 0.0,
             relaxation: Relaxation::none(),
             active: None,
+            damage: None,
         }
+    }
+
+    /// The same solid carrying phase-field damage `d` (start and end equal).
+    /// Only the corotated law has its tension split
+    /// (`phase_field::corotated_split_energy`); any other law refuses.
+    pub fn with_damage(self, d: f64) -> Result<Self, &'static str> {
+        if self.law != ElasticLaw::Corotated {
+            return Err("phase-field damage needs the corotated law's tension split");
+        }
+        if !(0.0..=1.0).contains(&d) {
+            return Err("damage lies in [0, 1]");
+        }
+        Ok(Self {
+            damage: Some(Damage { d0: d, d1: d }),
+            ..self
+        })
     }
 
     /// The same solid with a Kelvin-Voigt dashpot of shear viscosity `eta`
@@ -331,12 +391,24 @@ impl Elastic {
     /// `mu |F^ - R^|^2 + K / 2 (J - 1)^2`, as `elastic::shear_energy` and
     /// the gates' volume energy write it.
     pub fn energy(&self, f: DMat2) -> f64 {
-        let base = self.law_energy(f);
+        let base = self.law_energy(f) - self.lost_tension(f.transpose() * f);
         if self.is_relaxing() {
             base + self.relaxation.energy(f.transpose() * f, self.lame())
         } else {
             base
         }
+    }
+
+    /// The tension energy the committed damage has removed, `(1 -
+    /// omega(d0)) psi+(C)` (`Damage`); zero without damage.
+    fn lost_tension(&self, c: DMat2) -> f64 {
+        let Some(damage) = self.damage else {
+            return 0.0;
+        };
+        let (lambda, mu) = self.lame();
+        let (tension, _) =
+            crate::matter::materials::solid::phase_field::corotated_split_energy(c, lambda, mu);
+        (1.0 - crate::matter::materials::solid::phase_field::degradation(damage.d0).0) * tension
     }
 
     /// The elastic law's own stored energy, the branches' left out.
@@ -653,12 +725,38 @@ impl Elastic {
         mean + (2.0 * gap / norm2) * dc
     }
 
+    /// The tension part's discrete gradient, `S+(C_m) + (2 g+ / n) D` with
+    /// `g+ = dpsi+ - 1/2 S+(C_m) : D` (`algorithmic_stress`'s form on
+    /// `psi+`, its increment `phase_field::corotated_tension_energy_
+    /// increment` from `D` itself). With the compression part's the same
+    /// way, the two sum to `algorithmic_stress` (the parts' increments sum to
+    /// the law's), so `S - (1 - g_bar) S_bar+ = S_bar- + g_bar S_bar+`, the
+    /// product rule's discrete gradient of `omega(d) psi+ + psi-` at fixed
+    /// `d` (Miehe et al. 2010, eq. 38), `g_bar` the degradation's step mean.
+    pub(crate) fn tension_algorithmic_stress(&self, c0: DMat2, c1: DMat2) -> DMat2 {
+        use crate::matter::materials::solid::phase_field;
+        let (lambda, mu) = self.lame();
+        let (s_mid, _) = phase_field::corotated_split_second_pk(0.5 * (c0 + c1), lambda, mu);
+        let dc = c1 - c0;
+        let norm2 = dc.x_axis.length_squared() + dc.y_axis.length_squared();
+        if norm2 <= 1e-28 {
+            return s_mid;
+        }
+        let contracted = s_mid.x_axis.dot(dc.x_axis) + s_mid.y_axis.dot(dc.y_axis);
+        let gap =
+            phase_field::corotated_tension_energy_increment(c0, c1, lambda, mu) - 0.5 * contracted;
+        s_mid + (2.0 * gap / norm2) * dc
+    }
+
     /// The step's whole stress between `C_n` and `C_{n+1}`: the law's
     /// (`algorithmic_stress_over`), the dashpot's (`viscous_stress_over`) and
     /// the relaxation branches' (`Relaxation::step_stress`). The one
     /// definition the internal force and its derivative use.
     pub(crate) fn step_stress(&self, c0: DMat2, c1: DMat2, dt: f64) -> DMat2 {
         let mut s = self.algorithmic_stress_over(c0, c1, dt);
+        if let Some(damage) = self.damage {
+            s -= (1.0 - damage.mean_degradation()) * self.tension_algorithmic_stress(c0, c1);
+        }
         if self.is_viscous() {
             s += self.viscous_stress_over(c0, c1, dt);
         }
@@ -709,6 +807,13 @@ impl Elastic {
     ) -> [DMat2; N] {
         #[cfg(all(test, feature = "experimental"))]
         if hooks::split() || hooks::trapezoid() {
+            return dcs.map(|dc| self.step_stress_tangent_by_differences(c0, c1, dt, dc));
+        }
+        // With damage: central differences of the whole step stress, a
+        // declared scaffold until the tension part's derived tangent exists
+        // (`psi+` is C1, not C2: its tangent jumps where a stretch crosses 1,
+        // which the semismooth Newton accepts). Not for timing.
+        if self.damage.is_some() {
             return dcs.map(|dc| self.step_stress_tangent_by_differences(c0, c1, dt, dc));
         }
         // A solid with relaxation branches: the law's derived tangent plus the
@@ -1153,5 +1258,82 @@ mod step_stress_tangent_tests {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod damage_tests {
+    use super::*;
+
+    /// One particle in uniaxial strain under a slow ramp, its damage from
+    /// an independent 0D solve of the same law (written here, not
+    /// `damage.rs`): the midpoint problem `min omega(d_bar) Psi_bar + Gc
+    /// d_bar^2 / (2 l0)` over `d_bar >= d0` (Miehe, Welschinger and
+    /// Hofacker 2010, eq. 38's local form; the midpoint form of the step,
+    /// `d1 = 2 d_bar - d0`), whose stationarity gives `d_bar = 2 Psi_bar /
+    /// (2 Psi_bar + Gc / l0)`, `Psi_bar` the tension energy's step mean.
+    /// This checks `Elastic` given `d` (the degraded stress and energy), not
+    /// `damage.rs`'s solver: the step's tests check the solver's `d` against
+    /// the same 0D stationarity. `Psi_bar` is the endpoints' mean, `(psi+(C0)
+    /// + psi+(C1)) / 2`, the product rule's own (the midpoint value would
+    /// close only to second order).
+    /// Each step closes the ledger: the stored energy's change plus the
+    /// crack energy's equals the stress's work, `1/2 S : dC`, to round-off;
+    /// the damage never falls and stays below 1. Test constants (not a
+    /// material): `Gc / l0` of the order of the ramp's tension energy, so
+    /// the damage grows through most of its range.
+    #[test]
+    fn a_damaged_particle_books_the_crack_energy_exactly() {
+        use crate::matter::materials::solid::phase_field::corotated_split_energy;
+        let (lambda, mu) = (2.0e6, 1.3e6);
+        let (gc, l0) = (2.0, 1.0e-3);
+        let mut solid = Elastic::corotated(lambda, mu)
+            .with_damage(0.0)
+            .expect("the corotated law has its split");
+        let steps = 400;
+        let strain = |k: usize| 0.04 * k as f64 / steps as f64;
+        let f_at = |k: usize| DMat2::from_diagonal(DVec2::new(1.0 + strain(k), 1.0));
+        let (mut worst, mut last_d) = (0.0f64, 0.0f64);
+        for k in 0..steps {
+            let (f0, f1) = (f_at(k), f_at(k + 1));
+            let (c0, c1) = (f0.transpose() * f0, f1.transpose() * f1);
+            let d0 = solid.damage.expect("damaged").d0;
+            let psi_bar = 0.5
+                * (corotated_split_energy(c0, lambda, mu).0
+                    + corotated_split_energy(c1, lambda, mu).0);
+            let d_bar = (2.0 * psi_bar / (2.0 * psi_bar + gc / l0)).max(d0);
+            let d1 = 2.0 * d_bar - d0;
+            assert!(d1 >= d0 && d1 < 1.0, "step {k}: d0 {d0}, d1 {d1}");
+            let stepping = Elastic {
+                damage: Some(Damage { d0, d1 }),
+                ..solid
+            };
+            let s = stepping.step_stress(c0, c1, 1.0);
+            let dc = c1 - c0;
+            let work = 0.5 * (s.x_axis.dot(dc.x_axis) + s.y_axis.dot(dc.y_axis));
+            let stored0 = solid.energy(f0);
+            solid = Elastic {
+                damage: Some(Damage { d0: d1, d1 }),
+                ..solid
+            };
+            let stored1 = solid.energy(f1);
+            let crack = gc / (2.0 * l0) * (d1 * d1 - d0 * d0);
+            let defect = (stored1 - stored0) + crack - work;
+            let scale = stored1.abs() + gc / l0;
+            worst = worst.max(defect.abs() / scale);
+            last_d = d1;
+        }
+        assert!(last_d > 0.5, "the ramp damaged the particle: d = {last_d}");
+        assert!(
+            worst <= 1e-13,
+            "the ledger's largest defect over its scale: {worst:e}"
+        );
+    }
+
+    /// Damage only where the tension split exists.
+    #[test]
+    fn damage_refuses_a_law_without_its_split() {
+        assert!(Elastic::isochoric(1.0, 1.0).with_damage(0.0).is_err());
+        assert!(Elastic::corotated(1.0, 1.0).with_damage(1.5).is_err());
     }
 }
