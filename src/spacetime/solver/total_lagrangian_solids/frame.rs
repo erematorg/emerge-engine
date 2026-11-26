@@ -84,6 +84,14 @@ pub struct TotalLagrangianFrame {
     /// branches ended a kept step at, and the particle-steps beyond their
     /// record's validity limit (`StepReport::relaxation_beyond`).
     pub relaxation_heat: f64,
+    /// The crack energy the phase-field damage stored over the frame's kept
+    /// steps (`StepReport::crack_energy`), and since the start: stored, not
+    /// heat, it is counted in the balance as energy kept in the cracks.
+    pub crack_energy: f64,
+    pub crack_total: f64,
+    /// The damage-side defects the kept steps' alternations stopped at
+    /// (`StepReport::damage_defect`), part of the ledger's allowance.
+    pub damage_defect: f64,
     pub relaxation_strain: f64,
     pub relaxation_beyond: u32,
     /// The most iterations Norton's return took at a particle in the

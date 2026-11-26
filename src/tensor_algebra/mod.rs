@@ -10,7 +10,6 @@ pub(crate) mod frobenius;
 pub mod matrix2;
 pub(crate) mod matrix_exponential;
 /// Test builds only: the probes' and the damage problem's integrals.
-#[cfg(test)]
 pub(crate) mod quadrature;
 pub(crate) mod svd;
 pub(crate) mod symmetric_eigen;

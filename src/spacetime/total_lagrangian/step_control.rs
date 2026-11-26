@@ -526,6 +526,26 @@ type Try = (State, Vec<StepReport>, bool);
 /// report without its timing, its contact flag, its factor selections.
 type KeptHalf = (State, StepReport, bool, Vec<super::solve::Selection>);
 
+/// Each particle's crack drive over a piece, the tension energy's mean over
+/// its ends, `(psi+(C0) + psi+(C1)) / 2` (the product rule's own mean, so the
+/// step ledger closes; the branches excluded, `Damage`); zero where the
+/// particle has no damage or no volume.
+fn damage_drive(solids: &[Elastic], (f0, f1): (&[DMat2], &[DMat2]), v0: &[f64]) -> Vec<f64> {
+    use crate::matter::materials::solid::phase_field::corotated_split_energy;
+    solids
+        .iter()
+        .enumerate()
+        .map(|(p, solid)| {
+            if solid.damage.is_none() || v0[p] <= 0.0 {
+                return 0.0;
+            }
+            let (lambda, mu) = solid.lame();
+            let tension = |f: DMat2| corotated_split_energy(f.transpose() * f, lambda, mu).0;
+            0.5 * (tension(f0[p]) + tension(f1[p]))
+        })
+        .collect()
+}
+
 /// `a s + b t`, the states' linear combination (positions, velocities and
 /// deformation gradients alike; the cache is not combined).
 fn combine(a: f64, s: &State, b: f64, t: &State) -> State {
@@ -922,21 +942,141 @@ pub fn controlled_step(
             }
             #[cfg(all(test, feature = "experimental"))]
             hooks::set_piece((pieces, piece));
-            let mut report = step_total_lagrangian_contact(
-                layout,
-                Particles {
-                    x: &mut s.x,
-                    v: &mut s.v,
-                    f: &mut s.f,
-                    mass,
-                    v0,
-                },
-                reference,
-                &s.solids,
-                (dt / pieces as f64, ContactMode::Velocity, gravity),
-                (set, penalty, settings),
-                &mut s.cache,
-            );
+            // The phase-field damage, by alternate minimisation (Bourdin,
+            // Francfort and Marigo, J. Elasticity 91 (2008), sec. 8.2.1,
+            // Algorithm 1): the displacement solved at fixed damage, then the
+            // damage at fixed displacement (`damage::step_damage`), and again
+            // from the piece's start. Adapted, declared: a dynamic midpoint
+            // step instead of their quasi-static one, and stopped on the
+            // ledger's damage-side defect instead of `|v(p) - v(p-1)| <= delta`:
+            // the step's ledger closes exactly when the damage meets its
+            // midpoint stationarity for the final drive (`Elastic` with
+            // `Damage`), so what an alternation leaves open is `sum_p V_p
+            // (omega(d1_p) - omega(d0_p)) (Psi_final,p - Psi_used,p)`, judged
+            // against the piece's residual work. An active upper bound
+            // (`d1 <= 1` would lose energy) or the alternations' cap refuses
+            // the try.
+            let damaged = s.cache.as_ref().and_then(|c| c.damage.clone());
+            let piece_start = damaged
+                .as_ref()
+                .map(|_| (s.x.clone(), s.v.clone(), s.f.clone(), s.cache.clone()));
+            if let Some(field) = &damaged {
+                let grid = &s.cache.as_ref().expect("a damaged body has its cache").grid;
+                for (p, solid) in s.solids.iter_mut().enumerate() {
+                    if v0[p] > 0.0 {
+                        let (d, _) = field.nodes.read(grid, &field.d0, p);
+                        solid.damage = Some(Damage { d0: d, d1: d });
+                    }
+                }
+            }
+            let (mut used, mut end, mut alternations) = (None::<Vec<f64>>, None::<Vec<f64>>, 0u32);
+            let mut report = loop {
+                let mut report = step_total_lagrangian_contact(
+                    layout,
+                    Particles {
+                        x: &mut s.x,
+                        v: &mut s.v,
+                        f: &mut s.f,
+                        mass,
+                        v0,
+                    },
+                    reference,
+                    &s.solids,
+                    (dt / pieces as f64, ContactMode::Velocity, gravity),
+                    (set, penalty, settings),
+                    &mut s.cache,
+                );
+                let (Some(field), Some(start)) = (&damaged, &piece_start) else {
+                    break report;
+                };
+                alternations += 1;
+                report.damage_alternations = alternations;
+                let drive = damage_drive(&s.solids, (&start.2, &s.f), v0);
+                if let Some(used) = &used {
+                    let defect: f64 = s
+                        .solids
+                        .iter()
+                        .enumerate()
+                        .filter_map(|(p, solid)| solid.damage.map(|d| (p, d)))
+                        .map(|(p, d)| {
+                            use crate::matter::materials::solid::phase_field::degradation;
+                            v0[p]
+                                * (degradation(d.d1).0 - degradation(d.d0).0)
+                                * (drive[p] - used[p])
+                        })
+                        .sum();
+                    #[cfg(all(test, feature = "experimental"))]
+                    hooks::add_damage_defect(alternations, defect);
+                    if defect.abs() <= report.residual_work {
+                        report.damage_defect = defect.abs();
+                        break report;
+                    }
+                    if alternations >= settings.max_damage_alternations {
+                        #[cfg(all(test, feature = "experimental"))]
+                        hooks::add_damage_refusal(1);
+                        // Refused, not merely unconverged: a solve that
+                        // stagnated on its noise does not keep the try.
+                        (report.converged, report.stagnated) = (false, false);
+                        break report;
+                    }
+                }
+                let grid = &s.cache.as_ref().expect("stepped").grid;
+                let solved = match super::damage::step_damage(
+                    (grid, &field.nodes),
+                    (v0, &drive),
+                    &field.d0,
+                    field.crack,
+                    (
+                        settings.damage_step_tolerance,
+                        settings.max_damage_iterations,
+                    ),
+                ) {
+                    Ok(solved) if !solved.bound_active => {
+                        report.damage_iterations += solved.solved.iterations;
+                        report.damage_blocked += solved.solved.zero_steps;
+                        solved
+                    }
+                    other => {
+                        #[cfg(all(test, feature = "experimental"))]
+                        hooks::add_damage_refusal(if other.is_ok() { 0 } else { 2 });
+                        // The refusal's kind is read by the probes only.
+                        #[cfg(not(all(test, feature = "experimental")))]
+                        drop(other);
+                        // Refused, not merely unconverged: a solve that
+                        // stagnated on its noise does not keep the try.
+                        (report.converged, report.stagnated) = (false, false);
+                        break report;
+                    }
+                };
+                for (p, solid) in s.solids.iter_mut().enumerate() {
+                    if let Some(damage) = solid.damage.as_mut() {
+                        damage.d1 = field.nodes.read(grid, &solved.end, p).0;
+                    }
+                }
+                end = Some(solved.end);
+                used = Some(drive);
+                let (x, v, f, cache) = start;
+                (s.x, s.v, s.f, s.cache) = (x.clone(), v.clone(), f.clone(), cache.clone());
+            };
+            // The kept damage: each particle's end becomes its start, the
+            // field's end its start, and the crack energy's change books the
+            // energy the degradation released.
+            if let (Some(field), Some(end)) = (&damaged, end) {
+                let grid = &s.cache.as_ref().expect("stepped").grid;
+                let crack =
+                    |d: &[f64]| super::damage::crack_energy(grid, &field.nodes, v0, d, field.crack);
+                report.crack_energy = crack(&end) - crack(&field.d0);
+                for solid in s.solids.iter_mut() {
+                    if let Some(damage) = solid.damage.as_mut() {
+                        damage.d0 = damage.d1;
+                    }
+                }
+                if let Some(cache) = s.cache.as_mut()
+                    && let Some(kept) = cache.damage.as_mut()
+                {
+                    kept.d0 = end;
+                }
+            }
             // The kept step advances the plastic states (the return map at
             // the step's end) and the relaxation branches (their update), their
             // dissipation into the particles' heat.

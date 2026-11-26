@@ -87,6 +87,30 @@ pub(crate) struct Crack {
     pub(crate) l0: f64,
 }
 
+/// The damage a body carries across steps: its nodal field at the last
+/// kept step's end, the nodes it lives on (built once from the reference
+/// grid, shared between tries) and the crack's constants. Carried in the
+/// step's cache, so a try copies it and a kept step commits it.
+#[derive(Clone)]
+pub(crate) struct DamageField {
+    pub(crate) d0: Vec<f64>,
+    pub(crate) nodes: std::sync::Arc<Nodes>,
+    pub(crate) crack: Crack,
+}
+
+impl DamageField {
+    /// An intact body's field (`d = 0`) on the nodes of particles at
+    /// reference positions `x` with reference volumes `volume`.
+    pub(crate) fn intact(grid: &Grid, x: &[DVec2], volume: &[f64], crack: Crack) -> Self {
+        let nodes = Nodes::of(grid, x, volume);
+        Self {
+            d0: vec![0.0; nodes.len()],
+            nodes: std::sync::Arc::new(nodes),
+            crack,
+        }
+    }
+}
+
 /// The damage field's nodes: the first lattice's faces some particle with
 /// volume, or a point of its domain, reaches, numbered compactly; each
 /// particle's domain points; and the gradient term's matrix `L`.
@@ -277,6 +301,7 @@ impl Nodes {
 /// answer.
 pub(crate) struct Damaged {
     pub(crate) end: Vec<f64>,
+    #[cfg(test)]
     pub(crate) mid: Vec<f64>,
     pub(crate) solved: Solved,
     /// Whether an upper bound (`d1_I <= 1`) carries a positive multiplier.
@@ -452,6 +477,7 @@ pub(crate) fn step_damage(
     let end = mid.iter().zip(d0).map(|(m, s)| 2.0 * m - s).collect();
     Ok(Damaged {
         end,
+        #[cfg(test)]
         mid,
         solved,
         bound_active,

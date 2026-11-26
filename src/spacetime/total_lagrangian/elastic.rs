@@ -1277,6 +1277,7 @@ mod damage_tests {
     /// the same 0D stationarity. `Psi_bar` is the endpoints' mean,
     /// `(psi+(C0) + psi+(C1)) / 2`, the product rule's own (the midpoint
     /// value would close only to second order).
+    ///
     /// Each step closes the ledger: the stored energy's change plus the
     /// crack energy's equals the stress's work, `1/2 S : dC`, to round-off;
     /// the damage never falls and stays below 1. Test constants (not a

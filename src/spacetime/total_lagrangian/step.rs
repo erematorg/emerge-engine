@@ -30,6 +30,9 @@ pub struct LagrangianCache {
     /// Each enclosed fluid's pressure at the last step's end
     /// (`ContactSet::enclosures`), the next step's start.
     pub(crate) enclosure_pressures: Vec<f64>,
+    /// The phase-field damage's nodal field and its nodes
+    /// (`damage::DamageField`); none, no damage.
+    pub(crate) damage: Option<super::damage::DamageField>,
 }
 
 /// Whether two slices hold the same values bit for bit.
@@ -59,6 +62,36 @@ fn refresh_matter(
 }
 
 impl LagrangianCache {
+    /// Gives the body phase-field damage, intact (`d = 0`), on this cache's
+    /// grid: the crack's critical energy release rate `gc` (J/m^2) and width
+    /// parameter `l0` (m), measured values; `x` the particles' reference
+    /// positions, `volume` their reference volumes. The solids must carry
+    /// `Damage` (`Elastic::with_damage`) for the step to degrade them.
+    /// Returns the particle domains a knot line cuts and the nodes no
+    /// particle's centre reaches (seen only by domain points), both expected
+    /// 0 on a body spawned on the grid's own lattice: a nonzero count means
+    /// the reference positions are off the grid's cells.
+    pub fn enable_damage(
+        &mut self,
+        x: &[DVec2],
+        volume: &[f64],
+        gc: f64,
+        l0: f64,
+    ) -> (usize, usize) {
+        let field = super::damage::DamageField::intact(
+            &self.grid,
+            x,
+            volume,
+            super::damage::Crack { gc, l0 },
+        );
+        let counts = (
+            field.nodes.straddling,
+            field.nodes.centred.iter().filter(|&&seen| !seen).count(),
+        );
+        self.damage = Some(field);
+        counts
+    }
+
     /// The heat friction made in each particle since the last call, and
     /// starts counting again.
     pub fn take_heat(&mut self) -> Vec<f64> {
@@ -105,6 +138,7 @@ impl LagrangianCache {
             matter: (mass.to_vec(), v0.to_vec()),
             planes: Vec::new(),
             enclosure_pressures: Vec::new(),
+            damage: None,
         }
     }
 }
@@ -151,6 +185,7 @@ pub(crate) fn step_total_lagrangian(
         matter: (mass.to_vec(), v0.to_vec()),
         planes: Vec::new(),
         enclosure_pressures: Vec::new(),
+        damage: None,
     });
     let grid = &*grid;
     let mut phases = [clock.elapsed().as_secs_f64(), 0.0, 0.0, 0.0, 0.0];
@@ -503,6 +538,7 @@ pub(crate) fn contact_step(
         matter: (mass.to_vec(), v0.to_vec()),
         planes: Vec::new(),
         enclosure_pressures: Vec::new(),
+        damage: None,
     });
     let grid = &*grid;
     // The multipliers' (Uzawa) penalty, an iteration parameter: the

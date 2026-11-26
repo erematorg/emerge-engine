@@ -60,7 +60,6 @@ use rayon::prelude::*;
 /// The active-set method for the damage problem's quadratic program, and
 /// the damage field's step: test builds only until the step solves the
 /// damage beside the motion (fracture on the precise path).
-#[cfg(test)]
 mod active_set;
 /// The axisymmetric path's axis on the grid.
 #[cfg(all(test, feature = "experimental"))]
@@ -72,7 +71,6 @@ mod axisymmetric_probes;
 mod band;
 mod basis;
 mod contact;
-#[cfg(test)]
 mod damage;
 #[cfg(all(test, feature = "experimental"))]
 #[path = "probes/diagnostics.rs"]
@@ -211,6 +209,19 @@ pub struct ConservingSettings {
     /// Hold a contact from the step in which its free-flight gap closes
     /// (`step_total_lagrangian_contact`), not only once it is crossed.
     pub forecast_activation: bool,
+    /// Phase-field damage: the alternations (displacement, then damage)
+    /// allowed in one piece before the try is refused and the step halved.
+    /// It bounds cost only: a refused try is never kept, so the kept state's
+    /// accuracy does not depend on it.
+    pub max_damage_alternations: u32,
+    /// Phase-field damage: the active set method's test of a zero step
+    /// (`p = 0`, Nocedal and Wright Algorithm 16.3) in the scaled unknowns,
+    /// whose entries are of order one: a round-off threshold, not a
+    /// convergence criterion (the method ends exactly, sec. 16.5).
+    pub damage_step_tolerance: f64,
+    /// Phase-field damage: the active set iterations allowed before the
+    /// solve fails and the try is refused. Cost bound only, as above.
+    pub max_damage_iterations: usize,
 }
 
 impl Default for ConservingSettings {
@@ -230,6 +241,15 @@ impl Default for ConservingSettings {
             // motion. Being relative, it holds at any step length.
             contact_tolerance: 1e-9,
             forecast_activation: false,
+            // Open gap: no source gives a count; reaching it costs a halved
+            // step, never accuracy. Removed once the alternation's
+            // convergence is bounded (Storvik et al. 2021 acceleration, to
+            // be read in full first).
+            max_damage_alternations: 30,
+            // About 45 ulp of 1.
+            damage_step_tolerance: 1e-14,
+            // Finite termination makes this a guard against a stalled solve.
+            max_damage_iterations: 10_000,
         }
     }
 }
@@ -319,6 +339,22 @@ pub struct StepReport {
     /// stored energy's change exactly), so its equations held to Newton's
     /// tolerance bound the step's energy error by this.
     pub residual_work: f64,
+    /// The crack energy's change over the step (`damage::crack_energy`,
+    /// the phase-field damage's), J per unit thickness; zero without damage.
+    pub crack_energy: f64,
+    /// The damage's alternations in the step (the displacement solved, the
+    /// damage solved from it, until the ledger's damage-side defect is
+    /// within the step's residual work); zero without damage.
+    pub damage_alternations: u32,
+    /// The damage solver's iterations over the step's alternations, and
+    /// those whose step was blocked at length zero (`active_set::Solved`).
+    pub damage_iterations: usize,
+    pub damage_blocked: usize,
+    /// The damage-side defect the alternations stopped at, `|sum_p V_p
+    /// (omega(d1_p) - omega(d0_p)) (Psi_final,p - Psi_used,p)|` (J per unit
+    /// thickness): the energy the step's ledger is left open by, at most
+    /// `residual_work`, booked in the ledger's allowance as measured.
+    pub damage_defect: f64,
     /// The unconverged residual's net force per axis, N/m: the internal
     /// forces sum to zero (the basis's partition of unity), so the step's
     /// momentum change differs from the external and wall impulses by `dt`

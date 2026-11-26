@@ -190,6 +190,8 @@ pub(crate) struct TotalLagrangianState {
     heat: f64,
     /// The work the active fibers did since the start (`StepReport::active`).
     active_work: f64,
+    /// The crack energy stored since the start (`StepReport::crack_energy`).
+    crack_energy: f64,
     /// The work of the impulses given from outside since the start
     /// (`kick_total_lagrangian_body`).
     external_work: f64,
@@ -897,6 +899,7 @@ impl Simulation {
             heat_debt: vec![0.0; n],
             heat: 0.0,
             active_work: 0.0,
+            crack_energy: 0.0,
             external_work: 0.0,
             start_energy: 0.0,
             tolerance_energy: 0.0,
@@ -1072,7 +1075,12 @@ impl Simulation {
         // The modal flight and rest carry a free body's own modes, which do
         // not hold an enclosed fluid's area: such a body is stepped
         // (declared; removal: the enclosures' constraint in the modes).
-        let carried = !active && state.enclosures.is_empty();
+        // A body with phase-field damage is stepped too: its modes change as
+        // it degrades, and its crack energy has no modal form (declared:
+        // damaged bodies never fly modally nor rest).
+        let carried = !active
+            && state.enclosures.is_empty()
+            && state.cache.as_ref().is_none_or(|c| c.damage.is_none());
         frame.modal = config.modal_flight
             && carried
             && Self::fly_total_lagrangian_frame(
@@ -1232,6 +1240,9 @@ impl Simulation {
                 state.active_work += kept.active;
                 frame.plastic_work += kept.plastic;
                 frame.relaxation_heat += kept.relaxation;
+                frame.crack_energy += kept.crack_energy;
+                frame.damage_defect += kept.damage_defect;
+                state.crack_energy += kept.crack_energy;
                 frame.relaxation_strain = frame.relaxation_strain.max(kept.relaxation_strain);
                 frame.relaxation_beyond += kept.relaxation_beyond;
                 frame.norton_iterations = frame.norton_iterations.max(kept.norton_iterations);
@@ -1375,7 +1386,8 @@ impl Simulation {
         frame.tolerance_energy = state.tolerance_energy;
         frame.active_total = state.active_work;
         frame.external_total = state.external_work;
-        frame.balance = frame.energy + frame.heat
+        frame.crack_total = state.crack_energy;
+        frame.balance = frame.energy + frame.heat + frame.crack_total
             - frame.start_energy
             - frame.active_total
             - frame.external_total;
@@ -1771,6 +1783,43 @@ impl Simulation {
         state.last_held.clear();
     }
 
+    /// Gives the precise path's solid particles phase-field damage, intact
+    /// (`d = 0`): the crack's critical energy release rate `gc` (J/m^2) and
+    /// width parameter `l0` (m), measured values. Their tension part is
+    /// degraded as the damage grows (`Elastic::with_damage`; the corotated
+    /// law only), the crack energy is booked in the frame's balance, and the
+    /// damaged bodies are always stepped (no modal flight nor rest). The grid
+    /// is built by the first step, so call this after one. Returns the
+    /// particle domains a knot line cuts and the nodes no particle's centre
+    /// reaches (`LagrangianCache::enable_damage`; both expected 0).
+    pub fn enable_total_lagrangian_damage(
+        &mut self,
+        gc: f64,
+        l0: f64,
+    ) -> Result<(usize, usize), &'static str> {
+        let state = self
+            .total_lagrangian
+            .as_mut()
+            .ok_or("not on the total Lagrangian path")?;
+        let TotalLagrangianState {
+            reference,
+            v0,
+            solids,
+            particles,
+            cache,
+            ..
+        } = state;
+        let cache = cache
+            .as_mut()
+            .ok_or("the grid is built by the first step: step once first")?;
+        for p in 0..*particles {
+            if v0[p] > 0.0 {
+                solids[p] = solids[p].with_damage(0.0)?;
+            }
+        }
+        Ok(cache.enable_damage(reference, v0, gc, l0))
+    }
+
     pub fn total_lagrangian_frame(&self) -> Option<TotalLagrangianFrame> {
         self.total_lagrangian.as_ref().map(|s| s.frame)
     }
@@ -1851,6 +1900,10 @@ mod impact_anatomy_probes;
 #[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/equilibrium_tests.rs"]
 mod equilibrium_tests;
+
+#[cfg(all(test, feature = "experimental"))]
+#[path = "total_lagrangian_solids/probes/fracture_tests.rs"]
+mod fracture_tests;
 
 #[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/probes.rs"]

@@ -34,7 +34,6 @@ pub(crate) fn product(a: &[f64], b: &[f64], n: usize) -> Vec<f64> {
 /// `None` at a pivot that is not positive (the matrix not numerically
 /// definite). Test builds only until the step's damage problem uses it
 /// (`spacetime::total_lagrangian::active_set`).
-#[cfg(test)]
 pub(crate) fn cholesky(a: &[f64], n: usize) -> Option<Vec<f64>> {
     let mut l = vec![0.0; n * n];
     for i in 0..n {
@@ -54,7 +53,6 @@ pub(crate) fn cholesky(a: &[f64], n: usize) -> Option<Vec<f64>> {
 }
 
 /// `A^-1 b` from `cholesky(A)`: forward, then back substitution.
-#[cfg(test)]
 pub(crate) fn cholesky_solve(l: &[f64], b: &[f64], n: usize) -> Vec<f64> {
     let mut y = b.to_vec();
     for i in 0..n {

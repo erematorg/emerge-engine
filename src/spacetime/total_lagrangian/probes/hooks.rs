@@ -1477,6 +1477,33 @@ pub(crate) fn take_response_use() -> (u64, u64) {
     std::mem::take(&mut *RESPONSE_USE.lock().expect("response use lock"))
 }
 
+/// The damage's alternations: per alternation (from the second), the
+/// ledger's damage-side defect (`step_control`'s `run`), J.
+static DAMAGE_DEFECTS: std::sync::Mutex<Vec<(u32, f64)>> = std::sync::Mutex::new(Vec::new());
+
+pub(crate) fn add_damage_defect(alternation: u32, defect: f64) {
+    DAMAGE_DEFECTS
+        .lock()
+        .expect("damage defects lock")
+        .push((alternation, defect));
+}
+
+/// The damage's refused tries by cause (`step_control`'s `run`): an active
+/// upper bound, the alternations' cap, the solver's failure.
+static DAMAGE_REFUSALS: std::sync::Mutex<[u32; 3]> = std::sync::Mutex::new([0; 3]);
+
+pub(crate) fn add_damage_refusal(cause: usize) {
+    DAMAGE_REFUSALS.lock().expect("damage refusals lock")[cause] += 1;
+}
+
+pub(crate) fn take_damage_refusals() -> [u32; 3] {
+    std::mem::take(&mut *DAMAGE_REFUSALS.lock().expect("damage refusals lock"))
+}
+
+pub(crate) fn take_damage_defects() -> Vec<(u32, f64)> {
+    std::mem::take(&mut *DAMAGE_DEFECTS.lock().expect("damage defects lock"))
+}
+
 pub(crate) fn take_responses() -> (f64, f64) {
     std::mem::take(&mut *RESPONSES.lock().expect("responses lock"))
 }

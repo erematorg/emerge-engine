@@ -144,6 +144,7 @@ pub(crate) fn step_total_lagrangian_eg2(
         matter: (mass.to_vec(), v0.to_vec()),
         planes: Vec::new(),
         enclosure_pressures: Vec::new(),
+        damage: None,
     });
     let grid = &*grid;
     let eps = settings.epsilon;
