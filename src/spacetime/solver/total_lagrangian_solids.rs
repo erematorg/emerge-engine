@@ -148,6 +148,12 @@ pub(crate) struct TotalLagrangianState {
     modal_refused: [u64; 3],
     modal_check_failed: u64,
     modal_rest_refused: u64,
+    /// The step tolerance a modal segment is held to (`modal_energy_kept`),
+    /// the bound the last kept segment was held to, J/m, and the segments
+    /// refused for changing by more.
+    modal_tolerance: f64,
+    modal_energy_bound: f64,
+    modal_energy_refused: u64,
     /// Whether a step has held a contact since the last flight ended
     /// (`handoff`: a flight resumes only after a contact has ended).
     held_since_flight: bool,
@@ -158,6 +164,65 @@ pub(crate) struct TotalLagrangianState {
     exponential: Option<exponential_flight::Exponential>,
     #[cfg(all(test, feature = "experimental"))]
     exponential_log: Vec<exponential_flight::Record>,
+}
+
+/// The solids' energy, J/m: kinetic, stored (the step's law) and gravity's.
+pub(crate) fn solids_energy(state: &TotalLagrangianState, gravity: DVec2) -> f64 {
+    (0..state.particles)
+        .map(|p| {
+            let (kinetic, stored, potential) = frame::particle_energy(state, gravity, p);
+            kinetic + stored - potential
+        })
+        .sum()
+}
+
+/// Whether a modal segment (a flight or a rest, rebuilt at its end) kept the
+/// energy: its change under the material's own law, plus the heat its
+/// branches made, within `TotalLagrangianState::modal_energy_bound`. Counted
+/// in `modal_energy_refused` if not; the caller then restores the segment's
+/// start and steps it.
+///
+/// The modes are exact for the linearised law only, so the rebuilt state's
+/// law energy differs from the start's by the linearisation's residual (and,
+/// entering a rest, by the held points' normal velocity the constrained
+/// modes leave out). Neither is a physical exchange, so neither may leave
+/// the ledger: a segment is kept only when it is as good as a step. The
+/// bound is the step's own. Its error control keeps the local error
+/// `||e||_E <= tol sqrt(E0)` in
+/// the energy norm `||.||_E` (`tolerance_energy`), `E = ||x||_E^2` the
+/// kinetic and stored energy. A state within that error of `x` has an
+/// energy within `|E(x + e) - E(x)| <= 2 ||x||_E ||e||_E + ||e||_E^2 = 2 tol
+/// sqrt(E E0) + tol^2 E0` (the triangle inequality, squared), `E` the
+/// segment start's kinetic and stored energy (gravity's potential is
+/// linear in the positions and carries no such error). Derived here, no
+/// factor chosen. It shrinks with the tolerance, so the kept segments
+/// converge with it; a refused one costs a stepped frame.
+pub(crate) fn modal_energy_kept(
+    state: &mut TotalLagrangianState,
+    gravity: DVec2,
+    (before, held): (f64, f64),
+    heat: f64,
+) -> bool {
+    let (tol, e0) = (state.modal_tolerance, state.tolerance_energy);
+    let bound = 2.0 * tol * (held.max(0.0) * e0).sqrt() + tol * tol * e0;
+    let change = solids_energy(state, gravity) + heat - before;
+    let kept = change.abs() <= bound;
+    state.modal_energy_refused += u64::from(!kept);
+    if kept {
+        state.modal_energy_bound = bound;
+    }
+    kept
+}
+
+/// The solids' kinetic and stored energy, J/m (the energy norm's square,
+/// `modal_energy_kept`).
+pub(crate) fn kinetic_and_stored(state: &TotalLagrangianState) -> f64 {
+    (0..state.particles)
+        .map(|p| {
+            0.5 * state.mass[p] * state.v[p].length_squared()
+                + state.v0[p] * state.solids[p].energy(state.f[p])
+        })
+        .sum()
 }
 
 /// A body's contact outline: its points and the indices of its corners
@@ -451,6 +516,9 @@ impl Simulation {
             modal_refused: [0; 3],
             modal_check_failed: 0,
             modal_rest_refused: 0,
+            modal_tolerance: 0.0,
+            modal_energy_bound: 0.0,
+            modal_energy_refused: 0,
             held_since_flight: false,
             frame: TotalLagrangianFrame::default(),
             #[cfg(all(test, feature = "experimental"))]
@@ -499,13 +567,7 @@ impl Simulation {
     /// The solids' energy, J/m: kinetic, stored (the step's law) and
     /// gravity's.
     fn total_lagrangian_energy(&self, state: &TotalLagrangianState) -> f64 {
-        let gravity = self.total_lagrangian_gravity();
-        (0..state.particles)
-            .map(|p| {
-                let (kinetic, stored, potential) = frame::particle_energy(state, gravity, p);
-                kinetic + stored - potential
-            })
-            .sum()
+        solids_energy(state, self.total_lagrangian_gravity())
     }
 
     /// One frame on this path: controlled steps until the frame's time is
@@ -546,6 +608,7 @@ impl Simulation {
         let mut state = self.total_lagrangian.take().expect("built above");
         let scale = state.tolerance_energy.max(f64::MIN_POSITIVE).sqrt();
         let mut frame = TotalLagrangianFrame::default();
+        state.modal_tolerance = config.tolerance;
         let framing = std::time::Instant::now();
         let length = f64::from(self.config.dt);
         frame.modal = config.modal_flight
@@ -560,6 +623,9 @@ impl Simulation {
             frame.relaxation_strain = flight.strain;
             self.deposit_total_lagrangian_heat(&mut state, &made);
         }
+        if frame.modal {
+            frame.modal_energy_bound += state.modal_energy_bound;
+        }
         let now = state.time;
         frame.modal_rest = !frame.modal
             && config.modal_rest
@@ -573,6 +639,9 @@ impl Simulation {
             frame.relaxation_heat = made.iter().sum();
             frame.relaxation_strain = rest.strain;
             self.deposit_total_lagrangian_heat(&mut state, &made);
+        }
+        if frame.modal_rest {
+            frame.modal_energy_bound += state.modal_energy_bound;
         }
         // A modal frame takes no step; a stepped one first records the held
         // set it starts from (a rest needs two stepped frames ending on the
@@ -597,6 +666,9 @@ impl Simulation {
                 self.fly_as_far_as_clear(&mut state, (&planes, gravity), (now, now + length));
             if reach > now {
                 state.held_since_flight = false;
+            }
+            if reach > now {
+                frame.modal_energy_bound += state.modal_energy_bound;
             }
             frame.flown += reach - now;
             flown_change += change;
@@ -707,6 +779,7 @@ impl Simulation {
                     self.fly_as_far_as_clear(&mut state, (&planes, gravity), (at, now + length));
                 if reach > at {
                     frame.flown += reach - at;
+                    frame.modal_energy_bound += state.modal_energy_bound;
                     flown_change += change;
                     remaining = now + length - reach;
                     state.held_since_flight = false;
@@ -767,6 +840,7 @@ impl Simulation {
         ] = state.modal_refused;
         frame.modal_refused = state.modal_refused.iter().sum();
         frame.modal_check_failed = state.modal_check_failed;
+        frame.modal_energy_refused = state.modal_energy_refused;
         frame.modal_rest_refused = state.modal_rest_refused;
         frame.tolerance_energy = state.tolerance_energy;
         frame.balance = frame.energy + frame.heat - frame.start_energy;
@@ -891,6 +965,8 @@ impl Simulation {
         let Some(Some(modes)) = state.modes.take() else {
             return false;
         };
+        let before = (solids_energy(state, gravity), kinetic_and_stored(state));
+        let solids = state.solids.clone();
         let start = (state.x.clone(), state.v.clone(), state.f.clone());
         if !flight.rebuild(&modes, gravity, t1, state) {
             state.modes = Some(Some(modes));
@@ -920,6 +996,14 @@ impl Simulation {
             return false;
         }
         flight.carry_branches(&modes, state, &start.2);
+        let made: f64 = flight.heat.iter().sum();
+        if !modal_energy_kept(state, gravity, before, made) {
+            (state.x, state.v, state.f) = start;
+            state.solids = solids;
+            state.modes = Some(Some(modes));
+            state.hand_backs += 1;
+            return false;
+        }
         state.modes = Some(Some(modes));
         state.flight = Some(flight);
         state.modal_frames += 1;

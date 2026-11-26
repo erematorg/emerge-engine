@@ -119,7 +119,7 @@ fn flown(sim: &mut Simulation, frames: usize) -> Flown {
             !(frame.modal && frame.contacts > 0),
             "a modal frame held a contact"
         );
-        allowed += frame.residual_work + frame.contact_work_bound + frame.modal_energy_change.abs();
+        allowed += frame.residual_work + frame.contact_work_bound + frame.modal_energy_bound;
         let round_off = count
             * f64::EPSILON
             * (frame.parts.iter().map(|e| e.abs()).sum::<f64>()

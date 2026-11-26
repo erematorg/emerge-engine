@@ -171,7 +171,7 @@ fn hydrostatic(
 fn stepped(sim: &mut Simulation, allowed: &mut f64) -> f64 {
     sim.step();
     let f = sim.total_lagrangian_frame().expect("the path is on");
-    *allowed += f.residual_work + f.contact_work_bound + f.modal_energy_change.abs();
+    *allowed += f.residual_work + f.contact_work_bound + f.modal_energy_bound;
     let count = sim.particles().len() as f64;
     let round_off = count
         * f64::EPSILON

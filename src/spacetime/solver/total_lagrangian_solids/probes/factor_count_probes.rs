@@ -164,7 +164,7 @@ fn probe_s1_norton() {
                 sim.step();
                 let f = sim.total_lagrangian_frame().expect("on");
                 plastic += f.plastic_work;
-                allowed += f.residual_work + f.contact_work_bound + f.modal_energy_change.abs();
+                allowed += f.residual_work + f.contact_work_bound + f.modal_energy_bound;
                 let round_off = count
                     * f64::EPSILON
                     * (f.parts.iter().map(|e| e.abs()).sum::<f64>()
@@ -384,7 +384,7 @@ fn probe_inert_boundary_faces() {
             for _ in 0..per {
                 sim.step();
                 let f = sim.total_lagrangian_frame().expect("on");
-                allowed += f.residual_work + f.contact_work_bound + f.modal_energy_change.abs();
+                allowed += f.residual_work + f.contact_work_bound + f.modal_energy_bound;
                 let round_off = count
                     * f64::EPSILON
                     * (f.parts.iter().map(|e| e.abs()).sum::<f64>()

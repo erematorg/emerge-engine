@@ -13,7 +13,8 @@
 //! contact, so the step and the flight do not alternate as the body nears
 //! the wall. Each flown segment's energy change (the linearisation's
 //! residual) enters the frame's `modal_energy_change`, as a flown frame's
-//! does. Undamped flights only: a damped flight's propagator advances whole
+//! does; a segment that changes it beyond the step's bound is stepped
+//! instead (`modal_energy_kept`). Undamped flights only: a damped flight's propagator advances whole
 //! frames (`Flight::rebuild`), so with relaxation branches the frame is
 //! stepped as before (declared).
 
@@ -268,6 +269,8 @@ impl Simulation {
             return (t0, 0.0);
         };
         let before = self.total_lagrangian_energy(state);
+        let held = kinetic_and_stored(state);
+        let solids = state.solids.clone();
         let start = (state.x.clone(), state.v.clone(), state.f.clone());
         if !flight.rebuild(&modes, gravity, reach, state) {
             state.modes = Some(Some(modes));
@@ -295,6 +298,14 @@ impl Simulation {
             return (t0, 0.0);
         }
         flight.carry_branches(&modes, state, &start.2);
+        // Undamped here (above): no heat made.
+        if !modal_energy_kept(state, gravity, (before, held), 0.0) {
+            (state.x, state.v, state.f) = start;
+            state.solids = solids;
+            state.modes = Some(Some(modes));
+            state.hand_backs += 1;
+            return (t0, 0.0);
+        }
         state.modes = Some(Some(modes));
         let change = self.total_lagrangian_energy(state) - before;
         if reach >= t1 {

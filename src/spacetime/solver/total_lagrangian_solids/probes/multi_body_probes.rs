@@ -213,7 +213,7 @@ fn run_scene(label: &str, (mut sim, tags): (Simulation, Vec<u32>), roles: &[Role
             .filter(|(a, b)| a != b)
             .count();
         let body_body = body_body_conditions(&sim, &owner);
-        allowed += f.residual_work + f.contact_work_bound + f.modal_energy_change.abs();
+        allowed += f.residual_work + f.contact_work_bound + f.modal_energy_bound;
         let count = sim.particles().len() as f64;
         let round_off = count
             * f64::EPSILON

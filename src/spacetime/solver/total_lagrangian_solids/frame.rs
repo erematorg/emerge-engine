@@ -106,6 +106,12 @@ pub struct TotalLagrangianFrame {
     /// not keep (the law's nonlinearity; zero in a stepped frame).
     pub modal: bool,
     pub modal_energy_change: f64,
+    /// The bound the frame's modal segments were held to, J/m: the step's
+    /// own energy bound per kept segment (`modal_energy_kept`), fixed before
+    /// the segments run, so a ledger check against it can fail. And since
+    /// the start, the segments refused for exceeding it (stepped instead).
+    pub modal_energy_bound: f64,
+    pub modal_energy_refused: u64,
     /// In a frame not flown whole, the time flown by the modes before and
     /// after its contact (`TotalLagrangianConfig::subframe_handoff`), s.
     pub flown: f64,

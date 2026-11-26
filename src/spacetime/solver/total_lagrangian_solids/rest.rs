@@ -34,6 +34,9 @@
 //! (`TotalLagrangianFrame::modal_energy_change`). Entering, the held
 //! points' normal velocity (the step holds it to its tolerance, not to zero)
 //! is left out of the constrained modes: its energy is reported there too.
+//! A rest frame whose energy changes by more than the step's bound is
+//! stepped instead (`modal_energy_kept`): neither part is a physical
+//! exchange, so neither may leave the ledger.
 //!
 //! A body with relaxation branches the modes carry (one proportional
 //! spectrum, `total_lagrangian::damped_system`) rests the same way, each
@@ -885,6 +888,12 @@ pub(crate) fn rest_frame(
         state.rest_basis = Some(rest.basis);
         return false;
     }
+    let before = (
+        super::solids_energy(state, gravity),
+        super::kinetic_and_stored(state),
+    );
+    let solids = state.solids.clone();
+    let (x, v) = (state.x.clone(), state.v.clone());
     let start = state.f.clone();
     if !rest.rebuild(t1, state) {
         state.modal_check_failed += 1;
@@ -893,6 +902,14 @@ pub(crate) fn rest_frame(
         return false;
     }
     rest.carry_branches(state, &start);
+    let made: f64 = rest.heat.iter().sum();
+    if !super::modal_energy_kept(state, gravity, before, made) {
+        (state.x, state.v, state.f) = (x, v, start);
+        state.solids = solids;
+        state.rest_hand_backs += 1;
+        state.rest_basis = Some(rest.basis);
+        return false;
+    }
     state.rest = Some(rest);
     state.modal_rest_frames += 1;
     true

@@ -288,7 +288,7 @@ impl Ledger {
     fn frame(&mut self, sim: &Simulation) {
         let f = sim.total_lagrangian_frame().expect("the path is on");
         assert!(f.energy.is_finite());
-        self.allowed += f.residual_work + f.contact_work_bound + f.modal_energy_change.abs();
+        self.allowed += f.residual_work + f.contact_work_bound + f.modal_energy_bound;
         self.flown += u32::from(f.modal);
         self.least_heat = self.least_heat.min(f.relaxation_heat);
         self.check_failed = f.modal_check_failed;
