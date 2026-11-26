@@ -1737,30 +1737,71 @@ pub(crate) fn solve(
         } else {
             0.0
         };
-        // Backtrack while the residual grows.
+        // Backtracking line search with the sufficient-decrease (Armijo)
+        // condition on the sum-of-squares merit function
+        // `f = |R|^2 / 2` (Nocedal and Wright, Numerical Optimization, 2nd
+        // ed., Algorithm 3.1 with condition 3.4, applied to the merit
+        // function of eq. 11.35 as in section 11.5): accept the first
+        // `t = 1, rho, rho^2, ...` with
+        // `f(u + t delta) <= f(u) + c1 t grad f . delta`.
+        // The slope `grad f . delta = R . J delta` is formed with one
+        // Jacobian product, not taken as the exact Newton step's `-|R|^2`
+        // (eq. 11.38), because GMRES stops at a tolerance: for such an
+        // inexact step the slope is only bounded by `(eta^2 - 1) |R|^2 / 2`
+        // (section 11.5, after eq. 11.41), and a direction with a
+        // non-negative slope is refused. `c1 = 1e-4` is the book's typical
+        // value (section 3.1, after eq. 3.4) and `rho = 1/2` the contraction
+        // factor this search already used (Algorithm 3.1 asks only
+        // `rho` in (0, 1)); both are the book's iteration parameters, not
+        // physics. The merit is the squared 2-norm, not the max-norm of the
+        // convergence test, because the descent property of the Newton step
+        // (eq. 11.38) holds for the 2-norm merit; convergence is still
+        // judged on the max-norm above. When no `t` down to `1e-12`
+        // satisfies the condition (or the trials stay inadmissible), no step
+        // is taken and the solve ends not converged, so the step controller
+        // refuses the try and cuts the step: a step that does not decrease
+        // the merit is never accepted. The floor `1e-12` is a round-off
+        // bound on the search's length, this engine's own: the condition is
+        // satisfied for small enough `t` in exact arithmetic (section 3.1,
+        // Algorithm 3.1).
+        const ARMIJO_C1: f64 = 1e-4;
+        const CONTRACTION: f64 = 0.5;
+        const SHORTEST_STEP: f64 = 1e-12;
+        let merit = |y: &[f64]| 0.5 * y.iter().map(|e| e * e).sum::<f64>();
+        let merit_now = merit(&r);
+        let slope: f64 = {
+            let jd = jacobian(&delta);
+            r.iter()
+                .zip(&jd)
+                .zip(&grid.active)
+                .map(|((a, b), &on)| if on { a * b } else { 0.0 })
+                .sum()
+        };
         let mut t = 1.0;
-        loop {
-            let trial: Vec<f64> = u.iter().zip(&delta).map(|(a, b)| a + t * b).collect();
-            // KNOWN-LIMIT[DISCRETIZATION/OPEN-GAP]: the backtracking's floor
-            // 1e-12 (inadmissible trials) and its acceptance of any step
-            // below 1e-3 are not sourced (not in Walter 2014 nor Coleman
-            // 1984). Removal criterion: a sourced or derived backtracking
-            // rule with the counts identical or explained.
-            if !admissible(&trial) {
-                t *= 0.5;
-                if t < 1e-12 {
-                    break;
+        let mut accepted = false;
+        if slope < 0.0 {
+            while t >= SHORTEST_STEP {
+                let trial: Vec<f64> = u.iter().zip(&delta).map(|(a, b)| a + t * b).collect();
+                if admissible(&trial) {
+                    let rt = residual(&trial);
+                    // A NaN merit fails the comparison and backtracks.
+                    if merit(&rt) <= merit_now + ARMIJO_C1 * t * slope {
+                        u = trial;
+                        r = rt;
+                        accepted = true;
+                        break;
+                    }
                 }
-                continue;
+                t *= CONTRACTION;
             }
-            let rt = residual(&trial);
-            let worst_t = largest(&rt);
-            if worst_t < worst || t < 1e-3 {
-                u = trial;
-                r = rt;
-                break;
+        }
+        if !accepted {
+            // Within the evaluation noise a decrease cannot be resolved:
+            // that is the stagnation already declared above.
+            if worst <= noise(&u) {
+                report.stagnated = true;
             }
-            t *= 0.5;
+            break;
         }
         #[cfg(all(test, feature = "experimental"))]
         if hooks::on() {
