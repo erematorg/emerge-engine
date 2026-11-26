@@ -21,6 +21,35 @@ pub struct LagrangianCache {
     /// Per outline, its multiplier functions (`weighted_gap`), from the
     /// reference positions: built once.
     pub(crate) traces: Vec<OutlineTrace>,
+    /// The particles' masses and reference volumes the grid and its factors
+    /// were built from (`refresh_matter`).
+    pub(crate) matter: (Vec<f64>, Vec<f64>),
+}
+
+/// Whether two slices hold the same values bit for bit.
+fn same_bits(a: &[f64], b: &[f64]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).all(|(x, y)| x.to_bits() == y.to_bits())
+}
+
+/// The cache's grid and band factors rebuilt when the particles' masses or
+/// reference volumes are no longer the ones they were built from: the
+/// grid's lumped masses, its extended basis (volume fractions), the mass
+/// band and every factor depend on them, so a mass change (fracture,
+/// digging) must not reuse them. The held contacts and their multipliers
+/// are kept (the conditions are the bodies', not the grid's). Bit-identical
+/// while the matter does not change: one comparison per step.
+fn refresh_matter(
+    cache: &mut Option<LagrangianCache>,
+    (mass, v0): (&[f64], &[f64]),
+    grid: impl FnOnce() -> Grid,
+) {
+    if let Some(c) = cache.as_mut()
+        && !(same_bits(&c.matter.0, mass) && same_bits(&c.matter.1, v0))
+    {
+        c.grid = grid();
+        c.factors = Factors::default();
+        c.matter = (mass.to_vec(), v0.to_vec());
+    }
 }
 
 impl LagrangianCache {
@@ -67,6 +96,7 @@ impl LagrangianCache {
             kept: Vec::new(),
             heat: Vec::new(),
             traces: Vec::new(),
+            matter: (mass.to_vec(), v0.to_vec()),
         }
     }
 }
@@ -100,6 +130,9 @@ pub(crate) fn step_total_lagrangian(
     let Particles { x, v, f, mass, v0 } = particles;
     let n = x.len();
     let clock = std::time::Instant::now();
+    refresh_matter(cache, (mass, v0), || {
+        Grid::new(layout, reference, (mass, v0), held, settings.occupation)
+    });
     let LagrangianCache { grid, factors, .. } = cache.get_or_insert_with(|| LagrangianCache {
         grid: Grid::new(layout, reference, (mass, v0), held, settings.occupation),
         factors: Factors::default(),
@@ -107,6 +140,7 @@ pub(crate) fn step_total_lagrangian(
         kept: Vec::new(),
         heat: Vec::new(),
         traces: Vec::new(),
+        matter: (mass.to_vec(), v0.to_vec()),
     });
     let grid = &*grid;
     let mut phases = [clock.elapsed().as_secs_f64(), 0.0, 0.0, 0.0, 0.0];
@@ -348,6 +382,9 @@ pub(crate) fn contact_step(
     let Particles { x, v, f, mass, v0 } = particles;
     let n = x.len();
     let clock = std::time::Instant::now();
+    refresh_matter(cache, (mass, v0), || {
+        contact_grid(layout, reference, (mass, v0), settings)
+    });
     let LagrangianCache {
         grid,
         factors,
@@ -355,6 +392,7 @@ pub(crate) fn contact_step(
         kept,
         heat,
         traces,
+        ..
     } = cache.get_or_insert_with(|| LagrangianCache {
         grid: contact_grid(layout, reference, (mass, v0), settings),
         factors: Factors::default(),
@@ -362,6 +400,7 @@ pub(crate) fn contact_step(
         kept: Vec::new(),
         heat: Vec::new(),
         traces: Vec::new(),
+        matter: (mass.to_vec(), v0.to_vec()),
     });
     let grid = &*grid;
     // The multipliers' (Uzawa) penalty, an iteration parameter: the

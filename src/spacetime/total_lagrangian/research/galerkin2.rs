@@ -141,6 +141,7 @@ pub(crate) fn step_total_lagrangian_eg2(
         kept: Vec::new(),
         heat: Vec::new(),
         traces: Vec::new(),
+        matter: (mass.to_vec(), v0.to_vec()),
     });
     let grid = &*grid;
     let eps = settings.epsilon;

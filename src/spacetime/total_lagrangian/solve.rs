@@ -141,6 +141,12 @@ pub(crate) struct Inputs<'a> {
 #[derive(Clone, Default)]
 pub(crate) struct Factors {
     pub(crate) mass: Option<Band>,
+    /// What `mass` was factored from: `epsilon`'s bits and the particles'
+    /// masses. A band is reused only while both are the same (`solve`), as
+    /// `MassMatrix` guards itself: a run that changes `epsilon` between
+    /// frames, or any change of mass (fracture, digging), rebuilds it
+    /// instead of reusing a stale one.
+    pub(crate) mass_of: (u64, Vec<f64>),
     /// The Jacobian's band factors by the system each factors, its
     /// inertia coefficient `2 / dt^2` and its held springs, with the
     /// `clock` reading of its last use, the most recent first: one per try
@@ -361,9 +367,20 @@ pub(crate) fn solve(
     // The step's start parts, if a previous pass of this step computed
     // them (`Factors::start`).
     let reused: Option<StartParts> = factors.start.as_ref().and_then(Clone::clone);
-    let factor = factors
-        .mass
-        .get_or_insert_with(|| grid.mass_band(mass, eps));
+    let same = |kept: &(u64, Vec<f64>)| {
+        kept.0 == eps.to_bits()
+            && kept.1.len() == mass.len()
+            && kept
+                .1
+                .iter()
+                .zip(mass)
+                .all(|(a, b)| a.to_bits() == b.to_bits())
+    };
+    if factors.mass.is_none() || !same(&factors.mass_of) {
+        factors.mass = Some(grid.mass_band(mass, eps));
+        factors.mass_of = (eps.to_bits(), mass.to_vec());
+    }
+    let factor = factors.mass.as_ref().expect("factored above");
     let (v_n, rhs) = match &reused {
         Some(kept) => (kept.v_n.clone(), kept.rhs.clone()),
         None if statics => (vec![0.0; grid.len], vec![0.0; grid.len]),
