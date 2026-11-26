@@ -193,7 +193,11 @@ fn outward(grid: &Grid, x: &[DVec2], outline: &[usize], r: usize) -> (DVec2, (us
 
 /// Whether a condition's weighted start gap and rate reach its obstacle
 /// within the step.
-pub(crate) type Reaches<'a> = &'a dyn Fn(f64, f64) -> bool;
+/// `Some(on_wall)` when the condition reaches its obstacle: `on_wall` when
+/// it was kept because it still pushes at a gap not below zero
+/// (`step`'s `pushes`), so it is held at the wall itself, not at its start
+/// position (which would leave it standing off by that gap).
+pub(crate) type Reaches<'a> = &'a dyn Fn(ContactKey, f64, f64) -> Option<bool>;
 
 /// The weighted-gap conditions that reach their obstacle within the step
 /// (`reaches` on the weighted start gap and its rate), for the velocity
@@ -236,14 +240,16 @@ pub(crate) fn reaching_conditions(
                         d + w / total * plane.inward * (v[q][plane.axis] - plane.speed),
                     )
                 });
-                if !at_wall && !reaches(gap, rate) {
+                let reached = reaches((3, function, index), gap, rate);
+                if !at_wall && reached.is_none() {
                     continue;
                 }
+                let on_wall = at_wall || reached == Some(true);
                 let points = facing
                     .iter()
                     .map(|&(r, w)| {
                         let q = outline[r];
-                        own.push(if at_wall {
+                        own.push(if on_wall {
                             plane.after(dt).at_most_across(gap)
                         } else {
                             Plane {
@@ -348,7 +354,7 @@ pub(crate) fn reaching_conditions(
                 }
                 let gap: f64 = facing.iter().map(|f| f.1 / total * f.2).sum();
                 let rate: f64 = facing.iter().map(|f| f.1 / total * f.3).sum();
-                if !reaches(gap, rate) {
+                if reaches((4, function, other), gap, rate).is_none() {
                     continue;
                 }
                 found.push(Contact {

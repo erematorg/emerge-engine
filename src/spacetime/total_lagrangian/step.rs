@@ -446,17 +446,58 @@ pub(crate) fn contact_step(
     // Held at its start position, a forecast point stands off by its
     // start gap instead of crossing by `v dt`.
     // At rest (`statics`): touching, within the positions' round-off.
+    //
+    //
+    // A condition the last step ended holding is a candidate while its
+    // augmented push is still compressive, `lambda - k g > 0`: Signorini's
+    // conditions let a wall push at zero gap, so the active set is decided
+    // on the multiplier and the gap together, not on penetration alone
+    // (Alart and Curnier 1991; Wohlmuth, Acta Numerica 2011, eqs. (5.2) and
+    // (5.10), the trial `lambda + c (-g)`). `k` is the condition's own
+    // penalty (`contact_penalty`), the one its push `max(0, lambda - k g)`
+    // uses, so no constant enters. Adaptation, declared: the trial is taken
+    // at the step's start, from the last step's multiplier; the passes then
+    // release it as any held condition. Without it a body set at rest (its
+    // gaps at `+0` in round-off, or within the solve's resolution of zero)
+    // lost a support at a step and sank before being caught
+    // (`a_settled_layer_stays_at_rest`).
     let touching = 8.0
         * f64::EPSILON
         * x.iter()
             .map(|q| q.x.abs().max(q.y.abs()))
             .chain(planes.iter().map(|plane| plane.at.abs()))
             .fold(0.0f64, f64::max);
-    let reaches = |gap: f64, rate: f64| {
+    // The last step's held conditions and their multipliers, to start this
+    // step's same conditions from (`seeded` below), and
+    // to keep held while they push (`pushes`).
+    let last_held: Vec<(ContactKey, f64, f64, f64)> = contacts
+        .iter()
+        .filter(|c| c.multiplier > 0.0)
+        .map(|c| {
+            (
+                c.key,
+                c.multiplier,
+                c.tangential,
+                contact_penalty(c, penalty),
+            )
+        })
+        .collect();
+    let pushes = |key: ContactKey, gap: f64| {
+        last_held
+            .iter()
+            .any(|w| w.0 == key && w.1 - w.3 * gap > 0.0)
+    };
+    let reaches = |key: ContactKey, gap: f64, rate: f64| -> Option<bool> {
         if statics {
-            return gap <= touching;
+            return (gap <= touching).then_some(false);
         }
-        gap < 0.0 || (settings.forecast_activation && gap + dt * rate <= 0.0)
+        if gap < 0.0 {
+            Some(false)
+        } else if pushes(key, gap) {
+            Some(true)
+        } else {
+            (settings.forecast_activation && gap + dt * rate <= 0.0).then_some(false)
+        }
     };
     // With the walls held at the step's end (`end_gap_refund`), every wall
     // condition is a candidate, against the wall itself, its tolerance the
@@ -476,13 +517,6 @@ pub(crate) fn contact_step(
     // The conditions that may join the set in velocity, each holding its
     // points' normal displacement over the step.
     let mut candidates: Vec<Contact> = Vec::new();
-    // The last step's held conditions and their multipliers, to start this
-    // step's same conditions from (`seeded` below).
-    let last_held: Vec<(ContactKey, f64, f64)> = contacts
-        .iter()
-        .filter(|c| c.multiplier > 0.0)
-        .map(|c| (c.key, c.multiplier, c.tangential))
-        .collect();
     if velocity {
         contacts.clear();
         // An outline's points are held through its weighted gaps, one per
@@ -530,8 +564,13 @@ pub(crate) fn contact_step(
                     continue;
                 }
                 let gap = plane.inward * (q[plane.axis] - plane.at);
-                if at_wall || reaches(gap, plane.inward * (v[p][plane.axis] - plane.speed)) {
-                    own.push(if at_wall {
+                let reached = reaches(
+                    (0, p, index),
+                    gap,
+                    plane.inward * (v[p][plane.axis] - plane.speed),
+                );
+                if at_wall || reached.is_some() {
+                    own.push(if at_wall || reached == Some(true) {
                         plane.after(dt).at_most_across(gap)
                     } else {
                         Plane {
@@ -555,9 +594,12 @@ pub(crate) fn contact_step(
         for &(p, q, plane) in pairs {
             let separation = x[p][plane.axis] - x[q][plane.axis];
             let rate = plane.inward * (v[p][plane.axis] - v[q][plane.axis]);
-            if reaches(plane.inward * (separation - plane.at), rate) {
+            if let Some(on_wall) = reaches((1, p, q), plane.inward * (separation - plane.at), rate)
+            {
+                // Kept while it pushes at a gap not below zero: held at the
+                // pair's own plane, not at the start separation.
                 own.push(Plane {
-                    at: separation,
+                    at: if on_wall { plane.at } else { separation },
                     ..plane
                 });
                 candidates.push(Contact::at(
@@ -590,7 +632,8 @@ pub(crate) fn contact_step(
     // impact speed (below the bench's resolution), passes -11 to -16 %,
     // the three-block scene 20 % faster at tolerance 1e-2.
     for candidate in &candidates {
-        if let Some(&(_, multiplier, tangential)) = last_held.iter().find(|w| w.0 == candidate.key)
+        if let Some(&(_, multiplier, tangential, _)) =
+            last_held.iter().find(|w| w.0 == candidate.key)
             && !contacts.iter().any(|c| c.key == candidate.key)
         {
             let mut seeded = candidate.clone();
