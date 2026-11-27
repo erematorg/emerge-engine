@@ -2795,7 +2795,13 @@ pub(crate) fn solve(
         // slope, and one that fails it with `high` fails it with the slope:
         // those decisions are the same bits as with the slope formed. Only a
         // trial between the two forms it (and a GMRES run that did not meet
-        // its tolerance always does).
+        // its tolerance always does). Declared:
+        // when GMRES stops at a cycle's end, `|r_g|` is its Givens
+        // recurrence's `|g|`, equal to the explicit residual only to its own
+        // round-off, so the bracket is not a strict proof there; the probes'
+        // check (`EMERGE_PROBE_SLOPE_CHECK`) forms the slope at every trial
+        // and counts differing decisions: none over the impact probe's 4637
+        // line searches.
         let slope_formed = std::cell::OnceCell::new();
         let slope = || {
             *slope_formed.get_or_init(|| {
