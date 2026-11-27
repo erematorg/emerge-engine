@@ -751,6 +751,8 @@ pub(crate) fn step_damage(
         if free.iter().all(|&i| {
             violation(&d, &g, i) <= (g_count[i] - 1.0).max(0.0) * f64::EPSILON * g_size[i]
         }) {
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::add_damage_stop(0);
             return Ok(finish(
                 d,
                 (iteration, subproblem_iterations, zero_steps, unresolved),
@@ -876,6 +878,8 @@ pub(crate) fn step_damage(
         let step: Vec<f64> = target.iter().zip(&d).map(|(y, x)| y - x).collect();
         let change = Change::new((&reach, nodes), (volume, (a, c)), (&d, &step), crack);
         if moved <= step_tolerance || -slope <= change.round_off(1.0) {
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::add_damage_stop(if moved <= step_tolerance { 1 } else { 2 });
             return Ok(finish(
                 target,
                 (iteration + 1, subproblem_iterations, zero_steps, unresolved),

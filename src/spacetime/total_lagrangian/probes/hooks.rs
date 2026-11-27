@@ -1786,3 +1786,18 @@ pub(super) fn record_collapse_gap(gap: f64) {
 pub(crate) fn take_collapse() -> (f64, u64) {
     std::mem::take(&mut *COLLAPSE.lock().expect("collapse lock"))
 }
+
+/// How the damage solves ended since the last call (`damage::step_damage`):
+/// at a Kuhn-Tucker point to round-off (first order), on the model's step
+/// below the subproblem's tolerance, and on a predicted decrease below the
+/// exact change's round-off.
+static DAMAGE_STOPS: std::sync::Mutex<[u64; 3]> = std::sync::Mutex::new([0; 3]);
+
+pub(crate) fn add_damage_stop(kind: usize) {
+    DAMAGE_STOPS.lock().expect("damage stops lock")[kind] += 1;
+}
+
+/// `[first order, step zero, round-off]` since the last call.
+pub(crate) fn take_damage_stops() -> [u64; 3] {
+    std::mem::take(&mut *DAMAGE_STOPS.lock().expect("damage stops lock"))
+}

@@ -275,7 +275,13 @@ fn a_closed_crack_carries_compression() {
 /// work as heat, and the stretch does fracture work.
 #[test]
 fn a_stretched_bar_books_its_fracture_work() {
+    let _ = crate::spacetime::total_lagrangian::hooks::take_damage_stops();
     let run = stretched_bar(1e-2);
+    let [first_order, step_zero, round_off] =
+        crate::spacetime::total_lagrangian::hooks::take_damage_stops();
+    println!(
+        "stretched bar: damage solves ended at first order {first_order}, on a zero model step {step_zero}, on round-off {round_off} (shared counter: run this test alone)"
+    );
     println!(
         "stretched bar: fracture work {:.4e} (per frame {:?}), surface functional {:.4e}, broken particles {}, steps {}, model gap in frame {:?}",
         run.fracture, run.frame_fracture, run.surface, run.broken, run.steps, run.gap
@@ -360,4 +366,155 @@ fn a_matter_change_under_damage_reports_a_model_gap() {
     sim.step();
     let f = sim.total_lagrangian_frame().expect("on the path");
     assert!(f.model_gap, "the matter changed under damage without a gap");
+}
+
+/// The data of an offline animation: the fracture tests' bar, longer and
+/// wider (24 cells by 4), with a notch (the two lowest particle rows of its
+/// two middle columns broken beforehand, `d = 1`), its two end quarters
+/// thrown outward at `v` (1.2 m/s, `EMERGE_PROBE_SPEED`): each sends a
+/// tension wave of strain about `v / c0` inward, below the strength alone,
+/// and where the two meet, in the middle, the tension doubles past it (a
+/// spall). Recorded every 1/6000 s: each particle's position and damage,
+/// the fracture work so far and the energy, written as JSON to
+/// `EMERGE_PROBE_OUT`. The same test constants as `stretched_bar` (not a
+/// measured material's strength nor toughness).
+#[test]
+#[ignore = "offline animation data: run with --ignored --nocapture, EMERGE_PROBE_OUT set"]
+fn probe_bar_fracture_frames() {
+    let out = std::env::var("EMERGE_PROBE_OUT").expect("EMERGE_PROBE_OUT names the JSON file");
+    let frames: usize = std::env::var("EMERGE_PROBE_FRAMES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(60);
+    let speed: f64 = std::env::var("EMERGE_PROBE_SPEED")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1.2);
+    let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let dx = 0.01f32;
+    let frame_s = 1.0 / 6000.0;
+    let mut config = SimConfig::earth(64, dx, frame_s as f32);
+    config.min_dt = config.min_dt.min(config.dt);
+    config.gravity = Vec2::ZERO;
+    let mut path = TotalLagrangianConfig::new(1e-2);
+    path.settings.damage_keep_broken = true;
+    config.total_lagrangian = Some(path);
+    let material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    let mut sim = Simulation::empty(config);
+    let id = sim.register_material(Box::new(material)).0;
+    let _bar = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(24, 4))
+            .at(Vec2::new(32.0, 32.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    sim.step();
+    let (lambda, mu) = sim.total_lagrangian.as_ref().expect("on the path").solids[0].lame();
+    let tensile = 2.0 * mu * 0.02;
+    let strength = Strength {
+        tensile,
+        hydrostatic: 1.5 * tensile,
+    };
+    let (gc, eps) = (75.0, 2.0 * f64::from(dx));
+    let w_ts = corotated_uniaxial_energy(tensile, lambda, mu).expect("below the peak stress");
+    sim.enable_total_lagrangian_damage(
+        (gc, strength),
+        (eps, kamarei_fitted_delta(strength, w_ts, gc, eps)),
+    )
+    .expect("the corotated bar takes damage");
+    let (notch, kicks): (Vec<usize>, Vec<(usize, DVec2)>) = {
+        let state = sim.total_lagrangian.as_ref().expect("on the path");
+        let n = state.particles;
+        let centre = state.x[..n].iter().fold(DVec2::ZERO, |sum, q| sum + *q) / n as f64;
+        let bottom = state.x[..n]
+            .iter()
+            .map(|q| q.y)
+            .fold(f64::INFINITY, f64::min);
+        let h = 0.5 * f64::from(dx);
+        let half = state.x[..n]
+            .iter()
+            .map(|q| (q.x - centre.x).abs())
+            .fold(0.0, f64::max);
+        let notch = (0..n)
+            .filter(|&p| (state.x[p].x - centre.x).abs() < h && state.x[p].y < bottom + 1.5 * h)
+            .collect();
+        let kicks = (0..n)
+            .filter(|&p| (state.x[p].x - centre.x).abs() > 0.5 * half)
+            .map(|p| {
+                (
+                    p,
+                    DVec2::new(speed * (state.x[p].x - centre.x).signum(), 0.0),
+                )
+            })
+            .collect();
+        (notch, kicks)
+    };
+    {
+        let state = sim.total_lagrangian.as_mut().expect("on the path");
+        let cache = state.cache.as_mut().expect("stepped once");
+        cache
+            .damage
+            .as_mut()
+            .expect("damage enabled")
+            .break_particles(&cache.grid, &notch);
+    }
+    sim.kick_total_lagrangian_each(&kicks);
+    let snapshot = |sim: &Simulation, t: f64, fracture: f64| -> String {
+        let state = sim.total_lagrangian.as_ref().expect("on the path");
+        let n = state.particles;
+        let xs: Vec<String> = state.x[..n]
+            .iter()
+            .map(|q| format!("[{:.6e},{:.6e}]", q.x, q.y))
+            .collect();
+        let ds: Vec<String> = state.solids[..n]
+            .iter()
+            .map(|s| format!("{:.4}", s.damage.map_or(0.0, |d| d.d0)))
+            .collect();
+        let energy = sim.total_lagrangian_frame().map_or(0.0, |f| f.energy);
+        format!(
+            "{{\"t\":{t:.6e},\"fracture\":{fracture:.6e},\"energy\":{energy:.6e},\"x\":[{}],\"d\":[{}]}}",
+            xs.join(","),
+            ds.join(",")
+        )
+    };
+    let mut records = vec![snapshot(&sim, 0.0, 0.0)];
+    let mut fracture = 0.0;
+    for frame in 1..=frames {
+        sim.step();
+        let f = sim.total_lagrangian_frame().expect("on the path");
+        fracture += f.fracture_work;
+        println!(
+            "animation frame {frame}: fracture work {:.4e} J/m in all, balance {:+.3e}, model gap {}",
+            fracture, f.balance, f.model_gap
+        );
+        let gap = f.model_gap;
+        records.push(snapshot(&sim, frame as f64 * frame_s, fracture));
+        if gap {
+            break;
+        }
+    }
+    let json = format!(
+        "{{\"cell\":{},\"speed\":{speed},\"notch\":{:?},\"frames\":[{}]}}",
+        f64::from(dx),
+        notch,
+        records.join(",")
+    );
+    std::fs::write(&out, json).expect("the JSON file is writable");
+    println!("animation: {} frames written to {out}", records.len());
+}
+
+/// The stretched bar in `dt` at one more halving of the controller's
+/// tolerance (`1.25e-3`), beside `the_bar_fracture_converges_in_dt`'s three:
+/// the first frame's fracture work, to see whether the successive
+/// differences keep shrinking by the same ratio.
+#[test]
+#[ignore = "convergence probe: run with --ignored --nocapture"]
+fn probe_bar_fracture_at_the_fourth_tolerance() {
+    let run = stretched_bar(1.25e-3);
+    println!(
+        "stretched bar in dt: tolerance 1.25e-3: first frame's fracture work {:.6e}, in all {:.6e}, steps {}, model gap in frame {:?}, unconverged {}",
+        run.frame_fracture[0], run.fracture, run.steps, run.gap, run.unconverged
+    );
 }
