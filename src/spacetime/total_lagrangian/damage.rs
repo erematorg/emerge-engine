@@ -40,9 +40,13 @@
 //!
 //! The solver (derivation reviewed before code): from `d0`, each iteration
 //! builds the convex model `m(s) = g^T s + 1/2 s^T G s` with `g` the exact
-//! gradient and `G = sum_p V_p G_p N_p N_p^T + 2 b eps^2 L`, `G_p = 2 a_p +
-//! max(0, -2 (1 - x_p) c_p)`: where `c_p > 0` the concave cubic is replaced
-//! by its tangent, where `c_p <= 0` by its second-order term. The model's
+//! gradient and `G = sum_p V_p G_p N_p N_p^T + 2 b eps^2 L`, `G_p` the
+//! particle's exact curvature `h_p'' = 2 a_p - 2 (1 - x_p) c_p` where it is
+//! positive (Newton's model where the function is locally convex), else `2
+//! a_p` (the concave cubic replaced by its tangent). With the tangent alone
+//! wherever `c_p > 0`, the iteration contracted only linearly there and
+//! stopped on its round-off rule a million noise units from the Kuhn-Tucker
+//! point (measured on the stretched bar). The model's
 //! bound-constrained minimiser (`active_set::solve`, Jacobi-scaled) gives
 //! the step; it is accepted by backtracking on the exact `E_f` (Nocedal and
 //! Wright, Algorithm 3.1 with condition 3.4; `c1 = 1e-4`, `rho = 1/2`, the
@@ -114,6 +118,19 @@ impl DamageField {
             nodes: std::sync::Arc::new(nodes),
             crack,
             drives: std::sync::Arc::new(drives),
+        }
+    }
+}
+
+#[cfg(all(test, feature = "experimental"))]
+impl DamageField {
+    /// Breaks matter for a test: every node a particle of `particles` reaches
+    /// set to `d = 1` (a pre-broken band, as a crack already there).
+    pub(crate) fn break_particles(&mut self, grid: &Grid, particles: &[usize]) {
+        for &p in particles {
+            for (k, _, _) in self.nodes.weights(grid, p) {
+                self.d0[k] = 1.0;
+            }
         }
     }
 }
@@ -366,16 +383,96 @@ fn values(grid: &Grid, nodes: &Nodes, volume: &[f64], d: &[f64]) -> Vec<f64> {
         .collect()
 }
 
-/// `sum_IJ |L_IJ d_I d_J|`, the size of the terms of `d^T L d`.
-fn absolute_form(nodes: &Nodes, d: &[f64]) -> f64 {
-    let n = nodes.len();
-    (0..n)
-        .map(|i| {
-            (0..n)
-                .map(|j| (nodes.laplacian[i * n + j] * d[i] * d[j]).abs())
-                .sum::<f64>()
-        })
-        .sum()
+/// The change of `E_f` from `d` along the step `s`, `E_f(d + t s) - E_f(d)`,
+/// exact: the drives are fixed during a solve, so each
+/// particle's `h_p(x) = (1 - x)^2 a - (1 - x)^3 c / 3 + b x` is a cubic, its
+/// change `h' delta + h'' delta^2 / 2 + h''' delta^3 / 6` with `delta = t N_p .
+/// s`, `h'' = 2a - 2(1 - x)c`, `h''' = 2c`; and the gradient term is quadratic,
+/// `b eps^2 (2t s^T L d + t^2 s^T L s)`. Formed from its own terms, its
+/// round-off scales with the change, not with `E_f` (evaluating `E_f` twice
+/// and subtracting carries `E_f`'s whole round-off).
+struct Change {
+    /// Per particle with volume: `V_p (h', h'', h''')` at `d` and `N_p . s`.
+    parts: Vec<(f64, f64, f64, f64)>,
+    /// `s^T L d`, `s^T L s`, their terms' sizes, and `b eps^2`.
+    forms: (f64, f64, f64, f64),
+    weight: f64,
+    /// The terms the change is summed from at full step (`(m - 1) eps`).
+    terms: f64,
+}
+
+impl Change {
+    fn new(
+        (grid, nodes): (&Grid, &Nodes),
+        (volume, (a, c)): (&[f64], (&[f64], &[f64])),
+        (d, s): (&[f64], &[f64]),
+        crack: Crack,
+    ) -> Self {
+        let b = crack.b();
+        let parts: Vec<(f64, f64, f64, f64)> = (0..volume.len())
+            .filter(|&p| volume[p] > 0.0)
+            .map(|p| {
+                let weights = nodes.weights(grid, p);
+                let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
+                let along: f64 = weights.iter().map(|&(k, w, _)| w * s[k]).sum();
+                let z = 1.0 - x;
+                let v = volume[p];
+                (
+                    v * (-2.0 * z * a[p] + z * z * c[p] + b),
+                    v * (2.0 * a[p] - 2.0 * z * c[p]),
+                    v * 2.0 * c[p],
+                    along,
+                )
+            })
+            .collect();
+        let n = nodes.len();
+        let (mut sld, mut sls, mut size_sld, mut size_sls) = (0.0, 0.0, 0.0, 0.0);
+        let mut nonzero = 0usize;
+        for i in 0..n {
+            for j in 0..n {
+                let l = nodes.laplacian[i * n + j];
+                if l != 0.0 {
+                    nonzero += 1;
+                    sld += l * s[i] * d[j];
+                    sls += l * s[i] * s[j];
+                    size_sld += (l * s[i] * d[j]).abs();
+                    size_sls += (l * s[i] * s[j]).abs();
+                }
+            }
+        }
+        Self {
+            terms: (3 * parts.len() + 2 * nonzero) as f64,
+            parts,
+            forms: (sld, sls, size_sld, size_sls),
+            weight: b * crack.eps * crack.eps,
+        }
+    }
+
+    /// The change at step length `t`, and the sizes of its terms.
+    fn at(&self, t: f64) -> (f64, f64) {
+        let (mut change, mut size) = (0.0, 0.0);
+        for &(h1, h2, h3, along) in &self.parts {
+            let delta = t * along;
+            for term in [
+                h1 * delta,
+                0.5 * h2 * delta * delta,
+                h3 * delta * delta * delta / 6.0,
+            ] {
+                change += term;
+                size += term.abs();
+            }
+        }
+        let (sld, sls, size_sld, size_sls) = self.forms;
+        change += self.weight * (2.0 * t * sld + t * t * sls);
+        size += self.weight * (2.0 * t * size_sld + t * t * size_sls);
+        (change, size)
+    }
+
+    /// The change's round-off at step length `t`: `(m - 1) eps` times its
+    /// terms' sizes (recursive summation's bound).
+    fn round_off(&self, t: f64) -> f64 {
+        (self.terms - 1.0) * f64::EPSILON * self.at(t).1
+    }
 }
 
 /// `L d`.
@@ -392,6 +489,7 @@ fn dot(a: &[f64], b: &[f64]) -> f64 {
 
 /// The fracture functional `E_f` (module doc) of the nodal field `d`
 /// under the particles' drives `(a, c)`.
+#[cfg(test)]
 pub(crate) fn fracture_functional(
     (grid, nodes): (&Grid, &Nodes),
     (volume, (a, c)): (&[f64], (&[f64], &[f64])),
@@ -514,9 +612,10 @@ pub(crate) struct Damaged {
     pub(crate) end: Vec<f64>,
     /// Whether an upper bound (`d1_I <= 1`) carries a positive multiplier.
     pub(crate) bound_active: bool,
-    /// The exact Kuhn-Tucker residual of `E_f` at `end`, each node's over the
-    /// size of its gradient's terms (dimensionless), and the subproblems'
-    /// unresolved multipliers (`active_set::Solved::unresolved`).
+    /// The exact Kuhn-Tucker residual of `E_f` at `end`, each node's over its
+    /// gradient's round-off (`(m - 1) eps` times its terms' sizes; at most 1
+    /// is a Kuhn-Tucker point to round-off), and the subproblems' unresolved
+    /// multipliers (`active_set::Solved::unresolved`).
     pub(crate) kkt: f64,
     pub(crate) unresolved: usize,
     /// The iterations (models built), and the subproblems' iterations and
@@ -553,17 +652,7 @@ pub(crate) fn step_damage(
     }
     let components = nodes.component.iter().max().map_or(0, |&q| q + 1);
     let spread = 2.0 * crack.b() * crack.eps * crack.eps;
-    let functional = |d: &[f64]| fracture_functional((grid, nodes), (volume, (a, c)), d, crack);
     let (mut subproblem_iterations, mut zero_steps) = (0, 0);
-    // The sizes of the value terms of `E_f` (each at most `V_p (|a_p| + |c_p|
-    // + b)` for `d` in `[0, 1]`) and the count of its terms: the particles'
-    // and the products of `d^T L d`.
-    let bulk_size: f64 = (0..volume.len())
-        .filter(|&p| volume[p] > 0.0)
-        .map(|p| volume[p] * (a[p].abs() + c[p].abs() + crack.b()))
-        .sum();
-    let terms = ((0..volume.len()).filter(|&p| volume[p] > 0.0).count()
-        + nodes.laplacian.iter().filter(|&&v| v != 0.0).count()) as f64;
     let mut unresolved = 0;
     // A node's Kuhn-Tucker violation at `d` with gradient `g`: the gradient of
     // a free node, the wrong-signed one of a node on a bound.
@@ -582,9 +671,14 @@ pub(crate) fn step_damage(
     let finish = |end: Vec<f64>, (iterations, subproblem_iterations, zero_steps, unresolved)| {
         let g_end = fracture_gradient((grid, nodes), (volume, (a, c)), &end, crack);
         let (size, count) = gradient_sizes((grid, nodes), (volume, (a, c)), &end, crack);
+        // Over each node's gradient round-off, `(m - 1) eps` times its terms'
+        // sizes: at most 1 is a Kuhn-Tucker point to round-off.
         let kkt = free
             .iter()
-            .map(|&i| violation(&end, &g_end, i) / size[i].max(f64::MIN_POSITIVE))
+            .map(|&i| {
+                let noise = (count[i] - 1.0).max(1.0) * f64::EPSILON * size[i];
+                violation(&end, &g_end, i) / noise.max(f64::MIN_POSITIVE)
+            })
             .fold(0.0f64, f64::max);
         let bound_active = free.iter().any(|&i| {
             end[i] == 1.0 && -g_end[i] > (count[i] - 1.0).max(0.0) * f64::EPSILON * size[i]
@@ -603,12 +697,6 @@ pub(crate) fn step_damage(
     for iteration in 0..cap {
         let g = fracture_gradient((grid, nodes), (volume, (a, c)), &d, crack);
         let (g_size, g_count) = gradient_sizes((grid, nodes), (volume, (a, c)), &d, crack);
-        // The evaluation round-off of `E_f` at `d`: `(m - 1) eps` times its
-        // terms' sizes, `m` the particles' value terms and the products of
-        // `d^T L d` (recursive summation's bound).
-        let round_off = (terms - 1.0)
-            * f64::EPSILON
-            * (bulk_size + crack.b() * crack.eps * crack.eps * absolute_form(nodes, &d));
         // Converged when every node meets its Kuhn-Tucker condition to its
         // gradient's round-off, `(m - 1) eps` times its terms' sizes: a free
         // node's gradient, a bound node's wrong-signed one (a first-order
@@ -629,7 +717,8 @@ pub(crate) fn step_damage(
         for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
             let weights = nodes.weights(grid, p);
             let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
-            let curvature = 2.0 * a[p] + (-2.0 * (1.0 - x) * c[p]).max(0.0);
+            let exact = 2.0 * a[p] - 2.0 * (1.0 - x) * c[p];
+            let curvature = if exact > 0.0 { exact } else { 2.0 * a[p] };
             if curvature == 0.0 {
                 continue;
             }
@@ -726,22 +815,24 @@ pub(crate) fn step_damage(
             w.max((scale[k] * (target[free[k]] - d[free[k]])).abs())
         });
         // The model's step zero to the active set's test, or a predicted
-        // decrease (at most `|g . s|`) below the round-off of evaluating `E_f`
-        // (`round_off`; measured on the bar: a step of 3e-14 with slope
-        // +2e-29, and a first-order test alone ran to the cap on steps of
-        // noise, the gradient's real round-off above its estimate). The
+        // decrease (at most `|g . s|`) below the round-off of the exact change
+        // along the step (`Change::round_off`; measured on the bar: a step of
+        // 3e-14 with slope +2e-29, and a first-order test alone ran to the cap
+        // on steps of noise). With `E_f` evaluated twice instead, this rule
+        // fired while the model still moved 1e-6. The
         // model's minimiser is then the answer: its working set is the
         // model's exact Kuhn-Tucker point at `d`, so the start of a crack is
         // not lost to a step below round-off. Its exact Kuhn-Tucker residual
         // is reported (`Damaged::kkt`).
         let slope: f64 = free.iter().map(|&i| g[i] * (target[i] - d[i])).sum();
-        if moved <= step_tolerance || -slope <= round_off {
+        let step: Vec<f64> = target.iter().zip(&d).map(|(y, x)| y - x).collect();
+        let change = Change::new((grid, nodes), (volume, (a, c)), (&d, &step), crack);
+        if moved <= step_tolerance || -slope <= change.round_off(1.0) {
             return Ok(finish(
                 target,
                 (iteration + 1, subproblem_iterations, zero_steps, unresolved),
             ));
         }
-        let now = functional(&d);
         let mut t = 1.0;
         loop {
             let trial: Vec<f64> = if t == 1.0 {
@@ -752,7 +843,9 @@ pub(crate) fn step_damage(
                     .map(|(&x, &y)| x + t * (y - x))
                     .collect()
             };
-            if functional(&trial) <= now + ARMIJO_C1 * t * slope {
+            // Armijo's condition on the exact change (`Change`), not on two
+            // evaluations of `E_f`.
+            if change.at(t).0 <= ARMIJO_C1 * t * slope {
                 d = trial;
                 break;
             }
@@ -854,7 +947,44 @@ mod tests {
                 "uniform drive, c {c_value:.3e}: {} models, {} subproblem iterations, KKT residual {:.2e}, unresolved {}",
                 out.iterations, out.subproblem_iterations, out.kkt, out.unresolved
             );
-            assert!(out.kkt <= 1e-10, "KKT residual {:e}", out.kkt);
+            // At most a few times the gradient's round-off.
+            assert!(
+                out.kkt <= 16.0,
+                "KKT residual over its round-off {:e}",
+                out.kkt
+            );
+        }
+    }
+
+    /// The exact change along a step (`Change`) against the difference of two
+    /// evaluations of `E_f`, for steps where that difference is accurate.
+    #[test]
+    fn the_exact_change_is_the_functionals_difference() {
+        let (grid, nodes, x, volume) = body_at(0.04, 0.02, 0.005);
+        let crack = Crack {
+            gc: 20.0,
+            eps: 0.008,
+            delta: 1.7,
+        };
+        let b = crack.b();
+        let a: Vec<f64> = x.iter().map(|q| b * (1.0 + (40.0 * q.x).sin())).collect();
+        let c: Vec<f64> = x.iter().map(|q| b * (60.0 * q.y).cos()).collect();
+        let d: Vec<f64> = (0..nodes.len())
+            .map(|i| 0.3 + 0.2 * (i as f64 * 0.7).sin())
+            .collect();
+        let s: Vec<f64> = (0..nodes.len())
+            .map(|i| 0.1 * (i as f64 * 1.3).cos())
+            .collect();
+        let f = |d: &[f64]| fracture_functional((&grid, &nodes), (&volume, (&a, &c)), d, crack);
+        let change = Change::new((&grid, &nodes), (&volume, (&a, &c)), (&d, &s), crack);
+        for t in [1.0, 0.5, 0.125] {
+            let moved: Vec<f64> = d.iter().zip(&s).map(|(x, y)| x + t * y).collect();
+            let difference = f(&moved) - f(&d);
+            let (exact, size) = change.at(t);
+            assert!(
+                (exact - difference).abs() <= 1e-10 * size,
+                "t {t}: {exact:e} against {difference:e}"
+            );
         }
     }
 
@@ -1097,7 +1227,10 @@ mod tests {
         // With `delta` from eq. 25 (`delta ~ 1/eps`) the gap is `O(eps^2)`
         // asymptotically: the observed order climbs toward 2.
         for pair in gaps.windows(2) {
-            println!("surface approach, order {:.3}", (pair[0] / pair[1]).abs().log2());
+            println!(
+                "surface approach, order {:.3}",
+                (pair[0] / pair[1]).abs().log2()
+            );
             assert!(pair[1].abs() < pair[0].abs(), "{gaps:?}");
         }
     }

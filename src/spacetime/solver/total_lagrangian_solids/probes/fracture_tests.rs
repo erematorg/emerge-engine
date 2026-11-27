@@ -166,6 +166,111 @@ fn stretched_bar(tolerance: f64) -> BarRun {
     }
 }
 
+/// The closed crack: the fracture tests' bar with a band two particles
+/// wide across its middle broken beforehand (`d = 1` on every node it
+/// reaches), then pushed together from both ends (velocity growing linearly
+/// from the centre, inward, 10 1/s). Broken matter keeps its compressive
+/// volume stiffness (`Damage`), so the band carries the compression: no
+/// model gap, its particles' volume stays bounded away from zero, and every
+/// frame's balance closes within the ledger's allowance plus round-off.
+#[test]
+fn a_closed_crack_carries_compression() {
+    let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let dx = 0.01f32;
+    let mut config = SimConfig::earth(64, dx, 1.0 / 60.0);
+    config.gravity = Vec2::ZERO;
+    let mut path = TotalLagrangianConfig::new(1e-2);
+    path.settings.damage_keep_broken = true;
+    config.total_lagrangian = Some(path);
+    let material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    let mut sim = Simulation::empty(config);
+    let id = sim.register_material(Box::new(material)).0;
+    let _bar = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(16, 2))
+            .at(Vec2::new(32.0, 32.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    sim.step();
+    let (lambda, mu) = sim.total_lagrangian.as_ref().expect("on the path").solids[0].lame();
+    let tensile = 2.0 * mu * 0.02;
+    let strength = Strength {
+        tensile,
+        hydrostatic: 1.5 * tensile,
+    };
+    let (gc, eps) = (75.0, 2.0 * f64::from(dx));
+    let w_ts = corotated_uniaxial_energy(tensile, lambda, mu).expect("below the peak stress");
+    sim.enable_total_lagrangian_damage(
+        (gc, strength),
+        (eps, kamarei_fitted_delta(strength, w_ts, gc, eps)),
+    )
+    .expect("the corotated bar takes damage");
+    // The band: the particles within one cell of the bar's centre line.
+    let (band, kicks): (Vec<usize>, Vec<(usize, DVec2)>) = {
+        let state = sim.total_lagrangian.as_ref().expect("on the path");
+        let centre = state.x[..state.particles]
+            .iter()
+            .fold(DVec2::ZERO, |sum, q| sum + *q)
+            / state.particles as f64;
+        let band = (0..state.particles)
+            .filter(|&p| (state.x[p].x - centre.x).abs() < 0.5 * f64::from(dx))
+            .collect();
+        let kicks = (0..state.particles)
+            .map(|p| (p, DVec2::new(-10.0 * (state.x[p].x - centre.x), 0.0)))
+            .collect();
+        (band, kicks)
+    };
+    {
+        let state = sim.total_lagrangian.as_mut().expect("on the path");
+        let cache = state.cache.as_mut().expect("stepped once");
+        cache
+            .damage
+            .as_mut()
+            .expect("damage enabled")
+            .break_particles(&cache.grid, &band);
+    }
+    sim.kick_total_lagrangian_each(&kicks);
+    let mut allowed = 0.0;
+    let mut least_j = f64::INFINITY;
+    for frame in 1..=4 {
+        sim.step();
+        let f = sim.total_lagrangian_frame().expect("on the path");
+        allowed += f.ledger_allowance();
+        let round_off = 64.0
+            * f64::EPSILON
+            * (f.parts.iter().map(|e| e.abs()).sum::<f64>() + f.heat.abs() + f.start_energy.abs());
+        let state = sim.total_lagrangian.as_ref().expect("on the path");
+        let band_j = band
+            .iter()
+            .map(|&p| state.f[p].determinant())
+            .fold(f64::INFINITY, f64::min);
+        least_j = least_j.min(band_j);
+        let broken = band
+            .iter()
+            .filter(|&&p| state.solids[p].damage.is_some_and(|d| d.d0 >= 0.99))
+            .count();
+        println!(
+            "closed crack frame {frame}: balance {:+.3e} (allowed {:.3e}), band's least det F {band_j:.4}, band particles broken {broken}/{}, fracture work {:.3e}, model gap {}, unconverged {}",
+            f.balance,
+            allowed + round_off,
+            band.len(),
+            f.fracture_work,
+            f.model_gap,
+            f.unconverged
+        );
+        assert!(!f.model_gap, "frame {frame}: the closed crack collapsed");
+        assert!(
+            f.balance.abs() <= allowed + round_off,
+            "frame {frame}: balance {:e} beyond {:e}",
+            f.balance,
+            allowed + round_off
+        );
+    }
+    assert!(least_j > 0.0, "the band inverted: least det F {least_j}");
+}
+
 /// The stretched bar's ledger closes every frame with the fracture
 /// work as heat, and the stretch does fracture work.
 #[test]

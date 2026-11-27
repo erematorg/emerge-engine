@@ -854,13 +854,6 @@ impl Elastic {
         if hooks::split() || hooks::trapezoid() {
             return dcs.map(|dc| self.step_stress_tangent_by_differences(c0, c1, dt, dc));
         }
-        // A degrading particle: central differences of the whole step stress,
-        // a declared scaffold until the compression part's derived tangent
-        // exists (`omega_bar` times the law's plus `1 - omega_bar` times the
-        // compression part's, whose volume term switches at `J = 1`).
-        if self.degrading() {
-            return dcs.map(|dc| self.step_stress_tangent_by_differences(c0, c1, dt, dc));
-        }
         // A solid with relaxation branches: the law's derived tangent plus the
         // branches' (`Relaxation::step_stress_tangents`); central differences
         // of the whole step stress for a law without a derived tangent (the
@@ -900,6 +893,47 @@ impl Elastic {
             }
             _ => self.second_pk_tangent(mid, 0.5 * dc),
         };
+        // A degrading particle's stress is `omega_bar S_dg[W] + (1 - omega_bar)
+        // S_dg[W-]` (`step_stress`), `d` fixed: its tangent is the same
+        // combination of the law's (below) and the compression part's, the
+        // latter derived as the law's from `algorithmic_stress`'s form with
+        // `S-` (`compression_algorithmic_stress`) and its tangent
+        // `phase_field::corotated_compression_second_pk_tangent`.
+        let omega_bar = self
+            .damage
+            .filter(|_| self.degrading())
+            .map(|d| d.mean_degradation());
+        let compression_parts = || {
+            use crate::matter::materials::solid::phase_field::{
+                corotated_compression_increment, corotated_compression_second_pk,
+            };
+            let (lambda, _) = self.lame();
+            let s_mid = corotated_compression_second_pk(mid, lambda);
+            let g = corotated_compression_increment(c0, c1, lambda) - 0.5 * colon(s_mid, d);
+            (
+                s_mid,
+                g,
+                corotated_compression_second_pk(c1, lambda),
+                lambda,
+            )
+        };
+        let compression = omega_bar.map(|_| compression_parts());
+        let compression_tangent =
+            |dc: DMat2, (s_mid, g, s_end, lambda): (DMat2, f64, DMat2, f64)| {
+                let d_mid =
+                crate::matter::materials::solid::phase_field::corotated_compression_second_pk_tangent(
+                    mid,
+                    0.5 * dc,
+                    lambda,
+                );
+                if norm2 <= 1e-28 {
+                    return d_mid;
+                }
+                let dg = 0.5 * colon(s_end - s_mid, dc) - 0.5 * colon(d_mid, d);
+                d_mid
+                    + d * (2.0 * dg / norm2 - 4.0 * g * colon(d, dc) / (norm2 * norm2))
+                    + dc * (2.0 * g / norm2)
+            };
         let mut out = dcs.map(|dc| {
             let Some(d_mid) = law_tangent(dc) else {
                 // Differences of the whole step stress, the fiber's with it.
@@ -914,6 +948,10 @@ impl Elastic {
                 d_mid
                     + d * (2.0 * dg / norm2 - 4.0 * g * colon(d, dc) / (norm2 * norm2))
                     + dc * (2.0 * g / norm2)
+            };
+            let law = match (omega_bar, compression) {
+                (Some(w), Some(parts)) => law * w + compression_tangent(dc, parts) * (1.0 - w),
+                _ => law,
             };
             let law = if fiber.is_some() { law + active } else { law };
             if self.is_viscous() {
@@ -1424,6 +1462,41 @@ mod damage_tests {
             "the ledger's largest defect over its scale: {worst:e}"
         );
         assert!(broken.energy(f_at(steps)) > 0.0);
+    }
+
+    /// A degrading particle's derived tangent (`omega_bar` times the law's
+    /// plus `1 - omega_bar` times the compression part's) against central
+    /// differences of its step stress: partly and fully broken, in
+    /// compression and in expansion, away from the switch at `J = 1`.
+    #[test]
+    fn the_degrading_tangent_matches_its_differences() {
+        let solid = Elastic::corotated(2.0e6, 1.3e6);
+        let size = |m: DMat2| m.x_axis.length() + m.y_axis.length();
+        let dc = DMat2::from_cols(DVec2::new(1.0, 0.3), DVec2::new(0.3, -0.5));
+        let crushed = (
+            DMat2::from_cols(DVec2::new(0.93, 0.01), DVec2::new(-0.02, 0.95)),
+            DMat2::from_cols(DVec2::new(0.9, 0.02), DVec2::new(-0.01, 0.92)),
+        );
+        let stretched = (
+            DMat2::from_cols(DVec2::new(1.02, 0.01), DVec2::new(-0.03, 0.99)),
+            DMat2::from_cols(DVec2::new(1.05, 0.02), DVec2::new(-0.01, 0.97)),
+        );
+        for (d0, d1) in [(0.2, 0.45), (1.0, 1.0)] {
+            for (f0, f1) in [crushed, stretched] {
+                let stepping = Elastic {
+                    damage: Some(Damage { d0, d1 }),
+                    ..solid
+                };
+                let (c0, c1) = (f0.transpose() * f0, f1.transpose() * f1);
+                let derived = stepping.step_stress_tangent(c0, c1, 1.0, dc);
+                let differenced = stepping.step_stress_tangent_by_differences(c0, c1, 1.0, dc);
+                let scale = size(differenced).max(size(solid.step_stress_tangent(c0, c1, 1.0, dc)));
+                assert!(
+                    size(derived - differenced) <= 1e-6 * scale,
+                    "d {d0} {d1}: {derived:?} against {differenced:?}"
+                );
+            }
+        }
     }
 
     /// An intact particle (`d = 0`) steps bit for bit as without damage.

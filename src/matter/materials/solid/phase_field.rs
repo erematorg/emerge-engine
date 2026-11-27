@@ -135,6 +135,24 @@ pub fn corotated_compression_second_pk(c: DMat2, lambda: f64) -> DMat2 {
     (DMat2::IDENTITY * tr - c) * (lambda * (1.0 - j.recip()))
 }
 
+/// The derivative of `corotated_compression_second_pk` at `C` along `E`:
+/// for `J < 1`, `lambda [adj(C) : E / (2 J^3)] adj(C) + lambda (1 - 1/J)
+/// adj(E)` (derived: `dJ = J C^-1 : E / 2 = adj(C) : E / (2 J)`, `d(1 - 1/J) =
+/// dJ / J^2`, and `adj` is linear on 2 x 2 matrices, `adj(E) = tr(E) I - E`);
+/// zero where the stress is (`J >= 1`, `J <= MIN_J`). The stress is
+/// continuous at `J = 1` and its derivative jumps there, as the law's
+/// switches do.
+pub fn corotated_compression_second_pk_tangent(c: DMat2, e: DMat2, lambda: f64) -> DMat2 {
+    let j = c.determinant().max(0.0).sqrt();
+    if j >= 1.0 || j <= f64::from(crate::matter::kinematics::volume_ratio::MIN_J) {
+        return DMat2::ZERO;
+    }
+    let adj = |m: DMat2| DMat2::IDENTITY * (m.x_axis.x + m.y_axis.y) - m;
+    let a = adj(c);
+    let a_e = a.x_axis.dot(e.x_axis) + a.y_axis.dot(e.y_axis);
+    a * (lambda * a_e / (2.0 * j * j * j)) + adj(e) * (lambda * (1.0 - j.recip()))
+}
+
 /// `corotated_compression_energy(c1) - corotated_compression_energy(c0)`
 /// from the increment `dC` itself, so its round-off is relative to the
 /// change (`corotated::stress::corotated_energy_increment`'s reason): `dJ =
@@ -457,6 +475,22 @@ mod tests {
                 "{j0} -> {j1}: {increment} against {exact}"
             );
         }
+    }
+
+    /// The compression stress's tangent against central differences of the
+    /// stress, inside compression.
+    #[test]
+    fn the_compression_tangent_is_the_stress_derivative() {
+        let lambda = 2.0e6;
+        let c = DMat2::from_cols(DVec2::new(0.81, 0.03), DVec2::new(0.03, 0.88));
+        let e = DMat2::from_cols(DVec2::new(1.0, 0.4), DVec2::new(0.4, -0.7));
+        let h = 1e-7;
+        let fd = (corotated_compression_second_pk(c + e * h, lambda)
+            - corotated_compression_second_pk(c - e * h, lambda))
+            * (0.5 / h);
+        let t = corotated_compression_second_pk_tangent(c, e, lambda);
+        let size = |m: DMat2| m.x_axis.length() + m.y_axis.length();
+        assert!(size(t - fd) <= 1e-6 * size(t), "{t:?} against {fd:?}");
     }
 
     /// The plane-strain Biot stresses: the third is `lambda (J - 1) J`, zero

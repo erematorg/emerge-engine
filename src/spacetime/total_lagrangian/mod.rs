@@ -377,8 +377,9 @@ pub struct StepReport {
     /// energy, where the choice `H(0) = 0` decides the drive.
     pub damage_sign_ties: u32,
     /// The largest exact Kuhn-Tucker residual of the damage problem at the
-    /// damage solves' answers, over their gradients' sizes
-    /// (`damage::Damaged::kkt`), and the subproblems' unresolved multipliers
+    /// damage solves' answers, over their gradients' round-off
+    /// (`damage::Damaged::kkt`; at most 1: exact to round-off), and the
+    /// subproblems' unresolved multipliers
     /// summed (a conditioning alarm away from a nucleation threshold).
     pub damage_kkt: f64,
     pub damage_unresolved: usize,
