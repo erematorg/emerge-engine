@@ -84,14 +84,36 @@ pub struct TotalLagrangianFrame {
     /// branches ended a kept step at, and the particle-steps beyond their
     /// record's validity limit (`StepReport::relaxation_beyond`).
     pub relaxation_heat: f64,
-    /// The crack energy the phase-field damage stored over the frame's kept
-    /// steps (`StepReport::crack_energy`), and since the start: stored, not
-    /// heat, it is counted in the balance as energy kept in the cracks.
+    /// The phase-field damage's surface functional's change over the
+    /// frame's kept steps (`StepReport::crack_energy`), and since the start:
+    /// reported beside the fracture work, not counted in the balance.
     pub crack_energy: f64,
     pub crack_total: f64,
-    /// The damage-side defects the kept steps' alternations stopped at
-    /// (`StepReport::damage_defect`), part of the ledger's allowance.
-    pub damage_defect: f64,
+    /// The frame's fracture work, J/m (`StepReport::fracture_work`): turned
+    /// into the particles' heat, so the balance counts it through `heat`.
+    pub fracture_work: f64,
+    /// The damage's counts over the frame (`StepReport`): alternations, those
+    /// whose error did not fall, refused tries and the structural guard's
+    /// among them, sign ties of the drive, and fully broken particles
+    /// compressed (a model gap until crack faces carry contact).
+    pub damage_alternations: u32,
+    pub damage_cycles: u32,
+    pub damage_refusals: u32,
+    pub damage_guard_refusals: u32,
+    pub damage_sign_ties: u32,
+    /// The largest damage Kuhn-Tucker residual over the kept steps
+    /// (`StepReport::damage_kkt`) and the unresolved multipliers summed.
+    pub damage_kkt: f64,
+    pub damage_unresolved: usize,
+    pub broken_compressed: u32,
+    /// The largest ratio of a kept step's damage error to its a priori bound
+    /// (`StepReport::damage_error`): at most 1; near 1 in every step would
+    /// show the stop always landing on its bound.
+    pub damage_error_ratio: f64,
+    /// The body stopped on a gap of the model (`ControlledStep::model_gap`):
+    /// a fully broken zone crushed through zero volume. Set from that frame
+    /// on; the precise path no longer steps until crack faces carry contact.
+    pub model_gap: bool,
     pub relaxation_strain: f64,
     pub relaxation_beyond: u32,
     /// The most iterations Norton's return took at a particle in the

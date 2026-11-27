@@ -192,6 +192,9 @@ pub(crate) struct TotalLagrangianState {
     active_work: f64,
     /// The crack energy stored since the start (`StepReport::crack_energy`).
     crack_energy: f64,
+    /// The precise path stopped on a gap of the model
+    /// (`TotalLagrangianFrame::model_gap`).
+    model_gap: bool,
     /// The work of the impulses given from outside since the start
     /// (`kick_total_lagrangian_body`).
     external_work: f64,
@@ -900,6 +903,7 @@ impl Simulation {
             heat: 0.0,
             active_work: 0.0,
             crack_energy: 0.0,
+            model_gap: false,
             external_work: 0.0,
             start_energy: 0.0,
             tolerance_energy: 0.0,
@@ -1175,7 +1179,7 @@ impl Simulation {
             flown_change += change;
             remaining = now + length - reach;
         }
-        while remaining > 4.0 * f64::EPSILON * f64::from(self.config.dt) {
+        while !state.model_gap && remaining > 4.0 * f64::EPSILON * f64::from(self.config.dt) {
             // A step cut short to end on the frame's time says nothing
             // about the step the solution allows: kept at its first try,
             // the next proposal is never below the one it was cut from
@@ -1216,6 +1220,11 @@ impl Simulation {
                 )
             };
             let step = take(&mut state, &config.settings);
+            if step.model_gap {
+                state.model_gap = true;
+                frame.rejected += step.rejected;
+                break;
+            }
             remaining -= step.dt;
             #[cfg(all(test, feature = "experimental"))]
             pressure_wave_energy::after_step(&state, step.dt);
@@ -1241,7 +1250,20 @@ impl Simulation {
                 frame.plastic_work += kept.plastic;
                 frame.relaxation_heat += kept.relaxation;
                 frame.crack_energy += kept.crack_energy;
-                frame.damage_defect += kept.damage_defect;
+                frame.fracture_work += kept.fracture_work;
+                frame.damage_alternations += kept.damage_alternations;
+                frame.damage_cycles += kept.damage_cycles;
+                frame.damage_refusals += kept.damage_refusals;
+                frame.damage_guard_refusals += kept.damage_guard_refusals;
+                frame.damage_sign_ties += kept.damage_sign_ties;
+                frame.damage_kkt = frame.damage_kkt.max(kept.damage_kkt);
+                frame.damage_unresolved += kept.damage_unresolved;
+                if kept.damage_error_bound > 0.0 {
+                    frame.damage_error_ratio = frame
+                        .damage_error_ratio
+                        .max(kept.damage_error / kept.damage_error_bound);
+                }
+                frame.broken_compressed += kept.broken_compressed;
                 state.crack_energy += kept.crack_energy;
                 frame.relaxation_strain = frame.relaxation_strain.max(kept.relaxation_strain);
                 frame.relaxation_beyond += kept.relaxation_beyond;
@@ -1387,7 +1409,8 @@ impl Simulation {
         frame.active_total = state.active_work;
         frame.external_total = state.external_work;
         frame.crack_total = state.crack_energy;
-        frame.balance = frame.energy + frame.heat + frame.crack_total
+        frame.model_gap = state.model_gap;
+        frame.balance = frame.energy + frame.heat
             - frame.start_energy
             - frame.active_total
             - frame.external_total;
@@ -1784,18 +1807,21 @@ impl Simulation {
     }
 
     /// Gives the precise path's solid particles phase-field damage, intact
-    /// (`d = 0`): the crack's critical energy release rate `gc` (J/m^2) and
-    /// width parameter `l0` (m), measured values. Their tension part is
+    /// (`d = 0`), by the strength-based model (Kamarei, Kumar and
+    /// Lopez-Pamies 2024): the crack's measured critical energy release rate
+    /// `gc` (J/m^2), the material's measured `strength` (uniaxial tensile
+    /// and hydrostatic, Pa), the regularisation length `eps` (m) and its
+    /// coefficient `delta` (calibrated per `eps`). Their stored energy is
     /// degraded as the damage grows (`Elastic::with_damage`; the corotated
-    /// law only), the crack energy is booked in the frame's balance, and the
-    /// damaged bodies are always stepped (no modal flight nor rest). The grid
-    /// is built by the first step, so call this after one. Returns the
+    /// law only), the fracture work is turned into the particles' heat, and
+    /// the damaged bodies are always stepped (no modal flight nor rest). The
+    /// grid is built by the first step, so call this after one. Returns the
     /// particle domains a knot line cuts and the nodes no particle's centre
     /// reaches (`LagrangianCache::enable_damage`; both expected 0).
     pub fn enable_total_lagrangian_damage(
         &mut self,
-        gc: f64,
-        l0: f64,
+        (gc, strength): (f64, crate::matter::materials::solid::phase_field::Strength),
+        (eps, delta): (f64, f64),
     ) -> Result<(usize, usize), &'static str> {
         let state = self
             .total_lagrangian
@@ -1817,7 +1843,29 @@ impl Simulation {
                 solids[p] = solids[p].with_damage(0.0)?;
             }
         }
-        Ok(cache.enable_damage(reference, v0, gc, l0))
+        cache.enable_damage((reference, v0, solids), (gc, strength), (eps, delta))
+    }
+
+    /// Particle `p`'s Lame moduli on the precise path, `(lambda, mu)` in Pa
+    /// (`lambda = bulk - mu`, the plane-strain law's), as its crack's
+    /// strength energies read them; `None` off the path or past its
+    /// particles.
+    pub fn total_lagrangian_lame(&self, p: usize) -> Option<(f64, f64)> {
+        let state = self.total_lagrangian.as_ref()?;
+        (p < state.particles).then(|| state.solids[p].lame())
+    }
+
+    /// Each particle's committed phase-field damage, `d` in `[0, 1]` (0 for
+    /// a particle without damage), in the particles' order; `None` off the
+    /// precise path. A reading for display and diagnostics.
+    pub fn total_lagrangian_damage(&self) -> Option<Vec<f64>> {
+        let state = self.total_lagrangian.as_ref()?;
+        Some(
+            state.solids[..state.particles]
+                .iter()
+                .map(|s| s.damage.map_or(0.0, |d| d.d0))
+                .collect(),
+        )
     }
 
     pub fn total_lagrangian_frame(&self) -> Option<TotalLagrangianFrame> {

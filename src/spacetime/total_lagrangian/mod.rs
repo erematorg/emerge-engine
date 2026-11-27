@@ -216,12 +216,20 @@ pub struct ConservingSettings {
     pub max_damage_alternations: u32,
     /// Phase-field damage: the active set method's test of a zero step
     /// (`p = 0`, Nocedal and Wright Algorithm 16.3) in the scaled unknowns,
-    /// whose entries are of order one: a round-off threshold, not a
+    /// whose entries are of order one, and the damage iteration's own stop
+    /// (the model's step zero to that test): a round-off threshold, not a
     /// convergence criterion (the method ends exactly, sec. 16.5).
     pub damage_step_tolerance: f64,
-    /// Phase-field damage: the active set iterations allowed before the
-    /// solve fails and the try is refused. Cost bound only, as above.
+    /// Phase-field damage: the iterations allowed (the damage's models and
+    /// each subproblem's active set) before the solve fails and the try is
+    /// refused. Cost bound only, as above.
     pub max_damage_iterations: usize,
+    /// Phase-field damage: keep a step whose damage reaches 1 with an active
+    /// upper bound (the crack front outran the step). The ledger is exact
+    /// either way; refusing (the default) cuts the step and so resolves the
+    /// crack's speed. To switch only once the crack-tip speed and the
+    /// fracture work are shown to converge in `dt` with it on.
+    pub damage_keep_broken: bool,
 }
 
 impl Default for ConservingSettings {
@@ -250,6 +258,7 @@ impl Default for ConservingSettings {
             damage_step_tolerance: 1e-14,
             // Finite termination makes this a guard against a stalled solve.
             max_damage_iterations: 10_000,
+            damage_keep_broken: false,
         }
     }
 }
@@ -339,22 +348,63 @@ pub struct StepReport {
     /// stored energy's change exactly), so its equations held to Newton's
     /// tolerance bound the step's energy error by this.
     pub residual_work: f64,
-    /// The crack energy's change over the step (`damage::crack_energy`,
-    /// the phase-field damage's), J per unit thickness; zero without damage.
+    /// The energy Newton's stop admits a priori, J per unit thickness: its
+    /// largest admitted residual entry (`residual_allowed`, force) times the
+    /// step's nodal displacements' sum `sum_k |u_k|`, so `residual_work <=
+    /// admitted_work` whenever the solve converged.
+    pub admitted_work: f64,
+    /// The surface functional's change over the step
+    /// (`damage::surface_functional`), J per unit thickness: reported beside
+    /// the fracture work, not booked in the ledger; zero without damage.
     pub crack_energy: f64,
+    /// The fracture work over the step, `sum_p V_p W_bar,p (omega(d0_p) -
+    /// omega(d1_p)) >= 0` (`Damage::fracture_work`), J per unit thickness,
+    /// turned into the particles' heat.
+    pub fracture_work: f64,
     /// The damage's alternations in the step (the displacement solved, the
-    /// damage solved from it, until the ledger's damage-side defect is
-    /// within the step's residual work); zero without damage.
+    /// damage solved at its end, until `damage_error <= damage_error_bound`);
+    /// zero without damage.
     pub damage_alternations: u32,
-    /// The damage solver's iterations over the step's alternations, and
+    /// Alternations whose `damage_error` did not fall (the alternation
+    /// cycling: `H(I1)` switching, or a non-unique minimiser).
+    pub damage_cycles: u32,
+    /// The damage's refused tries in the step's pieces: an active upper bound
+    /// (with `damage_keep_broken` off), the alternations' cap, or the damage
+    /// solve's failure; and of those, the structural guard's.
+    pub damage_refusals: u32,
+    pub damage_guard_refusals: u32,
+    /// Particles whose undamaged mean Biot stress is exactly 0 with stored
+    /// energy, where the choice `H(0) = 0` decides the drive.
+    pub damage_sign_ties: u32,
+    /// The largest exact Kuhn-Tucker residual of the damage problem at the
+    /// damage solves' answers, over their gradients' sizes
+    /// (`damage::Damaged::kkt`), and the subproblems' unresolved multipliers
+    /// summed (a conditioning alarm away from a nucleation threshold).
+    pub damage_kkt: f64,
+    pub damage_unresolved: usize,
+    /// The kept pair's damage error `e_d = sum_p V_p W_p(C1) |omega(d_new,p) -
+    /// omega(d1_used,p)|`, the stored energy the damage the displacement
+    /// used misallocates against the damage solved at its end, J per unit
+    /// thickness, and the bound it was held to: the energy Newton's stop
+    /// admits a priori (`admitted_work`), not the measured residual work.
+    pub damage_error: f64,
+    pub damage_error_bound: f64,
+    /// Particles fully broken at the step's end (`d1_p = 1`) whose volume
+    /// shrank over the step: compressed with no stress to resist it, a gap
+    /// of the model until crack faces carry contact (declared).
+    pub broken_compressed: u32,
+    /// The displacement solve failed with a damaged particle's deformation
+    /// at `det F <= 0` in its last iterate: a broken zone crushed through
+    /// zero volume, which no shorter step cures (no stress resists it, so it
+    /// inverts in finite time). The controller stops on it
+    /// (`ControlledStep::model_gap`) instead of halving the step.
+    pub broken_inverted: bool,
+    /// The damage solve's models built (`damage::Damaged::iterations`) over
+    /// the step's alternations; its subproblems' active set iterations, and
     /// those whose step was blocked at length zero (`active_set::Solved`).
+    pub damage_models: usize,
     pub damage_iterations: usize,
     pub damage_blocked: usize,
-    /// The damage-side defect the alternations stopped at, `|sum_p V_p
-    /// (omega(d1_p) - omega(d0_p)) (Psi_final,p - Psi_used,p)|` (J per unit
-    /// thickness): the energy the step's ledger is left open by, at most
-    /// `residual_work`, booked in the ledger's allowance as measured.
-    pub damage_defect: f64,
     /// The unconverged residual's net force per axis, N/m: the internal
     /// forces sum to zero (the basis's partition of unity), so the step's
     /// momentum change differs from the external and wall impulses by `dt`

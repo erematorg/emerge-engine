@@ -2858,6 +2858,7 @@ pub(crate) fn solve(
         }
     }
     report.residual_work = r.iter().zip(&u).map(|(a, b)| (a * b).abs()).sum();
+    report.admitted_work = report.residual_allowed * u.iter().map(|b| b.abs()).sum::<f64>();
     report.residual_force =
         (0..grid.len)
             .filter(|&k| grid.active[k])

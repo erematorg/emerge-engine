@@ -63,33 +63,51 @@ fn refresh_matter(
 
 impl LagrangianCache {
     /// Gives the body phase-field damage, intact (`d = 0`), on this cache's
-    /// grid: the crack's critical energy release rate `gc` (J/m^2) and width
-    /// parameter `l0` (m), measured values; `x` the particles' reference
-    /// positions, `volume` their reference volumes. The solids must carry
-    /// `Damage` (`Elastic::with_damage`) for the step to degrade them.
-    /// Returns the particle domains a knot line cuts and the nodes no
-    /// particle's centre reaches (seen only by domain points), both expected
-    /// 0 on a body spawned on the grid's own lattice: a nonzero count means
-    /// the reference positions are off the grid's cells.
+    /// grid: the crack's measured critical energy release rate `gc`
+    /// (J/m^2), the material's measured `strength`, the regularisation
+    /// length `eps` (m) and its coefficient `delta` (Kamarei, Kumar and
+    /// Lopez-Pamies 2024, sec. 3.4: calibrated per `eps`); `x` the
+    /// particles' reference positions, `volume` their reference volumes,
+    /// `solids` their laws (each particle's drive reads its law's `W_ts`,
+    /// `W_hs`). The solids must carry `Damage` (`Elastic::with_damage`) for
+    /// the step to degrade them. Returns the particle domains a knot line
+    /// cuts and the nodes no particle's centre reaches (both expected 0 on a
+    /// body spawned on the grid's own lattice), or why a particle's law has
+    /// no strength energies (a strength past its peak stress).
     pub fn enable_damage(
         &mut self,
-        x: &[DVec2],
-        volume: &[f64],
-        gc: f64,
-        l0: f64,
-    ) -> (usize, usize) {
+        (x, volume, solids): (&[DVec2], &[f64], &[Elastic]),
+        (gc, strength): (f64, crate::matter::materials::solid::phase_field::Strength),
+        (eps, delta): (f64, f64),
+    ) -> Result<(usize, usize), &'static str> {
+        use crate::matter::materials::solid::phase_field::{
+            DruckerPragerDrive, corotated_hydrostatic_energy, corotated_uniaxial_energy,
+        };
+        let mut drives = Vec::with_capacity(solids.len());
+        for solid in solids {
+            let (lambda, mu) = solid.lame();
+            let w_ts = corotated_uniaxial_energy(strength.tensile, lambda, mu)
+                .ok_or("the tensile strength is past the law's peak stress")?;
+            let w_hs = corotated_hydrostatic_energy(strength.hydrostatic, lambda, mu)
+                .ok_or("the hydrostatic strength is past the law's peak stress")?;
+            drives.push(DruckerPragerDrive::new(
+                strength,
+                (w_ts, w_hs),
+                (delta, gc, eps),
+            ));
+        }
         let field = super::damage::DamageField::intact(
             &self.grid,
-            x,
-            volume,
-            super::damage::Crack { gc, l0 },
+            (x, volume),
+            super::damage::Crack { gc, eps, delta },
+            drives,
         );
         let counts = (
             field.nodes.straddling,
             field.nodes.centred.iter().filter(|&&seen| !seen).count(),
         );
         self.damage = Some(field);
-        counts
+        Ok(counts)
     }
 
     /// The heat friction made in each particle since the last call, and

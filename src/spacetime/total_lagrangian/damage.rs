@@ -1,126 +1,140 @@
-//! The phase-field damage's step on the total Lagrangian grid: the crack
-//! law (`matter::materials::solid::phase_field`) discretised on the first
-//! lattice, its problem posed at the step's midpoint and solved by the
-//! active-set method (`active_set`).
+//! The phase-field damage's step on the total Lagrangian grid: the
+//! strength-based crack law (`matter::materials::solid::phase_field`;
+//! Kamarei, Kumar and Lopez-Pamies 2024; Larsen, Dolbow and Lopez-Pamies
+//! 2024) discretised on the first lattice, its fracture functional
+//! minimised at the step's end deformation under the bounds of
+//! irreversibility, by sequential quadratic programming on a convex model
+//! with the bound-constrained active-set method (`active_set`) as its
+//! subproblem.
 //!
 //! The damage is a nodal field on the first lattice's faces, with the plain
 //! quadratic B-splines (no extension: `Grid::visit_stacked`), on every face
 //! a particle with volume reaches: `d_p = sum_I N_I(X_p) d_I` with its
 //! reference gradient. Walls hold velocities, not damage: every such face
 //! is free here. The plain basis is nonnegative and sums to 1, so a bound
-//! on the nodes holds at every point of the body, which the extended
-//! basis's extrapolation weights (some negative) would not give.
+//! on the nodes holds at every point of the body.
 //!
-//! The problem of one step, at fixed end strain (each particle's driving
-//! energy `Psi_p`, the tension part's trapezoid mean with the branches'
-//! released part, given by the caller): minimise over the midpoint damage
-//! `d_bar`
+//! The problem of one step, at the step's end deformation (Kamarei eq. 9 at
+//! `t_k`; Liu, Lopez-Pamies and Dolbow 2024, eqs. 8-9: inertia enters the
+//! momentum balance only, so the dynamic step solves the same damage
+//! problem): minimise over the end coefficients `d1`
 //!
-//! `F(d_bar) = sum_p V_p [omega(d_bar_p) Psi_p + Gc gamma(d_bar_p, grad
-//! d_bar_p)]`, `omega(d) = (1 - d)^2`, `gamma = d^2 / (2 l0) + l0/2 |grad
-//! d|^2`,
+//! `E_f(d) = sum_p V_p [(1 - d_p)^2 a_p - (1 - d_p)^3 c_p / 3 + b d_p] + b
+//! eps^2 d^T L d`,
 //!
-//! subject to `d0_I <= d_bar_I <= (1 + d0_I) / 2` on every node, then `d1 =
-//! 2 d_bar - d0`. With the nonnegative partition of unity these bounds give
-//! `d_h(X, t1) >= d_h(X, t0)` (irreversibility) and `d_h(X, t1) <= 1` at
-//! every point `X`, not only at the particles (the convex hull: `d_h(X)` is
-//! a convex combination of the coefficients). Particle rows, `N_p^T d_bar`
-//! at least `d0_p` (more rows than nodes), were tried first on the extended
-//! basis and made the active set numerically dependent (measured: a working
-//! set of 45 rows on 117 nodes, its Schur complement indefinite).
+//! subject to `d0_I <= d1_I <= 1`, with `a_p = W_p H(I1_p) >= 0` and `c_p`
+//! the undamaged Drucker-Prager drive (`phase_field`), `b = 3 delta Gc / (8
+//! eps)`, and `L = sum_q w_q grad N(X_q) grad N(X_q)^T` over the particle
+//! domains' points, so `d^T L d = int |grad d|^2` exactly (the surface term
+//! `(3/8) delta Gc (d / eps + eps |grad d|^2)` of Larsen eq. 14 /
+//! Kamarei eq. 20, its gradient coefficient `(3/8) delta Gc eps = b
+//! eps^2`). The value terms are taken at the particles, where the step
+//! reads them; the gradient term by a 3 x 3 Gauss rule on each piece the
+//! knot lines cut a particle's domain into, exact for the biquadratic field.
+//! With the nonnegative partition of unity the bounds give irreversibility
+//! and `d <= 1` at every point (the convex hull), an inner approximation of
+//! the continuum's admissible set whose bias is a resolution effect
+//! (measured in the step-3 review: 2.5e-3 of the crack energy at `h =
+//! l0/2`, 6.9e-4 at `l0/4`, -6e-5 at `l0/8`). A node already broken (`d0_I =
+//! 1`) is fixed.
 //!
-//! Adaptation, declared: the bounds act on the coefficients, which is
-//! stricter than the continuum's irreversibility (a field can rise at every
-//! point while one coefficient falls), an inner approximation of its
-//! admissible set. It binds wrongly only where the increment's profile is
-//! sharper than the splines resolve (a crack's centre, a tip's front), so
-//! its bias is a resolution effect: in a 1D check (quadratic B-splines, a
-//! drive moving along a bar over 40 steps) the crack energy fell short of
-//! the particle rows' by 2.5e-3 at `h = l0/2`, 6.9e-4 at `l0/4` and -6e-5
-//! at `l0/8`, below the field's own cell error over that range (0.65 %).
+//! The solver (derivation reviewed before code): from `d0`, each iteration
+//! builds the convex model `m(s) = g^T s + 1/2 s^T G s` with `g` the exact
+//! gradient and `G = sum_p V_p G_p N_p N_p^T + 2 b eps^2 L`, `G_p = 2 a_p +
+//! max(0, -2 (1 - x_p) c_p)`: where `c_p > 0` the concave cubic is replaced
+//! by its tangent, where `c_p <= 0` by its second-order term. The model's
+//! bound-constrained minimiser (`active_set::solve`, Jacobi-scaled) gives
+//! the step; it is accepted by backtracking on the exact `E_f` (Nocedal and
+//! Wright, Algorithm 3.1 with condition 3.4; `c1 = 1e-4`, `rho = 1/2`, the
+//! book's iteration parameters, and the floor `t = 1e-12` the Newton
+//! search's in `solve.rs`), and the iteration ends when the model's step is
+//! zero to the active set's round-off test, or predicts a decrease below
+//! the round-off of evaluating `E_f`: the model's gradient is `E_f`'s, so
+//! its Kuhn-Tucker point is `E_f`'s.
 //!
-//! Derivation (reviewed before code): `omega` and `gamma` are quadratic, so
-//! `F`'s gradient at the midpoint is the discrete gradient of the step, and
-//! at the Kuhn-Tucker point the crack energy's change equals the energy the
-//! degradation releases, `E_f(d1) - E_f(d0) = sum_p V_p [omega(d0_p) -
-//! omega(d1_p)] Psi_p`, exactly: a lower bound's multiplier vanishes where
-//! `d_bar_I > d0_I`, and where it does not, `d1_I - d0_I = 2 (d_bar_I -
-//! d0_I) = 0`. Stationarity at the end damage instead (backward Euler in
-//! `d`) leaves a defect first order in the change. A node already broken
-//! (`d0_I = 1`, both bounds equal) is fixed and leaves the unknowns.
-//!
-//! An active upper bound is reported (`Damaged::bound_active`): its
-//! multiplier is energy the step would lose, so the caller refuses the try
-//! and cuts the step, which removes the overshoot as the step shrinks.
-//!
-//! The quadrature: the value terms (`omega Psi` and `Gc d^2 / (2 l0)`) at
-//! the particles, where the step reads them, and the gradient term `Gc
-//! l0/2 |grad d|^2` integrated over each particle's reference domain, the
-//! square of area `V_p` centred on it, by a 3 x 3 Gauss rule on each piece
-//! the knot lines cut it into (on one knot span `d` is biquadratic, so
-//! `|grad d|^2` has degree at most 4 per axis and the rule, exact to degree
-//! 5, is exact). The one-point rule at the particles left the Hessian
-//! singular at a sparse edge (measured: a lone corner particle seeing three
-//! nodes of a row gives two conditions on them), a mode with real gradient
-//! energy that the point missed. With the gradient term exact, `H` is
-//! definite with no threshold: zero gradient energy makes the field
-//! constant on each connected part of the body, zero values at its
-//! particles make it zero there, and the B-splines' local linear
-//! independence on each knot cell makes every coefficient zero. The crack
-//! energy `E_f` uses the same quadrature, so the identity below holds.
-//!
-//! `F` is `1/2 d^T H d + c^T d + const` with `H = sum_p V_p (2 Psi_p + Gc /
-//! l0) N_p N_p^T + Gc l0 L`, `L = sum_q w_q grad N(X_q) grad N(X_q)^T` over
-//! the domains' points (assembled once per body: it depends on neither the
-//! drive nor the damage), and `c = -sum_p V_p 2 Psi_p N_p`, the fixed
-//! nodes' couplings moved into `c`.
+//! `G` is only semidefinite (the surface term has no `d^2` part). `G_FF` is
+//! singular exactly when the free set holds every node of a connected
+//! component of the particle-node graph and every particle there has `G_p
+//! = 0`; there `a_p = 0` and `c_p >= 0`, so `h_p' >= b > 0` and the model
+//! falls along that component's constant mode toward the lower bounds. From
+//! `d0` with every lower bound working, a node is freed only by a negative
+//! multiplier, which needs some particle of its component with `a_p > 0`
+//! (fixed during the solve), so such a component never becomes wholly free.
+//! A structural test of that case runs before each subproblem anyway
+//! (`Failed::Singular`, counted): the guard, never a regularisation.
 
-use super::active_set::{self, Failed, Row, Solved};
+use super::active_set::{self, Bound, Failed};
 use super::*;
+use crate::matter::materials::solid::phase_field::{DruckerPragerDrive, biot_invariants};
 use crate::tensor_algebra::quadrature::gauss_legendre;
 
-/// The crack's measured constants: the critical energy release rate `Gc`,
-/// J/m^2, and the width parameter `l0`, m.
+/// The crack's constants: the critical energy release rate `Gc`, J/m^2,
+/// the regularisation length `eps`, m, and the coefficient `delta`
+/// (dimensionless; Kamarei sec. 3.4, calibrated per `eps`).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct Crack {
     pub(crate) gc: f64,
-    pub(crate) l0: f64,
+    pub(crate) eps: f64,
+    pub(crate) delta: f64,
+}
+
+impl Crack {
+    /// `b = 3 delta Gc / (8 eps)`, the surface term's value coefficient,
+    /// Pa; its gradient coefficient is `b eps^2`.
+    pub(crate) fn b(&self) -> f64 {
+        3.0 * self.delta * self.gc / (8.0 * self.eps)
+    }
 }
 
 /// The damage a body carries across steps: its nodal field at the last
 /// kept step's end, the nodes it lives on (built once from the reference
-/// grid, shared between tries) and the crack's constants. Carried in the
+/// grid, shared between tries), the crack's constants and each particle's
+/// Drucker-Prager drive (its law's `W_ts`, `W_hs` folded in). Carried in the
 /// step's cache, so a try copies it and a kept step commits it.
 #[derive(Clone)]
 pub(crate) struct DamageField {
     pub(crate) d0: Vec<f64>,
     pub(crate) nodes: std::sync::Arc<Nodes>,
     pub(crate) crack: Crack,
+    pub(crate) drives: std::sync::Arc<Vec<DruckerPragerDrive>>,
 }
 
 impl DamageField {
     /// An intact body's field (`d = 0`) on the nodes of particles at
     /// reference positions `x` with reference volumes `volume`.
-    pub(crate) fn intact(grid: &Grid, x: &[DVec2], volume: &[f64], crack: Crack) -> Self {
+    pub(crate) fn intact(
+        grid: &Grid,
+        (x, volume): (&[DVec2], &[f64]),
+        crack: Crack,
+        drives: Vec<DruckerPragerDrive>,
+    ) -> Self {
         let nodes = Nodes::of(grid, x, volume);
         Self {
             d0: vec![0.0; nodes.len()],
             nodes: std::sync::Arc::new(nodes),
             crack,
+            drives: std::sync::Arc::new(drives),
         }
     }
 }
 
+/// One particle's inputs to the fracture functional from its law's stored
+/// energy `w` and undamaged principal Biot stresses `t` at the step's end:
+/// `(a, c) = (W H(I1), c_0)` (`phase_field` module doc; `H(0) = 0`).
+pub(crate) fn particle_drive(w: f64, t: [f64; 3], drive: &DruckerPragerDrive) -> (f64, f64) {
+    let (i1, _) = biot_invariants(t);
+    (if i1 > 0.0 { w } else { 0.0 }, drive.undamaged(t))
+}
+
 /// The damage field's nodes: the first lattice's faces some particle with
 /// volume, or a point of its domain, reaches, numbered compactly; each
-/// particle's domain points; and the gradient term's matrix `L`.
+/// particle's domain points; the gradient term's matrix `L`; and the
+/// connected components of the particle-node graph.
 pub(crate) struct Nodes {
     /// The stacked face of each node.
     pub(crate) face: Vec<usize>,
     /// The node of each face of the first lattice, `usize::MAX` for none.
     local: Vec<usize>,
-    /// Per particle, its domain's quadrature points and weights (areas).
-    points: Vec<Vec<(DVec2, f64)>>,
     /// `L`, row-major over the nodes.
     pub(crate) laplacian: Vec<f64>,
     /// How many domains a knot line cuts (each piece integrated alone).
@@ -128,6 +142,11 @@ pub(crate) struct Nodes {
     /// Per node, whether some particle's centre reaches it (`N_I(X_p) >
     /// 0`); a node only domain points reach is seen by no particle's value.
     pub(crate) centred: Vec<bool>,
+    /// Per node, its component of the particle-node graph (particles joined
+    /// to every node their centre or domain reaches); per particle with
+    /// volume, its component (`usize::MAX` without volume).
+    pub(crate) component: Vec<usize>,
+    pub(crate) particle_component: Vec<usize>,
 }
 
 /// The first lattice's faces a point `q` reaches with its weight and
@@ -246,13 +265,64 @@ impl Nodes {
                 }
             }
         }
+        // The components of the particle-node graph: each particle joins
+        // every node its centre or a domain point reaches.
+        fn root(parent: &mut [usize], mut i: usize) -> usize {
+            while parent[i] != i {
+                parent[i] = parent[parent[i]];
+                i = parent[i];
+            }
+            i
+        }
+        let mut parent: Vec<usize> = (0..n).collect();
+        let mut first = vec![usize::MAX; volume.len()];
+        for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
+            let mut reached = Vec::new();
+            grid.visit_stacked(p, 0, |k, w, _| {
+                if w > 0.0 {
+                    reached.push(local[k]);
+                }
+            });
+            for (q, _) in &points[p] {
+                for (k, w, _) in point_weights(grid, *q) {
+                    if w > 0.0 && local[k] != usize::MAX {
+                        reached.push(local[k]);
+                    }
+                }
+            }
+            first[p] = reached[0];
+            for &i in &reached[1..] {
+                let (a, b) = (root(&mut parent, reached[0]), root(&mut parent, i));
+                parent[a] = b;
+            }
+        }
+        let (mut component, mut label, mut count) = (vec![0; n], vec![usize::MAX; n], 0);
+        for (i, slot) in component.iter_mut().enumerate() {
+            let r = root(&mut parent, i);
+            if label[r] == usize::MAX {
+                label[r] = count;
+                count += 1;
+            }
+            *slot = label[r];
+        }
+        let particle_component = first
+            .iter()
+            .map(|&i| {
+                if i == usize::MAX {
+                    usize::MAX
+                } else {
+                    component[i]
+                }
+            })
+            .collect();
         Self {
             face,
             local,
-            points,
             laplacian,
             straddling,
             centred,
+            component,
+            particle_component,
         }
     }
 
@@ -280,242 +350,446 @@ impl Nodes {
         }
         (value, grad)
     }
-
-    /// `integral of |grad d|^2` over particle `p`'s domain, by its points.
-    pub(crate) fn gradient_energy(&self, grid: &Grid, d: &[f64], p: usize) -> f64 {
-        self.points[p]
-            .iter()
-            .map(|&(q, w)| {
-                let grad: DVec2 = point_weights(grid, q)
-                    .into_iter()
-                    .filter(|&(k, _, _)| self.local[k] != usize::MAX)
-                    .map(|(k, _, g)| g * d[self.local[k]])
-                    .sum();
-                w * grad.length_squared()
-            })
-            .sum()
-    }
 }
 
-/// One step's damage: the end field, the midpoint field and the solver's
-/// answer.
-pub(crate) struct Damaged {
-    pub(crate) end: Vec<f64>,
-    #[cfg(test)]
-    pub(crate) mid: Vec<f64>,
-    pub(crate) solved: Solved,
-    /// Whether an upper bound (`d1_I <= 1`) carries a positive multiplier.
-    pub(crate) bound_active: bool,
-}
-
-/// The crack energy of the nodal field `d`, with the problem's own
-/// quadrature: `sum_p [V_p Gc d_p^2 / (2 l0) + Gc l0/2 int_p |grad d|^2]`.
-pub(crate) fn crack_energy(
-    grid: &Grid,
-    nodes: &Nodes,
-    volume: &[f64],
-    d: &[f64],
-    crack: Crack,
-) -> f64 {
+/// The particles' values `d_p` of the nodal field `d` (zero without
+/// volume).
+fn values(grid: &Grid, nodes: &Nodes, volume: &[f64], d: &[f64]) -> Vec<f64> {
     (0..volume.len())
-        .filter(|&p| volume[p] > 0.0)
         .map(|p| {
-            let (value, _) = nodes.read(grid, d, p);
-            volume[p] * crack.gc * value * value / (2.0 * crack.l0)
-                + 0.5 * crack.gc * crack.l0 * nodes.gradient_energy(grid, d, p)
+            if volume[p] > 0.0 {
+                nodes.read(grid, d, p).0
+            } else {
+                0.0
+            }
+        })
+        .collect()
+}
+
+/// `sum_IJ |L_IJ d_I d_J|`, the size of the terms of `d^T L d`.
+fn absolute_form(nodes: &Nodes, d: &[f64]) -> f64 {
+    let n = nodes.len();
+    (0..n)
+        .map(|i| {
+            (0..n)
+                .map(|j| (nodes.laplacian[i * n + j] * d[i] * d[j]).abs())
+                .sum::<f64>()
         })
         .sum()
 }
 
-/// The damage problem of one step, Jacobi-scaled: the free nodes (a broken
-/// node keeps `d = 1`), and with `s_k = sqrt(H_kk)` the unknowns `y_k =
-/// s_k d_bar_k`, the scaled Hessian `H_kl / (s_k s_l)` and linear term `c_k
-/// / s_k`. A diagonal scaling keeps a box a box, and the Cholesky
-/// factorisation of the scaled block is backward stable; a sliver face (a
-/// sliver of support) keeps its node, held by the gradient term's coupling
-/// to its inner neighbours (dropping it would break the partition of unity
-/// at the edge, so that the damage there could not reach 1).
-pub(crate) struct Problem {
-    pub(crate) free: Vec<usize>,
-    pub(crate) scale: Vec<f64>,
-    pub(crate) h: Vec<f64>,
-    pub(crate) c: Vec<f64>,
+/// `L d`.
+fn laplacian_times(nodes: &Nodes, d: &[f64]) -> Vec<f64> {
+    let n = nodes.len();
+    (0..n)
+        .map(|i| (0..n).map(|j| nodes.laplacian[i * n + j] * d[j]).sum())
+        .collect()
 }
 
-impl Problem {
-    pub(crate) fn assemble(
-        (grid, nodes): (&Grid, &Nodes),
-        (volume, drive): (&[f64], &[f64]),
-        d0: &[f64],
-        crack: Crack,
-    ) -> Self {
-        let free: Vec<usize> = (0..nodes.len()).filter(|&i| d0[i] < 1.0).collect();
-        let mut unknown = vec![usize::MAX; nodes.len()];
-        for (k, &i) in free.iter().enumerate() {
-            unknown[i] = k;
-        }
-        let n = free.len();
-        let mut h = vec![0.0; n * n];
-        let mut c = vec![0.0; n];
-        let couple = |h: &mut [f64], c: &mut [f64], (i, j): (usize, usize), coupling: f64| {
-            let row = unknown[i];
-            if row == usize::MAX {
-                return;
-            }
-            match unknown[j] {
-                usize::MAX => c[row] += coupling * d0[j],
-                column => h[row * n + column] += coupling,
-            }
-        };
-        for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
-            let weights = nodes.weights(grid, p);
-            let (v, psi) = (volume[p], drive[p]);
-            let point = v * (2.0 * psi + crack.gc / crack.l0);
-            for &(i, wi, _) in &weights {
-                if unknown[i] != usize::MAX {
-                    c[unknown[i]] -= v * 2.0 * psi * wi;
-                }
-                for &(j, wj, _) in &weights {
-                    couple(&mut h, &mut c, (i, j), point * wi * wj);
-                }
-            }
-        }
-        let all = nodes.len();
-        let spread = crack.gc * crack.l0;
-        for i in 0..all {
-            for j in 0..all {
-                let entry = nodes.laplacian[i * all + j];
-                if entry != 0.0 {
-                    couple(&mut h, &mut c, (i, j), spread * entry);
-                }
-            }
-        }
-        let scale: Vec<f64> = (0..n).map(|k| h[k * n + k].sqrt()).collect();
-        for k in 0..n {
-            c[k] /= scale[k];
-            for l in 0..n {
-                h[k * n + l] /= scale[k] * scale[l];
-            }
-        }
-        Self { free, scale, h, c }
-    }
-
-    /// The box in the scaled unknowns: row `2k` node `k`'s lower bound
-    /// `y_k >= s_k d0`, `2k + 1` its upper one `-y_k >= -s_k (1 + d0) / 2`;
-    /// without `lower`, the upper ones alone (numbered `k`).
-    pub(crate) fn rows(&self, d0: &[f64], lower: bool) -> Vec<Row> {
-        self.free
-            .iter()
-            .enumerate()
-            .flat_map(|(k, &i)| {
-                let s = self.scale[k];
-                let upper = Row {
-                    a: vec![(k, -1.0)],
-                    b: -s * 0.5 * (1.0 + d0[i]),
-                };
-                let low = Row {
-                    a: vec![(k, 1.0)],
-                    b: s * d0[i],
-                };
-                if lower { vec![low, upper] } else { vec![upper] }
-            })
-            .collect()
-    }
-
-    /// The nodal field of the scaled unknowns `y`, the fixed nodes at `d0`.
-    pub(crate) fn field(&self, y: &[f64], d0: &[f64]) -> Vec<f64> {
-        let mut d = d0.to_vec();
-        for (k, &i) in self.free.iter().enumerate() {
-            d[i] = y[k] / self.scale[k];
-        }
-        d
-    }
+fn dot(a: &[f64], b: &[f64]) -> f64 {
+    a.iter().zip(b).map(|(x, y)| x * y).sum()
 }
 
-/// The step's damage from the start field `d0` (nodal) under the driving
-/// energies `drive` (`Psi_p >= 0`, per reference volume), by Algorithm 16.3
-/// from `d_bar = d0` with an empty working set (a valid start, sec. 16.5),
-/// `p = 0` tested at `step_tolerance` in the scaled unknowns, at most `cap`
-/// iterations.
+/// The fracture functional `E_f` (module doc) of the nodal field `d`
+/// under the particles' drives `(a, c)`.
+pub(crate) fn fracture_functional(
+    (grid, nodes): (&Grid, &Nodes),
+    (volume, (a, c)): (&[f64], (&[f64], &[f64])),
+    d: &[f64],
+    crack: Crack,
+) -> f64 {
+    let b = crack.b();
+    let x = values(grid, nodes, volume, d);
+    let bulk: f64 = (0..volume.len())
+        .filter(|&p| volume[p] > 0.0)
+        .map(|p| {
+            let z = 1.0 - x[p];
+            volume[p] * (z * z * a[p] - z * z * z * c[p] / 3.0 + b * x[p])
+        })
+        .sum();
+    bulk + b * crack.eps * crack.eps * dot(d, &laplacian_times(nodes, d))
+}
+
+/// The surface functional `(3/8) delta Gc int (d / eps + eps |grad d|^2)`
+/// of the nodal field `d`, with the problem's quadrature: reported beside
+/// the fracture work, never booked (the theory has no energy identity for
+/// it: Larsen, Dolbow and Lopez-Pamies 2024, sec. 2.3).
+pub(crate) fn surface_functional(
+    (grid, nodes): (&Grid, &Nodes),
+    volume: &[f64],
+    d: &[f64],
+    crack: Crack,
+) -> f64 {
+    let b = crack.b();
+    let x = values(grid, nodes, volume, d);
+    let value: f64 = (0..volume.len()).map(|p| volume[p] * b * x[p]).sum();
+    value + b * crack.eps * crack.eps * dot(d, &laplacian_times(nodes, d))
+}
+
+/// `E_f`'s gradient in the nodal coefficients, `g_I = sum_p V_p h_p'(d_p)
+/// N_pI + 2 b eps^2 (L d)_I`, `h_p'(x) = -2 (1 - x) a_p + (1 - x)^2 c_p + b`.
+pub(crate) fn fracture_gradient(
+    (grid, nodes): (&Grid, &Nodes),
+    (volume, (a, c)): (&[f64], (&[f64], &[f64])),
+    d: &[f64],
+    crack: Crack,
+) -> Vec<f64> {
+    let b = crack.b();
+    let spread = 2.0 * b * crack.eps * crack.eps;
+    let mut g: Vec<f64> = laplacian_times(nodes, d)
+        .into_iter()
+        .map(|v| spread * v)
+        .collect();
+    for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
+        let weights = nodes.weights(grid, p);
+        let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
+        let z = 1.0 - x;
+        let slope = volume[p] * (-2.0 * z * a[p] + z * z * c[p] + b);
+        for (k, w, _) in weights {
+            g[k] += slope * w;
+        }
+    }
+    g
+}
+
+/// The sizes of `fracture_gradient`'s terms per node, `sum_p V_p (2 (1 - x)
+/// |a_p| + (1 - x)^2 |c_p| + b) N_pI + 2 b eps^2 sum_J |L_IJ d_J|`, and their
+/// counts (each particle reaching the node, each nonzero of the row of `L`):
+/// the round-off of a sum of `m` terms is at most `(m - 1) eps` times their
+/// sizes (near a nucleation threshold the terms cancel to far below them).
+fn gradient_sizes(
+    (grid, nodes): (&Grid, &Nodes),
+    (volume, (a, c)): (&[f64], (&[f64], &[f64])),
+    d: &[f64],
+    crack: Crack,
+) -> (Vec<f64>, Vec<f64>) {
+    let b = crack.b();
+    let spread = 2.0 * b * crack.eps * crack.eps;
+    let n = nodes.len();
+    let mut size: Vec<f64> = (0..n)
+        .map(|i| {
+            spread
+                * (0..n)
+                    .map(|j| (nodes.laplacian[i * n + j] * d[j]).abs())
+                    .sum::<f64>()
+        })
+        .collect();
+    let mut count: Vec<f64> = (0..n)
+        .map(|i| {
+            (0..n)
+                .filter(|&j| nodes.laplacian[i * n + j] != 0.0)
+                .count() as f64
+        })
+        .collect();
+    for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
+        let weights = nodes.weights(grid, p);
+        let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
+        let z = 1.0 - x;
+        let term = volume[p] * (2.0 * z * a[p].abs() + z * z * c[p].abs() + b);
+        for (k, w, _) in weights {
+            size[k] += term * w;
+            count[k] += 1.0;
+        }
+    }
+    (size, count)
+}
+
+/// Why the damage step stopped without an answer: the subproblem's
+/// failure (the guard's structural test included), no decrease of `E_f`
+/// down to the search's floor, or the iteration cap. Each refuses the try.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum Refused {
+    /// A particle's drive is not finite (its law's energy or Biot stress at
+    /// a degenerate deformation): the problem is not defined, never solved
+    /// on NaN.
+    NonFiniteDrive,
+    Subproblem(Failed),
+    NoDecrease,
+    Cap(usize),
+}
+
+/// One step's damage: the end field, the last subproblem's answer and the
+/// counts.
+pub(crate) struct Damaged {
+    pub(crate) end: Vec<f64>,
+    /// Whether an upper bound (`d1_I <= 1`) carries a positive multiplier.
+    pub(crate) bound_active: bool,
+    /// The exact Kuhn-Tucker residual of `E_f` at `end`, each node's over the
+    /// size of its gradient's terms (dimensionless), and the subproblems'
+    /// unresolved multipliers (`active_set::Solved::unresolved`).
+    pub(crate) kkt: f64,
+    pub(crate) unresolved: usize,
+    /// The iterations (models built), and the subproblems' iterations and
+    /// zero-length steps summed.
+    pub(crate) iterations: usize,
+    pub(crate) subproblem_iterations: usize,
+    pub(crate) zero_steps: usize,
+}
+
+/// The step's damage from the start field `d0` (nodal) under the
+/// particles' drives `(a, c)` at the step's end (`particle_drive`), by the
+/// module doc's iteration from `d1 = d0`; the subproblems' zero-step test
+/// `step_tolerance` in the scaled unknowns, at most `cap` iterations of
+/// either.
 pub(crate) fn step_damage(
     (grid, nodes): (&Grid, &Nodes),
-    (volume, drive): (&[f64], &[f64]),
+    (volume, (a, c)): (&[f64], (&[f64], &[f64])),
     d0: &[f64],
     crack: Crack,
     (step_tolerance, cap): (f64, usize),
-) -> Result<Damaged, Failed> {
-    let problem = Problem::assemble((grid, nodes), (volume, drive), d0, crack);
-    let rows = problem.rows(d0, true);
-    let n = problem.free.len();
-    let start: Vec<f64> = rows.iter().step_by(2).map(|r| r.b).collect();
-    let solved = active_set::solve(
-        (&problem.h, n),
-        &problem.c,
-        &rows,
-        (&start, &[]),
-        (step_tolerance, cap),
-    )?;
-    let bound_active = solved
-        .working
-        .iter()
-        .zip(&solved.multipliers)
-        .any(|(i, &l)| i % 2 == 1 && l > 0.0);
-    let mut mid = problem.field(&solved.x, d0);
-    // A node in the working set sits on its bound: the subproblem's step
-    // vanishes along a working row only to round-off (moves of 4e-15
-    // measured), which would let a node heal or pass 1 by that much. The
-    // identity needs `d1_I = d0_I` exactly on a lower-active node, so this
-    // is the working set's own statement, not a correction.
-    for &r in &solved.working {
-        let i = problem.free[r / 2];
-        mid[i] = if r % 2 == 0 {
-            d0[i]
-        } else {
-            0.5 * (1.0 + d0[i])
-        };
+) -> Result<Damaged, Refused> {
+    const ARMIJO_C1: f64 = 1e-4;
+    const CONTRACTION: f64 = 0.5;
+    const SHORTEST_STEP: f64 = 1e-12;
+    if (0..volume.len()).any(|p| volume[p] > 0.0 && !(a[p].is_finite() && c[p].is_finite())) {
+        return Err(Refused::NonFiniteDrive);
     }
-    let end = mid.iter().zip(d0).map(|(m, s)| 2.0 * m - s).collect();
-    Ok(Damaged {
-        end,
-        #[cfg(test)]
-        mid,
-        solved,
-        bound_active,
-    })
+    let all = nodes.len();
+    let free: Vec<usize> = (0..all).filter(|&i| d0[i] < 1.0).collect();
+    let m = free.len();
+    let mut unknown = vec![usize::MAX; all];
+    for (k, &i) in free.iter().enumerate() {
+        unknown[i] = k;
+    }
+    let components = nodes.component.iter().max().map_or(0, |&q| q + 1);
+    let spread = 2.0 * crack.b() * crack.eps * crack.eps;
+    let functional = |d: &[f64]| fracture_functional((grid, nodes), (volume, (a, c)), d, crack);
+    let (mut subproblem_iterations, mut zero_steps) = (0, 0);
+    // The sizes of the value terms of `E_f` (each at most `V_p (|a_p| + |c_p|
+    // + b)` for `d` in `[0, 1]`) and the count of its terms: the particles'
+    // and the products of `d^T L d`.
+    let bulk_size: f64 = (0..volume.len())
+        .filter(|&p| volume[p] > 0.0)
+        .map(|p| volume[p] * (a[p].abs() + c[p].abs() + crack.b()))
+        .sum();
+    let terms = ((0..volume.len()).filter(|&p| volume[p] > 0.0).count()
+        + nodes.laplacian.iter().filter(|&&v| v != 0.0).count()) as f64;
+    let mut unresolved = 0;
+    // A node's Kuhn-Tucker violation at `d` with gradient `g`: the gradient of
+    // a free node, the wrong-signed one of a node on a bound.
+    let violation = |d: &[f64], g: &[f64], i: usize| {
+        if d[i] == d0[i] {
+            (-g[i]).max(0.0)
+        } else if d[i] == 1.0 {
+            g[i].max(0.0)
+        } else {
+            g[i].abs()
+        }
+    };
+    // The answer at `end`: its exact Kuhn-Tucker residual over each node's
+    // gradient size, and whether an upper bound holds with a multiplier
+    // (`-g`) beyond its round-off.
+    let finish = |end: Vec<f64>, (iterations, subproblem_iterations, zero_steps, unresolved)| {
+        let g_end = fracture_gradient((grid, nodes), (volume, (a, c)), &end, crack);
+        let (size, count) = gradient_sizes((grid, nodes), (volume, (a, c)), &end, crack);
+        let kkt = free
+            .iter()
+            .map(|&i| violation(&end, &g_end, i) / size[i].max(f64::MIN_POSITIVE))
+            .fold(0.0f64, f64::max);
+        let bound_active = free.iter().any(|&i| {
+            end[i] == 1.0 && -g_end[i] > (count[i] - 1.0).max(0.0) * f64::EPSILON * size[i]
+        });
+        Damaged {
+            end,
+            bound_active,
+            kkt,
+            unresolved,
+            iterations,
+            subproblem_iterations,
+            zero_steps,
+        }
+    };
+    let mut d = d0.to_vec();
+    for iteration in 0..cap {
+        let g = fracture_gradient((grid, nodes), (volume, (a, c)), &d, crack);
+        let (g_size, g_count) = gradient_sizes((grid, nodes), (volume, (a, c)), &d, crack);
+        // The evaluation round-off of `E_f` at `d`: `(m - 1) eps` times its
+        // terms' sizes, `m` the particles' value terms and the products of
+        // `d^T L d` (recursive summation's bound).
+        let round_off = (terms - 1.0)
+            * f64::EPSILON
+            * (bulk_size + crack.b() * crack.eps * crack.eps * absolute_form(nodes, &d));
+        // Converged when every node meets its Kuhn-Tucker condition to its
+        // gradient's round-off, `(m - 1) eps` times its terms' sizes: a free
+        // node's gradient, a bound node's wrong-signed one (a first-order
+        // test, so the field is resolved to round-off, not to its square root
+        // as an energy test would give).
+        if free.iter().all(|&i| {
+            violation(&d, &g, i) <= (g_count[i] - 1.0).max(0.0) * f64::EPSILON * g_size[i]
+        }) {
+            return Ok(finish(
+                d,
+                (iteration, subproblem_iterations, zero_steps, unresolved),
+            ));
+        }
+        // The model's Hessian on the free nodes, and which components hold
+        // a particle with curvature (`G_p > 0`).
+        let mut h = vec![0.0; m * m];
+        let mut curved = vec![false; components];
+        for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
+            let weights = nodes.weights(grid, p);
+            let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
+            let curvature = 2.0 * a[p] + (-2.0 * (1.0 - x) * c[p]).max(0.0);
+            if curvature == 0.0 {
+                continue;
+            }
+            curved[nodes.particle_component[p]] = true;
+            let point = volume[p] * curvature;
+            for &(i, wi, _) in &weights {
+                if unknown[i] == usize::MAX {
+                    continue;
+                }
+                for &(j, wj, _) in &weights {
+                    if unknown[j] != usize::MAX {
+                        h[unknown[i] * m + unknown[j]] += point * wi * wj;
+                    }
+                }
+            }
+        }
+        for (k, &i) in free.iter().enumerate() {
+            for (l, &j) in free.iter().enumerate() {
+                h[k * m + l] += spread * nodes.laplacian[i * all + j];
+            }
+        }
+        let working: Vec<Bound> = free
+            .iter()
+            .map(|&i| {
+                if d[i] == d0[i] {
+                    Bound::Lower
+                } else if d[i] == 1.0 {
+                    Bound::Upper
+                } else {
+                    Bound::Free
+                }
+            })
+            .collect();
+        // The guard: a component wholly free with no curved particle.
+        let mut wholly_free = vec![true; components];
+        for i in 0..all {
+            if unknown[i] == usize::MAX || working[unknown[i]] != Bound::Free {
+                wholly_free[nodes.component[i]] = false;
+            }
+        }
+        if (0..components).any(|q| wholly_free[q] && !curved[q]) {
+            return Err(Refused::Subproblem(Failed::Singular));
+        }
+        // Jacobi scaling (the gradient term makes every diagonal entry
+        // positive): `y_k = s_k d_k`, a box stays a box.
+        let scale: Vec<f64> = (0..m).map(|k| h[k * m + k].sqrt()).collect();
+        let mut hs = vec![0.0; m * m];
+        let mut cs = vec![0.0; m];
+        let mut cs_noise = vec![0.0; m];
+        for k in 0..m {
+            let mut linear = g[free[k]];
+            let (mut size, mut count) = (g_size[free[k]], g_count[free[k]]);
+            for l in 0..m {
+                linear -= h[k * m + l] * d[free[l]];
+                if h[k * m + l] != 0.0 {
+                    size += (h[k * m + l] * d[free[l]]).abs();
+                    count += 1.0;
+                }
+                hs[k * m + l] = h[k * m + l] / (scale[k] * scale[l]);
+            }
+            cs[k] = linear / scale[k];
+            cs_noise[k] = (count - 1.0).max(0.0) * f64::EPSILON * size / scale[k];
+        }
+        let lower: Vec<f64> = (0..m).map(|k| scale[k] * d0[free[k]]).collect();
+        let upper = scale.clone();
+        let start: Vec<f64> = (0..m)
+            .map(|k| match working[k] {
+                Bound::Lower => lower[k],
+                Bound::Upper => upper[k],
+                Bound::Free => scale[k] * d[free[k]],
+            })
+            .collect();
+        let solved = active_set::solve(
+            (&hs, m),
+            (&cs, &cs_noise),
+            (&lower, &upper),
+            (&start, &working),
+            (step_tolerance, cap),
+        )
+        .map_err(Refused::Subproblem)?;
+        subproblem_iterations += solved.iterations;
+        zero_steps += solved.zero_steps;
+        unresolved += solved.unresolved;
+        // The model's minimiser, its bound nodes exactly on their bounds.
+        let mut target = d.clone();
+        for (k, &i) in free.iter().enumerate() {
+            target[i] = match solved.working[k] {
+                Bound::Lower => d0[i],
+                Bound::Upper => 1.0,
+                Bound::Free => solved.x[k] / scale[k],
+            };
+        }
+        let moved = (0..m).fold(0.0f64, |w, k| {
+            w.max((scale[k] * (target[free[k]] - d[free[k]])).abs())
+        });
+        // The model's step zero to the active set's test, or a predicted
+        // decrease (at most `|g . s|`) below the round-off of evaluating `E_f`
+        // (`round_off`; measured on the bar: a step of 3e-14 with slope
+        // +2e-29, and a first-order test alone ran to the cap on steps of
+        // noise, the gradient's real round-off above its estimate). The
+        // model's minimiser is then the answer: its working set is the
+        // model's exact Kuhn-Tucker point at `d`, so the start of a crack is
+        // not lost to a step below round-off. Its exact Kuhn-Tucker residual
+        // is reported (`Damaged::kkt`).
+        let slope: f64 = free.iter().map(|&i| g[i] * (target[i] - d[i])).sum();
+        if moved <= step_tolerance || -slope <= round_off {
+            return Ok(finish(
+                target,
+                (iteration + 1, subproblem_iterations, zero_steps, unresolved),
+            ));
+        }
+        let now = functional(&d);
+        let mut t = 1.0;
+        loop {
+            let trial: Vec<f64> = if t == 1.0 {
+                target.clone()
+            } else {
+                d.iter()
+                    .zip(&target)
+                    .map(|(&x, &y)| x + t * (y - x))
+                    .collect()
+            };
+            if functional(&trial) <= now + ARMIJO_C1 * t * slope {
+                d = trial;
+                break;
+            }
+            t *= CONTRACTION;
+            if t < SHORTEST_STEP {
+                return Err(Refused::NoDecrease);
+            }
+        }
+    }
+    Err(Refused::Cap(cap))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::matter::materials::solid::phase_field::degradation;
+    use crate::matter::materials::solid::phase_field::{
+        Strength, corotated_hydrostatic_energy, corotated_uniaxial_energy, kamarei_fitted_delta,
+        plane_strain_biot_principal,
+    };
 
     /// The particles at quarter cells (four a cell, the centred spawn
-    /// lattice's) over an 8 x 4 cm block of cells of `h` metres, those
-    /// `keep` keeps, plus `extra` ones, inside a grid 2 cm wider on every
-    /// side, no wall (the damage is free at every face).
-    fn body_at(
-        h: f64,
-        keep: fn(DVec2) -> bool,
-        extra: &[DVec2],
-    ) -> (Grid, Nodes, Vec<DVec2>, Vec<f64>) {
-        let (nx, ny) = ((0.08 / h).round() as usize, (0.04 / h).round() as usize);
+    /// lattice's) over a block of `width` by `height` metres in cells of `h`
+    /// metres, inside a grid 2 cells wider on every side, no wall.
+    fn body_at(width: f64, height: f64, h: f64) -> (Grid, Nodes, Vec<DVec2>, Vec<f64>) {
+        let (nx, ny) = ((width / h).round() as usize, (height / h).round() as usize);
         // The grid keeps its cell width in `f32`: the positions are laid
-        // out in that same width, as the solver's reference positions are
-        // (grid coordinates times the layout's cell).
+        // out in that same width, as the solver's reference positions are.
         let h = f64::from(h as f32);
         let mut x = Vec::new();
         for j in 0..2 * ny {
             for i in 0..2 * nx {
-                let q = DVec2::new(
+                x.push(DVec2::new(
                     (2.0 + (i as f64 + 0.5) * 0.5) * h,
                     (2.0 + (j as f64 + 0.5) * 0.5) * h,
-                );
-                if keep(q) {
-                    x.push(q);
-                }
+                ));
             }
         }
-        x.extend_from_slice(extra);
         let volume = vec![0.25 * h * h; x.len()];
         let mass: Vec<f64> = volume.iter().map(|v| 1500.0 * v).collect();
         let layout = GridLayout::new(nx + 4, ny + 4, h as f32);
@@ -525,349 +799,306 @@ mod tests {
         (grid, nodes, x, volume)
     }
 
-    fn body(keep: fn(DVec2) -> bool) -> (Grid, Nodes, Vec<DVec2>, Vec<f64>) {
-        body_at(0.01, keep, &[])
-    }
-
-    /// The whole 8 x 4 cell block.
-    fn block() -> (Grid, Nodes, Vec<DVec2>, Vec<f64>) {
-        body(|_| true)
-    }
-
-    /// The block under a slanted top edge, from 4 cm high at the left to 1
-    /// cm at the right: an edge crossing the cells at every fraction.
-    fn slanted() -> (Grid, Nodes, Vec<DVec2>, Vec<f64>) {
-        body(|q| q.y - 0.02 < 0.04 - 0.375 * (q.x - 0.02))
-    }
-
-    const CRACK: Crack = Crack { gc: 20.0, l0: 0.01 };
-
-    fn damage(
+    fn solve(
         (grid, nodes): (&Grid, &Nodes),
-        (volume, drive): (&[f64], &[f64]),
+        (volume, (a, c)): (&[f64], (&[f64], &[f64])),
         d0: &[f64],
+        crack: Crack,
     ) -> Damaged {
-        step_damage((grid, nodes), (volume, drive), d0, CRACK, (1e-14, 10_000)).unwrap()
+        step_damage((grid, nodes), (volume, (a, c)), d0, crack, (1e-14, 10_000))
+            .unwrap_or_else(|refused| panic!("damage step refused: {refused:?}"))
     }
 
-    /// A uniform driving energy gives the homogeneous solution at every
-    /// particle, `d_bar = 2 Psi / (2 Psi + Gc / l0)` (the pointwise
-    /// minimiser, a constant the basis reproduces), and `d1 = 2 d_bar`.
+    /// Test constants of the bar tests: Kamarei's PDMS strengths and one of
+    /// their toughnesses (their Table 1), on a corotated law of test moduli
+    /// (not PDMS's law: the strength's stretch is about 10 %).
+    const STRENGTH: Strength = Strength {
+        tensile: 0.24e6,
+        hydrostatic: 0.36e6,
+    };
+    const GC: f64 = 75.0;
+    const MU: f64 = 1.3e6;
+
+    /// A uniform drive gives the homogeneous damage, the root of `h'(x) =
+    /// 0`: with `c = 0`, `1 - x = b / (2 a)`; with `c < 0`, `c z^2 - 2 a z + b
+    /// = 0`, `z = (a - sqrt(a^2 - b c)) / c`.
     #[test]
     fn a_uniform_drive_gives_the_homogeneous_damage() {
-        let (grid, nodes, _, volume) = block();
-        let psi = 150.0;
-        let drive = vec![psi; volume.len()];
-        let d0 = vec![0.0; nodes.len()];
-        let out = damage((&grid, &nodes), (&volume, &drive), &d0);
-        let expected = 2.0 * psi / (2.0 * psi + CRACK.gc / CRACK.l0);
-        for p in 0..volume.len() {
-            let (mid, _) = nodes.read(&grid, &out.mid, p);
-            let (end, _) = nodes.read(&grid, &out.end, p);
-            assert!(
-                (mid - expected).abs() <= 1e-12,
-                "particle {p}: {mid} against {expected}"
-            );
-            assert!((end - 2.0 * expected).abs() <= 2e-12);
-        }
-        assert!(!out.bound_active);
-        // The unconstrained step reaches it, and the next finds `p = 0`.
-        assert_eq!(out.solved.iterations, 2);
-    }
-
-    /// Two steps, a drive peaked along the block's middle then a weaker one
-    /// shifted: the crack energy's change equals the released energy,
-    /// `sum_p V_p [omega(d0_p) - omega(d1_p)] Psi_p`, to the round-off of
-    /// the energies it is formed from at each step (the midpoint form's
-    /// identity); no node and no particle heals, and none passes 1.
-    #[test]
-    fn the_crack_energy_gained_is_the_energy_released() {
-        let (grid, nodes, x, volume) = block();
-        let mut d0 = vec![0.0; nodes.len()];
-        for (step, (centre, peak)) in [(0.06, 400.0), (0.065, 120.0)].into_iter().enumerate() {
-            let drive: Vec<f64> = x
-                .iter()
-                .map(|q| peak * (-((q.x - centre) / 0.01).powi(2)).exp())
-                .collect();
-            let out = damage((&grid, &nodes), (&volume, &drive), &d0);
-            assert!(!out.bound_active);
-            for (i, (&a, &b)) in d0.iter().zip(&out.end).enumerate() {
-                assert!(b >= a && b <= 1.0, "step {step}, node {i}: {a} -> {b}");
-            }
-            let (before, after) = (
-                crack_energy(&grid, &nodes, &volume, &d0, CRACK),
-                crack_energy(&grid, &nodes, &volume, &out.end, CRACK),
-            );
-            let gained = after - before;
-            // The sums' own round-off scale: the energies the identity's
-            // two sides are formed from.
-            let scale = before + after + volume.iter().zip(&drive).map(|(v, d)| v * d).sum::<f64>();
-            let mut released = 0.0;
-            for p in 0..volume.len() {
-                let (start, _) = nodes.read(&grid, &d0, p);
-                let (end, _) = nodes.read(&grid, &out.end, p);
-                assert!(
-                    end >= start,
-                    "step {step}, particle {p} healed: {start} -> {end}"
-                );
-                released += volume[p] * (degradation(start).0 - degradation(end).0) * drive[p];
-            }
-            assert!(gained > 0.0);
-            assert!(
-                (gained - released).abs() <= 1e-13 * scale,
-                "step {step}: gained {gained:e}, released {released:e}, scale {scale:e}"
-            );
-            d0 = out.end;
-        }
-    }
-
-    /// A drive past `Gc / (2 l0)` in one step would carry `d1` past 1: the
-    /// upper bounds bind and the step reports it, for the caller to refuse
-    /// (the step's refusal comes with the damage's wiring into the step).
-    #[test]
-    fn a_brutal_drive_reports_its_bound() {
-        let (grid, nodes, _, volume) = block();
-        let drive = vec![3.0 * CRACK.gc / CRACK.l0; volume.len()];
-        let d0 = vec![0.0; nodes.len()];
-        let out = damage((&grid, &nodes), (&volume, &drive), &d0);
-        assert!(out.bound_active);
-        assert!(out.end.iter().all(|&d| d <= 1.0));
-        // Count N3: it terminates within about the free nodes' count of
-        // iterations (78 for 77, measured). Its zero-length steps (35) are
-        // ties: on a box a row blocks at length zero only if it is already
-        // active, here the uniform drive bringing nodes to the bound
-        // together.
-        println!(
-            "N3: {} iterations, {} zero-length steps, {} free nodes",
-            out.solved.iterations,
-            out.solved.zero_steps,
-            nodes.len()
-        );
-        assert!(out.solved.iterations <= nodes.len() + 2);
-        assert!(out.solved.zero_steps < out.solved.iterations);
-    }
-
-    /// `F` at the midpoint field `d`, per particle.
-    fn objective(
-        (grid, nodes): (&Grid, &Nodes),
-        (volume, drive): (&[f64], &[f64]),
-        d: &[f64],
-    ) -> Vec<f64> {
-        (0..volume.len())
-            .map(|p| {
-                let (value, _) = nodes.read(grid, d, p);
-                volume[p]
-                    * (degradation(value).0 * drive[p]
-                        + CRACK.gc * value * value / (2.0 * CRACK.l0))
-                    + 0.5 * CRACK.gc * CRACK.l0 * nodes.gradient_energy(grid, d, p)
-            })
-            .collect()
-    }
-
-    /// Count N1, the box's over-restriction: a drive moving along the
-    /// block like a crack's front over four steps. Each step is re-solved
-    /// without the lower bounds; a node counts where its lower bound binds
-    /// (positive multiplier) while every particle in its support still
-    /// rises in that relaxed answer. The over-restriction's energy is
-    /// `F(box) - F(relaxed)` on the counted nodes' particles (the 1D
-    /// expectation: 1e-4 to 1e-3 of `F` at `h = l0`); the whole body's gap
-    /// is mostly irreversibility itself (the relaxed field heals behind the
-    /// front), printed beside it. Measured: no node counted at any of the
-    /// four steps. Diagnostic: it prints, and asserts only the sign.
-    #[test]
-    fn count_the_box_over_restriction() {
-        let (grid, nodes, x, volume) = block();
-        let mut d0 = vec![0.0; nodes.len()];
-        for (step, centre) in [0.04, 0.05, 0.06, 0.07].into_iter().enumerate() {
-            let drive: Vec<f64> = x
-                .iter()
-                .map(|q| 300.0 * (-((q.x - centre) / 0.01).powi(2)).exp())
-                .collect();
-            let boxed = damage((&grid, &nodes), (&volume, &drive), &d0);
-            let problem = Problem::assemble((&grid, &nodes), (&volume, &drive), &d0, CRACK);
-            let rows = problem.rows(&d0, false);
-            // `d0` itself, feasible for the upper bounds alone.
-            let start: Vec<f64> = problem
-                .free
-                .iter()
-                .enumerate()
-                .map(|(k, &i)| problem.scale[k] * d0[i])
-                .collect();
-            let n = problem.free.len();
-            let relaxed = active_set::solve(
-                (&problem.h, n),
-                &problem.c,
-                &rows,
-                (&start, &[]),
-                (1e-14, 10_000),
-            )
-            .unwrap();
-            let relaxed_mid = problem.field(&relaxed.x, &d0);
-            let relaxed_end: Vec<f64> = relaxed_mid
-                .iter()
-                .zip(&d0)
-                .map(|(m, s)| 2.0 * m - s)
-                .collect();
-            let rises =
-                |p: usize| nodes.read(&grid, &relaxed_end, p).0 >= nodes.read(&grid, &d0, p).0;
-            let mut counted = Vec::new();
-            for (&r, &l) in boxed.solved.working.iter().zip(&boxed.solved.multipliers) {
-                if r % 2 != 0 || l <= 0.0 {
-                    continue;
-                }
-                let node = problem.free[r / 2];
-                let support: Vec<usize> = (0..volume.len())
-                    .filter(|&p| {
-                        nodes
-                            .weights(&grid, p)
-                            .iter()
-                            .any(|&(k, w, _)| k == node && w > 0.0)
-                    })
-                    .collect();
-                if support.iter().all(|&p| rises(p)) {
-                    counted.push(support);
-                }
-            }
-            let (f_box, f_relaxed) = (
-                objective((&grid, &nodes), (&volume, &drive), &boxed.mid),
-                objective((&grid, &nodes), (&volume, &drive), &relaxed_mid),
-            );
-            let total: f64 = f_box.iter().sum();
-            let gap: f64 = f_box.iter().sum::<f64>() - f_relaxed.iter().sum::<f64>();
-            let mut near: Vec<usize> = counted.iter().flatten().copied().collect();
-            near.sort_unstable();
-            near.dedup();
-            let near_gap: f64 = near.iter().map(|&p| f_box[p] - f_relaxed[p]).sum();
-            let binding = boxed
-                .solved
-                .working
-                .iter()
-                .zip(&boxed.solved.multipliers)
-                .filter(|&(&r, &l)| r % 2 == 0 && l > 0.0)
-                .count();
-            println!(
-                "N1 step {step}: {} of {binding} binding nodes over-restrict, gap {:.3e} of F on their particles; irreversibility's whole gap {:.3e}",
-                counted.len(),
-                near_gap / total.abs(),
-                gap / total.abs()
-            );
-            assert!(
-                gap >= -1e-12 * total.abs(),
-                "the box beat the relaxed problem: {gap:e}"
-            );
-            // The nodes no particle's centre reaches: how large their
-            // damage gets, and whether their bounds enter the working set.
-            let uncentred: Vec<usize> = (0..nodes.len()).filter(|&i| !nodes.centred[i]).collect();
-            let largest = uncentred
-                .iter()
-                .map(|&i| boxed.end[i].abs())
-                .fold(0.0f64, f64::max);
-            let working = boxed
-                .solved
-                .working
-                .iter()
-                .filter(|&&r| !nodes.centred[problem.free[r / 2]])
-                .count();
-            println!(
-                "N1 step {step}: {} nodes no centre reaches, largest |d1| {largest:.3e}, {working} of their bounds in W",
-                uncentred.len()
-            );
-            d0 = boxed.end;
-        }
-    }
-
-    /// Counts N2 and E1, conditioning: the smallest pivot of the scaled
-    /// Hessian's Cholesky factor (scaled diagonal 1), and the eigenvalue
-    /// ratio before and after scaling, with no drive (the smallest point
-    /// term), on the block, on a slanted top edge and on the block with one
-    /// lone particle above its corner. With the gradient term at the
-    /// particles alone, the slanted body's Hessian was singular (pivot
-    /// 4e-16: three nodes of the top row seen by one particle, two
-    /// conditions on three coefficients). Measured with the domains'
-    /// quadrature: block pivot 0.33 and condition 26 scaled (4.4e4
-    /// unscaled), slanted 0.19 and 50 (7.6e4), lone corner 0.12 and 82
-    /// (1.1e5). Count E3 beside it, the domains a
-    /// knot line cuts and the nodes no particle's centre reaches: the
-    /// quarter cells of the centred spawn lattice end on knot lines, so
-    /// both must be zero. They were not while the positions were laid out
-    /// in an `f64` cell against the grid's `f32` one (0.01 m is
-    /// 0.0099999998): the lines fell about 6e-8 cells inside, 96 of the
-    /// block's 128 domains were cut by slivers, and the slanted body gained
-    /// nodes seen by no particle, `H_II` about 1e-57 of the scale.
-    #[test]
-    fn count_the_scaled_conditioning() {
-        use crate::tensor_algebra::dense::cholesky;
-        use crate::tensor_algebra::symmetric_eigen::jacobi_eigen_symmetric_definite;
-        // One particle above the top-left corner, in the grid's own cell,
-        // alone on a row of three nodes (the top row its own: 6.75 cells).
-        let lone = [DVec2::new(2.25, 6.75) * f64::from(0.01f32)];
-        let bodies = [
-            ("block", block()),
-            ("slanted", slanted()),
-            ("lone corner", body_at(0.01, |_| true, &lone)),
-        ];
-        for (name, (grid, nodes, _, volume)) in bodies {
-            let drive = vec![0.0; volume.len()];
+        let (grid, nodes, _, volume) = body_at(0.04, 0.02, 0.005);
+        let crack = Crack {
+            gc: 20.0,
+            eps: 0.01,
+            delta: 1.0,
+        };
+        let b = crack.b();
+        for c_value in [0.0, -0.8 * b] {
+            let a = vec![2.5 * b; volume.len()];
+            let c = vec![c_value; volume.len()];
             let d0 = vec![0.0; nodes.len()];
-            let problem = Problem::assemble((&grid, &nodes), (&volume, &drive), &d0, CRACK);
-            let n = problem.free.len();
-            let factor = cholesky(&problem.h, n).expect("the scaled Hessian is not definite");
-            let pivot = (0..n)
-                .map(|k| factor[k * n + k].powi(2))
-                .fold(f64::INFINITY, f64::min);
-            let unscaled: Vec<f64> = (0..n * n)
-                .map(|kl| problem.h[kl] * problem.scale[kl / n] * problem.scale[kl % n])
-                .collect();
-            let ratio = |m: Vec<f64>| {
-                let (values, _) = jacobi_eigen_symmetric_definite(m, n, 1e-15);
-                let (low, high) = values
-                    .iter()
-                    .fold((f64::INFINITY, 0.0f64), |(a, b), &v| (a.min(v), b.max(v)));
-                high / low
+            let out = solve((&grid, &nodes), (&volume, (&a, &c)), &d0, crack);
+            let z = if c_value == 0.0 {
+                b / (2.0 * a[0])
+            } else {
+                (a[0] - (a[0] * a[0] - b * c_value).sqrt()) / c_value
             };
-            let (before, after) = (ratio(unscaled), ratio(problem.h.clone()));
+            for p in 0..volume.len() {
+                let (x, _) = nodes.read(&grid, &out.end, p);
+                assert!(
+                    (x - (1.0 - z)).abs() <= 1e-10,
+                    "c {c_value}: particle {p}: {x} against {}",
+                    1.0 - z
+                );
+            }
+            assert!(!out.bound_active);
             println!(
-                "N2/E1 {name}: {n} nodes, smallest scaled pivot {pivot:.3e}, condition {before:.3e} unscaled, {after:.3e} scaled; E3: {} domains cut, {} nodes no centre reaches",
-                nodes.straddling,
-                nodes.centred.iter().filter(|&&c| !c).count()
+                "uniform drive, c {c_value:.3e}: {} models, {} subproblem iterations, KKT residual {:.2e}, unresolved {}",
+                out.iterations, out.subproblem_iterations, out.kkt, out.unresolved
             );
-            assert_eq!(nodes.straddling, 0, "{name}");
-            assert!(nodes.centred.iter().all(|&c| c), "{name}");
-            assert!(pivot > 1e-2, "{name}: scaled pivot {pivot:e}");
-            assert!(after < 1e3, "{name}: scaled condition {after:e}");
+            assert!(out.kkt <= 1e-10, "KKT residual {:e}", out.kkt);
         }
     }
 
-    /// Count E2: the gradient term's two quadratures on the same solved
-    /// field, the domains' exact rule against the one-point rule at the
-    /// particles, at cells of 1 and 0.5 cm under the same drive (a band
-    /// across the block, `l0` 1 cm). The one-point rule's error on a smooth
-    /// field is `O(h^2)`, so the gap should fall about fourfold. Diagnostic:
-    /// it prints, and asserts only that the gap falls.
+    /// `E_f`'s gradient against central differences, at a field
+    /// inside the box under drives of both signs.
     #[test]
-    fn count_the_quadratures_gap_with_the_cell() {
-        use crate::matter::materials::solid::phase_field::crack_energy_density;
+    fn the_gradient_is_the_functionals_derivative() {
+        let (grid, nodes, x, volume) = body_at(0.04, 0.02, 0.005);
+        let crack = Crack {
+            gc: 20.0,
+            eps: 0.008,
+            delta: 1.7,
+        };
+        let b = crack.b();
+        let a: Vec<f64> = x.iter().map(|q| b * (1.0 + (40.0 * q.x).sin())).collect();
+        let c: Vec<f64> = x.iter().map(|q| b * (60.0 * q.y).cos()).collect();
+        let d: Vec<f64> = (0..nodes.len())
+            .map(|i| 0.3 + 0.2 * (i as f64 * 0.7).sin())
+            .collect();
+        let g = fracture_gradient((&grid, &nodes), (&volume, (&a, &c)), &d, crack);
+        let f = |d: &[f64]| fracture_functional((&grid, &nodes), (&volume, (&a, &c)), d, crack);
+        let step = 1e-6;
+        let size = g.iter().fold(0.0f64, |m, v| m.max(v.abs()));
+        for i in (0..nodes.len()).step_by(7) {
+            let (mut up, mut down) = (d.clone(), d.clone());
+            up[i] += step;
+            down[i] -= step;
+            let differenced = (f(&up) - f(&down)) / (2.0 * step);
+            assert!(
+                (differenced - g[i]).abs() <= 1e-6 * size,
+                "node {i}: {} against {differenced}",
+                g[i]
+            );
+        }
+    }
+
+    /// The surface term's normalisation: with no drive and `d = 1`
+    /// held on a knot line across a strip (two adjacent node columns fixed
+    /// at 1: on the knot line between them only their two splines are
+    /// nonzero, each 1/2), the minimiser approaches the optimal AT1 profile
+    /// `(1 - |x| / (2 eps))^2` on `|x| <= 2 eps`, whose surface functional is
+    /// exactly `delta Gc` per unit crack length. With a gradient
+    /// coefficient off by `3/4` it would tend to `sqrt(3/4) delta Gc`. The
+    /// relative gap must fall as `h / eps` falls.
+    #[test]
+    fn a_held_line_gives_delta_gc_per_length() {
+        let crack = Crack {
+            gc: 1.0,
+            eps: 0.004,
+            delta: 1.0,
+        };
         let mut gaps = Vec::new();
-        for h in [0.01, 0.005] {
-            let (grid, nodes, x, volume) = body_at(h, |_| true, &[]);
-            let drive: Vec<f64> = x
-                .iter()
-                .map(|q| 300.0 * (-((q.x - 0.06) / 0.01).powi(2)).exp())
+        for refine in [2.0, 4.0, 8.0, 16.0] {
+            // A strip four cells high (the profile does not vary along the
+            // line), six `eps` wide (the support is `2 eps` on each side).
+            let h = crack.eps / refine;
+            let height = 4.0 * h;
+            let (grid, nodes, x, volume) = body_at(6.0 * crack.eps, height, h);
+            let lattice = grid.lattices[0];
+            let column = |i: usize| (nodes.face[i] - lattice.start) % lattice.ni;
+            let middle = lattice.ni / 2;
+            let mut d0 = vec![0.0; nodes.len()];
+            for (i, value) in d0.iter_mut().enumerate() {
+                if column(i) == middle - 1 || column(i) == middle {
+                    *value = 1.0;
+                }
+            }
+            let zero = vec![0.0; volume.len()];
+            let out = solve((&grid, &nodes), (&volume, (&zero, &zero)), &d0, crack);
+            let surface = surface_functional((&grid, &nodes), &volume, &out.end, crack);
+            let expected = crack.delta * crack.gc * 4.0 * f64::from(h as f32);
+            let gap = surface / expected - 1.0;
+            // The support's half width: the particles the damage reaches,
+            // their span along the strip (to the particles' spacing, h / 2).
+            let reached: Vec<f64> = (0..x.len())
+                .filter(|&p| nodes.read(&grid, &out.end, p).0 > 0.0)
+                .map(|p| x[p].x)
                 .collect();
-            let d0 = vec![0.0; nodes.len()];
-            let out = damage((&grid, &nodes), (&volume, &drive), &d0);
-            let exact = crack_energy(&grid, &nodes, &volume, &out.end, CRACK);
-            let one_point: f64 = (0..volume.len())
-                .map(|p| {
-                    let (value, grad) = nodes.read(&grid, &out.end, p);
-                    volume[p] * crack_energy_density(value, grad, CRACK.gc, CRACK.l0)
-                })
-                .sum();
-            let gap = (one_point - exact).abs() / exact;
-            println!("E2 h {h}: E_f {exact:.6e} exact, {one_point:.6e} one point, gap {gap:.3e}");
+            let (low, high) = reached
+                .iter()
+                .fold((f64::INFINITY, f64::NEG_INFINITY), |(l, u), &v| {
+                    (l.min(v), u.max(v))
+                });
+            println!(
+                "held line, h = eps/{refine}: surface / (delta Gc H) - 1 = {gap:+.3e}, support half width / (2 eps) = {:.4}, KKT {:.2e}",
+                0.5 * (high - low) / (2.0 * crack.eps),
+                out.kkt
+            );
             gaps.push(gap);
         }
-        println!("E2 ratio {:.2}", gaps[0] / gaps[1]);
-        assert!(gaps[1] < gaps[0]);
+        for pair in gaps.windows(2) {
+            assert!(pair[1].abs() < pair[0].abs(), "{gaps:?}");
+        }
+        assert!(gaps[3].abs() < 0.05, "{gaps:?}");
+    }
+
+    /// The uniform drive `(a, c)` of a plane-strain state with principal
+    /// stretches `(s1, s2)` (`s_3 = 1`) on the corotated law.
+    fn state_drive(s: [f64; 2], lambda: f64, drive: &DruckerPragerDrive) -> (f64, f64, [f64; 3]) {
+        let c = DMat2::from_diagonal(DVec2::new(s[0] * s[0], s[1] * s[1]));
+        let t = plane_strain_biot_principal(c, lambda, MU);
+        let j = s[0] * s[1];
+        let w =
+            MU * ((s[0] - 1.0).powi(2) + (s[1] - 1.0).powi(2)) + 0.5 * lambda * (j - 1.0).powi(2);
+        let (a, c) = particle_drive(w, t, drive);
+        (a, c, t)
+    }
+
+    /// The lateral stretch of a plane-strain bar with free sides at axial
+    /// stretch `s1`: `t_2 = 2 mu (l - 1) + lambda (J - 1) J / l = 0`, `J = s1
+    /// l`, by Newton from 1 until the residual stops decreasing.
+    fn free_side_stretch(s1: f64, lambda: f64) -> f64 {
+        let residual = |l: f64| 2.0 * MU * (l - 1.0) + lambda * (s1 * l - 1.0) * s1;
+        let slope = 2.0 * MU + lambda * s1 * s1;
+        let mut l = 1.0;
+        for _ in 0..100 {
+            let next = l - residual(l) / slope;
+            if residual(next).abs() >= residual(l).abs() {
+                break;
+            }
+            l = next;
+        }
+        l
+    }
+
+    /// Whether the damage step nucleates (any node leaves 0) on a block
+    /// uniformly at the axial stretch `s1` with free sides.
+    fn nucleates(s1: f64, lambda: f64, crack: Crack, drive: &DruckerPragerDrive) -> bool {
+        let (grid, nodes, _, volume) = body_at(0.02, 0.01, 0.005);
+        let (a, c, _) = state_drive([s1, free_side_stretch(s1, lambda)], lambda, drive);
+        let (a, c) = (vec![a; volume.len()], vec![c; volume.len()]);
+        let d0 = vec![0.0; nodes.len()];
+        let out = solve((&grid, &nodes), (&volume, (&a, &c)), &d0, crack);
+        out.end.iter().any(|&v| v > 0.0)
+    }
+
+    /// The axial stretch at which the damage step first nucleates, by
+    /// bisection on `nucleates` to adjacent floats, and the Biot stress
+    /// there.
+    fn nucleation(lambda: f64, crack: Crack, drive: &DruckerPragerDrive) -> (f64, [f64; 3]) {
+        let (mut low, mut high) = (1.0, 1.5);
+        assert!(!nucleates(low, lambda, crack, drive) && nucleates(high, lambda, crack, drive));
+        for _ in 0..200 {
+            let mid = 0.5 * (low + high);
+            if mid <= low || mid >= high {
+                break;
+            }
+            if nucleates(mid, lambda, crack, drive) {
+                high = mid;
+            } else {
+                low = mid;
+            }
+        }
+        let (_, _, t) = state_drive([high, free_side_stretch(high, lambda)], lambda, drive);
+        (high, t)
+    }
+
+    fn drive_for(lambda: f64, crack: Crack) -> DruckerPragerDrive {
+        let w_ts = corotated_uniaxial_energy(STRENGTH.tensile, lambda, MU).unwrap();
+        let w_hs = corotated_hydrostatic_energy(STRENGTH.hydrostatic, lambda, MU).unwrap();
+        DruckerPragerDrive::new(STRENGTH, (w_ts, w_hs), (crack.delta, crack.gc, crack.eps))
+    }
+
+    /// With `lambda = 0` the free-sided plane-strain bar is in 3D
+    /// uniaxial tension (`t_2 = t_3 = 0`), so the damage step nucleates at
+    /// `t_1 = s_ts` exactly, for every `eps` and every `delta` (Kamarei
+    /// condition 14_1), to the drive's round-off.
+    #[test]
+    fn the_bar_nucleates_at_its_tensile_strength_for_every_eps() {
+        let w_ts = corotated_uniaxial_energy(STRENGTH.tensile, 0.0, MU).unwrap();
+        for eps in [2e-3, 1e-3, 5e-4] {
+            for delta in [1.0, kamarei_fitted_delta(STRENGTH, w_ts, GC, eps)] {
+                let crack = Crack { gc: GC, eps, delta };
+                let drive = drive_for(0.0, crack);
+                let (s1, t) = nucleation(0.0, crack, &drive);
+                let (axial, lateral) = (t[0].max(t[1]), t[0].min(t[1]));
+                let gap = axial / STRENGTH.tensile - 1.0;
+                println!(
+                    "uniaxial nucleation, eps {eps:e}, delta {delta:.3}: stretch {s1:.12}, t {t:?}, t1 / s_ts - 1 = {gap:+.3e}, b / W_ts {:.2}",
+                    crack.b() / w_ts
+                );
+                // The lateral stress at the eigen-decomposition's round-off.
+                assert!(
+                    lateral.abs() <= 1e-12 * STRENGTH.tensile && t[2] == 0.0,
+                    "{t:?}"
+                );
+                assert!(gap.abs() <= 1e-10, "eps {eps}, delta {delta}: {gap:e}");
+            }
+        }
+    }
+
+    /// With `lambda > 0` the bar's out-of-plane stress is not zero,
+    /// so nucleation sits on `F(S) = 0` only as `eps -> 0` (Kamarei eq. 12).
+    /// `delta` is Kamarei's fitted eq. 25, a declared start until this
+    /// engine's pure-shear calibration. Measured: `F(S*) / s_ts` at `eps`,
+    /// `eps/2`, `eps/4`, `eps/8`, and its order; it must fall.
+    #[test]
+    fn the_bar_nucleation_approaches_the_strength_surface() {
+        let lambda = 2.0e6;
+        let w_ts = corotated_uniaxial_energy(STRENGTH.tensile, lambda, MU).unwrap();
+        let mut gaps = Vec::new();
+        for eps in [4e-3, 2e-3, 1e-3, 5e-4] {
+            let crack = Crack {
+                gc: GC,
+                eps,
+                delta: kamarei_fitted_delta(STRENGTH, w_ts, GC, eps),
+            };
+            let drive = drive_for(lambda, crack);
+            let (s1, t) = nucleation(lambda, crack, &drive);
+            // The uniform state's scalar root of `2 W H - c_0 - b = 0`, by
+            // bisection on its sign to adjacent floats: the solver must
+            // match it to round-off.
+            let release = |s: f64| {
+                let (a, c, _) = state_drive([s, free_side_stretch(s, lambda)], lambda, &drive);
+                2.0 * a - c - crack.b()
+            };
+            let (mut low, mut high) = (1.0, 1.5);
+            for _ in 0..200 {
+                let mid = 0.5 * (low + high);
+                if mid <= low || mid >= high {
+                    break;
+                }
+                if release(mid) > 0.0 {
+                    high = mid;
+                } else {
+                    low = mid;
+                }
+            }
+            assert!(
+                (s1 - high).abs() <= 1e-12 * s1,
+                "eps {eps}: solver {s1}, scalar root {high}"
+            );
+            let gap = STRENGTH.surface(t) / STRENGTH.tensile;
+            gaps.push(gap);
+            println!(
+                "surface approach, eps {eps:e}, delta {:.3}: stretch {s1:.10}, t {t:?}, F(S*) / s_ts = {gap:+.4e}",
+                crack.delta
+            );
+        }
+        // With `delta` from eq. 25 (`delta ~ 1/eps`) the gap is `O(eps^2)`
+        // asymptotically: the observed order climbs toward 2.
+        for pair in gaps.windows(2) {
+            println!("surface approach, order {:.3}", (pair[0] / pair[1]).abs().log2());
+            assert!(pair[1].abs() < pair[0].abs(), "{gaps:?}");
+        }
     }
 }

@@ -1,36 +1,64 @@
 //! Phase-field damage on the precise path (`Simulation::
-//! enable_total_lagrangian_damage`): a bar stretched by its own motion, its
-//! damage solved by alternate minimisation in each piece, its crack energy
-//! booked in the frame's balance.
+//! enable_total_lagrangian_damage`, the strength-based model): a bar
+//! stretched by its own motion, its damage solved by alternate minimisation
+//! in each piece, its fracture work turned into heat in the frame's
+//! balance.
 
 use super::*;
 use crate::matter::materials::relaxation::ViscoelasticRecord;
-use crate::spacetime::total_lagrangian::hooks;
+use crate::matter::materials::solid::phase_field::{
+    Strength, corotated_uniaxial_energy, kamarei_fitted_delta,
+};
 use crate::{CorotatedMaterial, FromSI, SimConfig};
 use glam::IVec2;
 
+/// What one run of the stretched bar ends with: the fracture work (per
+/// frame and in all), the surface functional, the particles fully broken,
+/// the frames' counts, and the frame the model gap stopped it in (none: all
+/// four ran).
+struct BarRun {
+    frame_fracture: Vec<f64>,
+    gap: Option<u32>,
+    fracture: f64,
+    surface: f64,
+    broken: usize,
+    unconverged: u32,
+    steps: u32,
+}
+
 /// A Plasticine bar (its measured relaxed moduli and density, the corotated
-/// law without its relaxation branches), 16 cells by 2, in free space, given
-/// a velocity growing linearly from its centre, so it stretches. Test
-/// constants, not a material's: `Gc = 20 J/m^2`, `l0 = 2` cells (Plasticine
-/// has no measured toughness), chosen so the stretch's tension energy is of
-/// the order of `Gc / l0` and the damage grows.
+/// law without its relaxation branches), 16 cells by 2, in free space,
+/// given a velocity growing linearly from its centre, so it stretches, run
+/// four frames at the controller's `tolerance`.
 ///
-/// Checked:
-/// - no step left unconverged, and the domains and nodes the field reports
-///   (cut domains, unseen nodes) as counted;
-/// - the frame's balance, the crack energy included, within the ledger's
-///   allowance plus round-off, every frame;
-/// - crack energy stored (the damage grew), never negative;
-/// - in every step, the alternations' damage-side defect decreasing (a
-///   stalling staggered scheme would show here first).
-#[test]
-fn a_stretched_bar_books_its_crack_energy() {
+/// Test constants, not a material's (Plasticine has no measured strength
+/// nor toughness): the tensile strength at 2 % of the law's `2 mu`, the
+/// hydrostatic one 3/2 of it (Kamarei's PDMS ratio), `Gc = 75 J/m^2`
+/// (Kamarei's Table 1), `eps = 2` cells, `delta` Kamarei's fitted eq. 25
+/// (the declared start until the engine's own pure-shear calibration).
+///
+/// `damage_keep_broken` is on: the uniformly overstressed bar breaks a
+/// whole zone at once whatever the step (a uniform state past its strength
+/// is unstable), so refusing a step that reaches `d = 1` halves it to the
+/// floor. Whether keeping it converges in `dt` is what
+/// `the_bar_fracture_converges_in_dt` measures, before the default may
+/// change.
+///
+/// Checked every frame: the balance (the fracture work counted as heat)
+/// within the ledger's allowance plus round-off; the fracture work never
+/// negative; no structural guard firing; every kept damage error within its
+/// a priori bound. Broken matter keeps its compressive volume stiffness
+/// (`Damage`); were a broken zone still crushed through zero volume (the
+/// declared model gap), the run would stop there, reported
+/// (`TotalLagrangianFrame::model_gap`), and the frames after it not run.
+fn stretched_bar(tolerance: f64) -> BarRun {
     let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
     let dx = 0.01f32;
     let mut config = SimConfig::earth(64, dx, 1.0 / 60.0);
     config.gravity = Vec2::ZERO;
-    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+    let mut path = TotalLagrangianConfig::new(tolerance);
+    path.settings.damage_keep_broken = true;
+    config.total_lagrangian = Some(path);
     let material = CorotatedMaterial::from_physical(&record.relaxed, &config);
     let mut sim = Simulation::empty(config);
     let id = sim.register_material(Box::new(material)).0;
@@ -43,12 +71,21 @@ fn a_stretched_bar_books_its_crack_energy() {
             .mass_from(&record.relaxed, &config),
     );
     sim.step();
+    let (lambda, mu) = sim.total_lagrangian.as_ref().expect("on the path").solids[0].lame();
+    let tensile = 2.0 * mu * 0.02;
+    let strength = Strength {
+        tensile,
+        hydrostatic: 1.5 * tensile,
+    };
+    let (gc, eps) = (75.0, 2.0 * f64::from(dx));
+    let w_ts = corotated_uniaxial_energy(tensile, lambda, mu).expect("below the peak stress");
+    let delta = kamarei_fitted_delta(strength, w_ts, gc, eps);
     let (cut, unseen) = sim
-        .enable_total_lagrangian_damage(20.0, 2.0 * f64::from(dx))
+        .enable_total_lagrangian_damage((gc, strength), (eps, delta))
         .expect("the corotated bar takes damage");
-    println!("damage field: {cut} cut domains, {unseen} unseen nodes");
-    // The stretch, given through the engine's kick (its work booked as the
-    // external work, the step tolerance's energy scale raised with it).
+    println!(
+        "tolerance {tolerance:e}: damage field {cut} cut domains, {unseen} unseen nodes, delta {delta:.3}"
+    );
     let kicks: Vec<(usize, DVec2)> = {
         let state = sim.total_lagrangian.as_ref().expect("on the path");
         let centre = state.x[..state.particles]
@@ -60,56 +97,118 @@ fn a_stretched_bar_books_its_crack_energy() {
             .collect()
     };
     sim.kick_total_lagrangian_each(&kicks);
-    let _ = hooks::take_damage_defects();
-    let mut allowed = 0.0;
-    let mut stalled = 0;
+    let (mut allowed, mut fracture, mut steps) = (0.0, 0.0, 0);
+    let (mut frame_fracture, mut gap) = (Vec::new(), None);
     for frame in 1..=4 {
         sim.step();
         let f = sim.total_lagrangian_frame().expect("on the path");
         allowed += f.ledger_allowance();
+        fracture += f.fracture_work;
+        frame_fracture.push(f.fracture_work);
+        steps += f.steps;
         let round_off = 64.0
             * f64::EPSILON
             * (f.parts.iter().map(|e| e.abs()).sum::<f64>() + f.heat.abs() + f.start_energy.abs());
-        let defects = hooks::take_damage_defects();
-        let refusals = hooks::take_damage_refusals();
         println!(
-            "frame {frame}: damage refusals (bound, cap, solver) {refusals:?}, at floor {}",
-            sim.total_lagrangian_frame().map_or(0, |f| f.at_floor)
-        );
-        // Each step's sequence starts at its second alternation (1-based 2).
-        let mut previous: Option<f64> = None;
-        for (alternation, defect) in &defects {
-            if *alternation == 2 {
-                previous = None;
-            }
-            if let Some(p) = previous
-                && defect.abs() > p.abs()
-            {
-                stalled += 1;
-            }
-            previous = Some(*defect);
-        }
-        let balance = f.balance;
-        println!(
-            "frame {frame}: balance {:+.3e} (allowed {:.3e}), crack total {:.3e}, unconverged {}, steps {} rejected {}, defects {:?}",
-            balance,
+            "frame {frame}: balance {:+.3e} (allowed {:.3e}), fracture work {:.3e}, surface functional {:.3e}, alternations {}, cycles {}, refusals {} (guard {}), sign ties {}, broken compressed {}, error / bound {:.3e}, KKT {:.2e}, unresolved {}, unconverged {}, steps {} rejected {}, at floor {}, model gap {}, heat total {:.6e}, energy {:.6e}",
+            f.balance,
             allowed + round_off,
+            f.fracture_work,
             f.crack_total,
+            f.damage_alternations,
+            f.damage_cycles,
+            f.damage_refusals,
+            f.damage_guard_refusals,
+            f.damage_sign_ties,
+            f.broken_compressed,
+            f.damage_error_ratio,
+            f.damage_kkt,
+            f.damage_unresolved,
             f.unconverged,
             f.steps,
             f.rejected,
-            defects
+            f.at_floor,
+            f.model_gap,
+            f.heat,
+            f.energy
         );
-        assert!(f.crack_total >= 0.0, "frame {frame}: negative crack energy");
         assert!(
-            balance.abs() <= allowed + round_off,
+            f.fracture_work >= 0.0,
+            "frame {frame}: negative fracture work"
+        );
+        assert_eq!(f.damage_guard_refusals, 0, "frame {frame}: the guard fired");
+        assert!(f.damage_error_ratio <= 1.0, "frame {frame}");
+        assert!(
+            f.balance.abs() <= allowed + round_off,
             "frame {frame}: balance {:e} beyond {:e}",
-            balance,
+            f.balance,
             allowed + round_off
         );
+        if f.model_gap {
+            gap = Some(frame);
+            break;
+        }
     }
     let f = sim.total_lagrangian_frame().expect("on the path");
-    assert_eq!(f.unconverged, 0, "unconverged steps");
-    assert!(f.crack_total > 0.0, "the stretch stored crack energy");
-    assert_eq!(stalled, 0, "alternations whose defect grew");
+    let state = sim.total_lagrangian.as_ref().expect("on the path");
+    let broken = state.solids[..state.particles]
+        .iter()
+        .filter(|s| s.damage.is_some_and(|d| d.d0 == 1.0))
+        .count();
+    BarRun {
+        frame_fracture,
+        gap,
+        fracture,
+        surface: f.crack_total,
+        broken,
+        unconverged: f.unconverged,
+        steps,
+    }
+}
+
+/// The stretched bar's ledger closes every frame with the fracture
+/// work as heat, and the stretch does fracture work.
+#[test]
+fn a_stretched_bar_books_its_fracture_work() {
+    let run = stretched_bar(1e-2);
+    println!(
+        "stretched bar: fracture work {:.4e} (per frame {:?}), surface functional {:.4e}, broken particles {}, steps {}, model gap in frame {:?}",
+        run.fracture, run.frame_fracture, run.surface, run.broken, run.steps, run.gap
+    );
+    assert_eq!(run.unconverged, 0, "unconverged steps");
+    assert!(run.fracture > 0.0, "the stretch did fracture work");
+    // Broken matter resists compaction: the broken band no longer collapses
+    // through zero volume (it did, frame 2, before it kept its bulk).
+    assert_eq!(run.gap, None, "the run stopped on the model gap");
+}
+
+/// The stretched bar in `dt`: the same bar at the controller's tolerance halved twice
+/// (its steps shorten with it). Measured, not asserted beyond the ledger: the
+/// first frame's fracture work (before the broken zone is crushed, the
+/// model gap), and its successive differences (they must shrink for the
+/// kept `d = 1` steps to converge in `dt`; if they do not, the refusal
+/// stays the default).
+#[test]
+fn the_bar_fracture_converges_in_dt() {
+    let runs: Vec<(f64, BarRun)> = [1e-2, 5e-3, 2.5e-3]
+        .into_iter()
+        .map(|tolerance| (tolerance, stretched_bar(tolerance)))
+        .collect();
+    for (tolerance, run) in &runs {
+        println!(
+            "stretched bar in dt: tolerance {tolerance:e}: first frame's fracture work {:.6e}, in all {:.6e}, surface functional {:.6e}, broken {}, steps {}, model gap in frame {:?}",
+            run.frame_fracture[0], run.fracture, run.surface, run.broken, run.steps, run.gap
+        );
+    }
+    let gaps: Vec<f64> = runs
+        .windows(2)
+        .map(|pair| (pair[1].1.frame_fracture[0] - pair[0].1.frame_fracture[0]).abs())
+        .collect();
+    println!(
+        "stretched bar in dt: fracture work differences {gaps:?}, ratio {:.3}",
+        gaps[0] / gaps[1]
+    );
+    for (_, run) in &runs {
+        assert_eq!(run.unconverged, 0);
+    }
 }

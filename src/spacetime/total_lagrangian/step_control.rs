@@ -489,6 +489,12 @@ pub struct ControlledStep {
     /// Every try's time by part, the rejected ones' included, and the
     /// controller's own (`Timing::controller`).
     pub timing: Timing,
+    /// The step stopped on a gap of the model, not taken (`dt` 0, nothing
+    /// kept): a fully broken zone crushed through zero volume
+    /// (`StepReport::broken_inverted`). Crack faces carrying contact is the
+    /// physical answer, not built; until then the body stops, reported,
+    /// instead of halving its step to the floor (no shorter step cures it).
+    pub model_gap: bool,
 }
 
 /// A state's kinetic, stored and potential energy, as the frame's ledger
@@ -526,24 +532,36 @@ type Try = (State, Vec<StepReport>, bool);
 /// report without its timing, its contact flag, its factor selections.
 type KeptHalf = (State, StepReport, bool, Vec<super::solve::Selection>);
 
-/// Each particle's crack drive over a piece, the tension energy's mean over
-/// its ends, `(psi+(C0) + psi+(C1)) / 2` (the product rule's own mean, so the
-/// step ledger closes; the branches excluded, `Damage`); zero where the
-/// particle has no damage or no volume.
-fn damage_drive(solids: &[Elastic], (f0, f1): (&[DMat2], &[DMat2]), v0: &[f64]) -> Vec<f64> {
-    use crate::matter::materials::solid::phase_field::corotated_split_energy;
-    solids
-        .iter()
-        .enumerate()
-        .map(|(p, solid)| {
-            if solid.damage.is_none() || v0[p] <= 0.0 {
-                return 0.0;
-            }
-            let (lambda, mu) = solid.lame();
-            let tension = |f: DMat2| corotated_split_energy(f.transpose() * f, lambda, mu).0;
-            0.5 * (tension(f0[p]) + tension(f1[p]))
-        })
-        .collect()
+/// Each damaged particle's drive at a piece's end state `f1`
+/// (`damage::particle_drive`): `(a, c)`, the degradable energy there
+/// (`Elastic::degradable_energy`, the branches excluded, `Damage`: the stored
+/// energy the damage's error misallocates), and how many particles sit at the drive's
+/// sign tie (undamaged mean Biot stress exactly 0 with stored energy).
+fn damage_drives(
+    solids: &[Elastic],
+    f1: &[DMat2],
+    v0: &[f64],
+    drives: &[crate::matter::materials::solid::phase_field::DruckerPragerDrive],
+) -> ((Vec<f64>, Vec<f64>), Vec<f64>, u32) {
+    use crate::matter::materials::solid::phase_field::{
+        biot_invariants, plane_strain_biot_principal,
+    };
+    let n = solids.len();
+    let (mut a, mut c, mut w_end, mut ties) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], 0);
+    for p in 0..n {
+        if solids[p].damage.is_none() || v0[p] <= 0.0 {
+            continue;
+        }
+        let (lambda, mu) = solids[p].lame();
+        let w = solids[p].law_energy(f1[p]);
+        w_end[p] = solids[p].degradable_energy(f1[p]);
+        let t = plane_strain_biot_principal(f1[p].transpose() * f1[p], lambda, mu);
+        if biot_invariants(t).0 == 0.0 && w > 0.0 {
+            ties += 1;
+        }
+        (a[p], c[p]) = super::damage::particle_drive(w, t, &drives[p]);
+    }
+    ((a, c), w_end, ties)
 }
 
 /// `a s + b t`, the states' linear combination (positions, velocities and
@@ -944,18 +962,21 @@ pub fn controlled_step(
             hooks::set_piece((pieces, piece));
             // The phase-field damage, by alternate minimisation (Bourdin,
             // Francfort and Marigo, J. Elasticity 91 (2008), sec. 8.2.1,
-            // Algorithm 1): the displacement solved at fixed damage, then the
-            // damage at fixed displacement (`damage::step_damage`), and again
-            // from the piece's start. Adapted, declared: a dynamic midpoint
-            // step instead of their quasi-static one, and stopped on the
-            // ledger's damage-side defect instead of `|v(p) - v(p-1)| <= delta`:
-            // the step's ledger closes exactly when the damage meets its
-            // midpoint stationarity for the final drive (`Elastic` with
-            // `Damage`), so what an alternation leaves open is `sum_p V_p
-            // (omega(d1_p) - omega(d0_p)) (Psi_final,p - Psi_used,p)`, judged
-            // against the piece's residual work. An active upper bound
-            // (`d1 <= 1` would lose energy) or the alternations' cap refuses
-            // the try.
+            // Algorithm 1; Larsen, Dolbow and Lopez-Pamies 2024, sec. 2.3): the
+            // displacement solved at fixed damage, then the damage at the
+            // displacement's end (`damage::step_damage`, from `d0`), and again
+            // from the piece's start with that damage. Adapted, declared: a
+            // dynamic step instead of their quasi-static one, and stopped not on
+            // `|v(p) - v(p-1)| <= delta` but when the damage the displacement
+            // used misallocates no more stored energy than Newton's stop admits:
+            // `e_d = sum_p V_p W_p(C1) |omega(d_new,p) - omega(d_used,p)| <=
+            // admitted_work`. That bound is a priori (Newton's admitted
+            // residual times the step's displacements), not the measured
+            // residual work, which can sit at round-off. The kept pair is
+            // `(C1, d_used)`, whose ledger is exact for any `d_used` in the box
+            // (`Damage::fracture_work`). The alternations' cap, the damage
+            // solve's failure, or (with `damage_keep_broken` off) an active
+            // upper bound refuses the try.
             let damaged = s.cache.as_ref().and_then(|c| c.damage.clone());
             let piece_start = damaged
                 .as_ref()
@@ -969,7 +990,10 @@ pub fn controlled_step(
                     }
                 }
             }
-            let (mut used, mut end, mut alternations) = (None::<Vec<f64>>, None::<Vec<f64>>, 0u32);
+            let mut used = None::<Vec<f64>>;
+            let (mut alternations, mut cycles, mut last_error) = (0u32, 0u32, f64::INFINITY);
+            let (mut damage_models, mut damage_iterations, mut damage_blocked) = (0usize, 0, 0);
+            let (mut damage_kkt, mut damage_unresolved) = (0.0f64, 0usize);
             let mut report = loop {
                 let mut report = step_total_lagrangian_contact(
                     layout,
@@ -990,40 +1014,35 @@ pub fn controlled_step(
                     break report;
                 };
                 alternations += 1;
-                report.damage_alternations = alternations;
-                let drive = damage_drive(&s.solids, (&start.2, &s.f), v0);
-                if let Some(used) = &used {
-                    let defect: f64 = s
-                        .solids
-                        .iter()
-                        .enumerate()
-                        .filter_map(|(p, solid)| solid.damage.map(|d| (p, d)))
-                        .map(|(p, d)| {
-                            use crate::matter::materials::solid::phase_field::degradation;
-                            v0[p]
-                                * (degradation(d.d1).0 - degradation(d.d0).0)
-                                * (drive[p] - used[p])
+                if !report.converged {
+                    // A shorter step cures an inversion only while the
+                    // piece's start has volume (`det F0 > 0`):
+                    // the gap is declared when every damaged particle the
+                    // failed iterate inverted already starts at zero volume
+                    // to round-off, `det F0 <= 2 eps |F0|^2` (the two
+                    // products of a 2 x 2 determinant), the shrinking steps
+                    // having carried it there.
+                    let start_f = &start.2;
+                    let inverted: Vec<usize> = (0..s.solids.len())
+                        .filter(|&p| {
+                            s.solids[p].damage.is_some_and(|d| d.d0 > 0.0)
+                                && s.f[p].determinant() <= 0.0
                         })
-                        .sum();
-                    #[cfg(all(test, feature = "experimental"))]
-                    hooks::add_damage_defect(alternations, defect);
-                    if defect.abs() <= report.residual_work {
-                        report.damage_defect = defect.abs();
-                        break report;
-                    }
-                    if alternations >= settings.max_damage_alternations {
-                        #[cfg(all(test, feature = "experimental"))]
-                        hooks::add_damage_refusal(1);
-                        // Refused, not merely unconverged: a solve that
-                        // stagnated on its noise does not keep the try.
-                        (report.converged, report.stagnated) = (false, false);
-                        break report;
-                    }
+                        .collect();
+                    report.broken_inverted = !inverted.is_empty()
+                        && inverted.iter().all(|&p| {
+                            let f0 = start_f[p];
+                            let size = f0.x_axis.length_squared() + f0.y_axis.length_squared();
+                            f0.determinant() <= 2.0 * f64::EPSILON * size
+                        });
+                    break report;
                 }
+                let ((a, c), w_end, ties) = damage_drives(&s.solids, &s.f, v0, &field.drives);
+                report.damage_sign_ties = ties;
                 let grid = &s.cache.as_ref().expect("stepped").grid;
                 let solved = match super::damage::step_damage(
                     (grid, &field.nodes),
-                    (v0, &drive),
+                    (v0, (&a, &c)),
                     &field.d0,
                     field.crack,
                     (
@@ -1031,50 +1050,115 @@ pub fn controlled_step(
                         settings.max_damage_iterations,
                     ),
                 ) {
-                    Ok(solved) if !solved.bound_active => {
-                        report.damage_iterations += solved.solved.iterations;
-                        report.damage_blocked += solved.solved.zero_steps;
+                    Ok(solved) if settings.damage_keep_broken || !solved.bound_active => {
+                        damage_models += solved.iterations;
+                        damage_kkt = damage_kkt.max(solved.kkt);
+                        damage_unresolved += solved.unresolved;
+                        damage_iterations += solved.subproblem_iterations;
+                        damage_blocked += solved.zero_steps;
                         solved
                     }
                     other => {
-                        #[cfg(all(test, feature = "experimental"))]
-                        hooks::add_damage_refusal(if other.is_ok() { 0 } else { 2 });
-                        // The refusal's kind is read by the probes only.
-                        #[cfg(not(all(test, feature = "experimental")))]
-                        drop(other);
+                        report.damage_refusals += 1;
+                        if matches!(
+                            other,
+                            Err(super::damage::Refused::Subproblem(
+                                super::active_set::Failed::Singular
+                            ))
+                        ) {
+                            report.damage_guard_refusals += 1;
+                        }
                         // Refused, not merely unconverged: a solve that
                         // stagnated on its noise does not keep the try.
                         (report.converged, report.stagnated) = (false, false);
                         break report;
                     }
                 };
+                // The pair's damage error against the damage solved at its end.
+                let used_field = used.as_deref().unwrap_or(&field.d0);
+                let error: f64 = (0..s.solids.len())
+                    .filter(|&p| s.solids[p].damage.is_some() && v0[p] > 0.0)
+                    .map(|p| {
+                        use crate::matter::materials::solid::phase_field::degradation;
+                        let (new, _) = field.nodes.read(grid, &solved.end, p);
+                        let (old, _) = field.nodes.read(grid, used_field, p);
+                        v0[p] * w_end[p] * (degradation(new).0 - degradation(old).0).abs()
+                    })
+                    .sum();
+                (report.damage_error, report.damage_error_bound) = (error, report.admitted_work);
+                if error <= report.admitted_work {
+                    break report;
+                }
+                if error >= last_error {
+                    cycles += 1;
+                }
+                last_error = error;
+                if alternations >= settings.max_damage_alternations {
+                    report.damage_refusals += 1;
+                    (report.converged, report.stagnated) = (false, false);
+                    break report;
+                }
                 for (p, solid) in s.solids.iter_mut().enumerate() {
                     if let Some(damage) = solid.damage.as_mut() {
                         damage.d1 = field.nodes.read(grid, &solved.end, p).0;
                     }
                 }
-                end = Some(solved.end);
-                used = Some(drive);
+                used = Some(solved.end);
                 let (x, v, f, cache) = start;
                 (s.x, s.v, s.f, s.cache) = (x.clone(), v.clone(), f.clone(), cache.clone());
             };
-            // The kept damage: each particle's end becomes its start, the
-            // field's end its start, and the crack energy's change books the
-            // energy the degradation released.
-            if let (Some(field), Some(end)) = (&damaged, end) {
+            report.damage_alternations = alternations;
+            report.damage_cycles = cycles;
+            report.damage_models = damage_models;
+            report.damage_kkt = damage_kkt;
+            report.damage_unresolved = damage_unresolved;
+            report.damage_iterations = damage_iterations;
+            report.damage_blocked = damage_blocked;
+            // The kept damage: the fracture work into each particle's heat,
+            // each particle's end its start, the field's end its start; the
+            // surface functional's change reported beside it, not booked.
+            if let (Some(field), Some(start)) = (&damaged, &piece_start)
+                && (report.converged || report.stagnated)
+            {
+                let end = used.unwrap_or_else(|| field.d0.clone());
                 let grid = &s.cache.as_ref().expect("stepped").grid;
-                let crack =
-                    |d: &[f64]| super::damage::crack_energy(grid, &field.nodes, v0, d, field.crack);
-                report.crack_energy = crack(&end) - crack(&field.d0);
-                for solid in s.solids.iter_mut() {
-                    if let Some(damage) = solid.damage.as_mut() {
-                        damage.d0 = damage.d1;
+                report.crack_energy =
+                    super::damage::surface_functional((grid, &field.nodes), v0, &end, field.crack)
+                        - super::damage::surface_functional(
+                            (grid, &field.nodes),
+                            v0,
+                            &field.d0,
+                            field.crack,
+                        );
+                let mut made = vec![0.0; s.solids.len()];
+                for (p, solid) in s.solids.iter_mut().enumerate() {
+                    let Some(damage) = solid.damage else {
+                        continue;
+                    };
+                    if v0[p] > 0.0 {
+                        let (w0, w1) = (
+                            solid.degradable_energy(start.2[p]),
+                            solid.degradable_energy(s.f[p]),
+                        );
+                        made[p] = v0[p] * damage.fracture_work(w0, w1);
+                        report.fracture_work += made[p];
+                        if damage.d1 == 1.0 && s.f[p].determinant() < start.2[p].determinant() {
+                            report.broken_compressed += 1;
+                        }
                     }
+                    solid.damage = Some(Damage {
+                        d0: damage.d1,
+                        d1: damage.d1,
+                    });
                 }
-                if let Some(cache) = s.cache.as_mut()
-                    && let Some(kept) = cache.damage.as_mut()
-                {
-                    kept.d0 = end;
+                if let Some(cache) = s.cache.as_mut() {
+                    cache.heat.resize(made.len().max(cache.heat.len()), 0.0);
+                    for (h, m) in cache.heat.iter_mut().zip(&made) {
+                        *h += m;
+                    }
+                    if let Some(kept) = cache.damage.as_mut() {
+                        kept.d0 = end;
+                    }
                 }
             }
             // The kept step advances the plastic states (the return map at
@@ -1189,6 +1273,16 @@ pub fn controlled_step(
         (ca, cb, ca * a.powf(-0.5) + cb * b.powf(-0.5))
     };
     let mut rejected = 0;
+    // The damage's refused tries (`StepReport::damage_refusals`, its guard's
+    // among them), carried onto the kept step's first report so the frame
+    // counts them.
+    let (mut damage_refused, mut damage_guarded) = (0u32, 0u32);
+    let tally = |reports: &[StepReport], counts: &mut (u32, u32)| {
+        for r in reports {
+            counts.0 += r.damage_refusals;
+            counts.1 += r.damage_guard_refusals;
+        }
+    };
     let mut unconverged = 0;
     // A point beyond a plane, per particle (the walls' contact status,
     // Acary's `s_k`).
@@ -2002,6 +2096,38 @@ pub fn controlled_step(
                 {
                     last_refused = None;
                 }
+                let mut counts = (damage_refused, damage_guarded);
+                tally(&whole_reports, &mut counts);
+                tally(&halves_reports, &mut counts);
+                (damage_refused, damage_guarded) = counts;
+                if whole_reports
+                    .iter()
+                    .chain(&halves_reports)
+                    .any(|r| r.broken_inverted)
+                {
+                    timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
+                    // The last accepted state stays: its cache (heat not yet
+                    // taken, grid, damage field) goes back to the caller.
+                    *cache = start.cache;
+                    return ControlledStep {
+                        timing,
+                        dt: 0.0,
+                        kept: Vec::new(),
+                        rejected,
+                        solves,
+                        error: 0.0,
+                        contact: false,
+                        next: dt,
+                        at_floor: false,
+                        error_parts: (0.0, 0.0),
+                        unconverged,
+                        stagnated: 0,
+                        reaching: false,
+                        model_gap: true,
+                        #[cfg(all(test, feature = "experimental"))]
+                        ledger_breaches: 0,
+                    };
+                }
                 keep_factors(&mut start, [&whole, &halves]);
                 rejected += 1;
                 unconverged += 1;
@@ -2080,6 +2206,11 @@ pub fn controlled_step(
                     timing.responses,
                     halves_reports.iter().map(|r| r.timing.responses).sum(),
                 );
+                let mut halves_reports = halves_reports;
+                if let Some(first) = halves_reports.first_mut() {
+                    first.damage_refusals += damage_refused;
+                    first.damage_guard_refusals += damage_guarded;
+                }
                 return ControlledStep {
                     timing,
                     dt,
@@ -2094,6 +2225,7 @@ pub fn controlled_step(
                     unconverged,
                     stagnated: stalled,
                     reaching,
+                    model_gap: false,
                     #[cfg(all(test, feature = "experimental"))]
                     ledger_breaches: u32::from(breach.is_some()),
                 };
@@ -2327,6 +2459,32 @@ pub fn controlled_step(
         if (refused || unestimated || reports.iter().any(|r| !r.converged && !r.stagnated))
             && dt > floor
         {
+            let mut counts = (damage_refused, damage_guarded);
+            tally(&reports, &mut counts);
+            (damage_refused, damage_guarded) = counts;
+            if reports.iter().any(|r| r.broken_inverted) {
+                timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
+                // The last accepted state stays (as above).
+                *cache = start.cache;
+                return ControlledStep {
+                    timing,
+                    dt: 0.0,
+                    kept: Vec::new(),
+                    rejected,
+                    solves,
+                    error: 0.0,
+                    contact: false,
+                    next: dt,
+                    at_floor: false,
+                    error_parts: (0.0, 0.0),
+                    unconverged,
+                    stagnated: 0,
+                    reaching: false,
+                    model_gap: true,
+                    #[cfg(all(test, feature = "experimental"))]
+                    ledger_breaches: 0,
+                };
+            }
             rejected += 1;
             unconverged += 1;
             *tau = (0.5 * dt).max(floor);
@@ -2360,6 +2518,11 @@ pub fn controlled_step(
                 timing.responses,
                 reports.iter().map(|r| r.timing.responses).sum(),
             );
+            let mut reports = reports;
+            if let Some(first) = reports.first_mut() {
+                first.damage_refusals += damage_refused;
+                first.damage_guard_refusals += damage_guarded;
+            }
             return ControlledStep {
                 timing,
                 dt,
@@ -2374,6 +2537,7 @@ pub fn controlled_step(
                 unconverged,
                 stagnated: stalled,
                 reaching: false,
+                model_gap: false,
                 #[cfg(all(test, feature = "experimental"))]
                 ledger_breaches: u32::from(breach.is_some()),
             };
