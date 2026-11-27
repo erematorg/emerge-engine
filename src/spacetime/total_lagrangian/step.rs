@@ -633,14 +633,11 @@ pub(crate) fn contact_step(
     // to keep held while they push (`pushes`).
     // By key (a contact's key names one condition, so each appears once;
     // looked up, never iterated, so the map's order reads nowhere).
-    let mut last_held: std::collections::HashMap<ContactKey, (f64, f64, f64)> =
-        std::collections::HashMap::new();
+    let mut last_held: super::contact::Keyed<ContactKey, (f64, f64, f64)> =
+        super::contact::Keyed::new();
     for c in contacts.iter().filter(|c| c.multiplier > 0.0) {
         let held = (c.multiplier, c.tangential, contact_penalty(c, penalty));
-        assert!(
-            last_held.insert(c.key, held).is_none(),
-            "one held condition per key"
-        );
+        assert!(last_held.insert(c.key, held), "one held condition per key");
     }
     let pushes =
         |key: ContactKey, gap: f64| last_held.get(&key).is_some_and(|w| w.0 - w.2 * gap > 0.0);
@@ -892,7 +889,7 @@ pub(crate) fn contact_step(
             (&not_reaching, false),
         );
         for c in left_out.into_iter().filter(|c| c.key.0 == 3) {
-            if last_held.contains_key(&c.key) && within(&c, &own) {
+            if last_held.contains(&c.key) && within(&c, &own) {
                 let start_gap = wall_gap(&c, planes, x);
                 latent.push((c, start_gap));
             }
@@ -903,7 +900,7 @@ pub(crate) fn contact_step(
         }
         for (index, plane) in planes.iter().enumerate() {
             for (p, q) in x.iter().enumerate() {
-                if penalty[p] <= 0.0 || on_outline[p] || !last_held.contains_key(&(0, p, index)) {
+                if penalty[p] <= 0.0 || on_outline[p] || !last_held.contains(&(0, p, index)) {
                     continue;
                 }
                 let gap = plane.inward * (q[plane.axis] - plane.at);
@@ -953,8 +950,10 @@ pub(crate) fn contact_step(
     // impact speed (below the bench's resolution), passes -11 to -16 %,
     // the three-block scene 20 % faster at tolerance 1e-2.
     // The keys already in `contacts`, kept with every push below.
-    let mut present: std::collections::HashSet<ContactKey> =
-        contacts.iter().map(|c| c.key).collect();
+    let mut present: super::contact::Keyed<ContactKey, ()> = super::contact::Keyed::new();
+    for c in contacts.iter() {
+        present.insert(c.key, ());
+    }
     for candidate in &candidates {
         if let Some(&(multiplier, tangential, _)) = last_held.get(&candidate.key)
             && !present.contains(&candidate.key)
@@ -962,7 +961,7 @@ pub(crate) fn contact_step(
             let mut seeded = candidate.clone();
             seeded.multiplier = multiplier;
             seeded.tangential = tangential;
-            present.insert(seeded.key);
+            present.insert(seeded.key, ());
             contacts.push(seeded);
         }
     }
@@ -975,7 +974,7 @@ pub(crate) fn contact_step(
                 let mut seeded = candidate.clone();
                 seeded.multiplier = multiplier;
                 seeded.tangential = tangential;
-                present.insert(seeded.key);
+                present.insert(seeded.key, ());
                 contacts.push(seeded);
                 false
             }
@@ -1208,8 +1207,10 @@ pub(crate) fn contact_step(
         hooks::record_pass_set(pass_set);
         // The keys in the set, kept with every push below: membership by
         // lookup (a key names one condition).
-        let mut in_set: std::collections::HashSet<ContactKey> =
-            contacts.iter().map(|c| c.key).collect();
+        let mut in_set: super::contact::Keyed<ContactKey, ()> = super::contact::Keyed::new();
+        for c in contacts.iter() {
+            in_set.insert(c.key, ());
+        }
         // In velocity, the conditions found reaching at the step's start;
         // otherwise every particle against every plane, at a point, formed
         // one at a time and only when not in the set.
@@ -1217,7 +1218,7 @@ pub(crate) fn contact_step(
             // Membership first: a contact in the set was judged at this
             // geometry by `retain_mut` already.
             if !in_set.contains(&candidate.key) && beyond_tolerance(candidate) {
-                in_set.insert(candidate.key);
+                in_set.insert(candidate.key, ());
                 contacts.push(candidate.clone());
                 moved = true;
             }
@@ -1239,7 +1240,7 @@ pub(crate) fn contact_step(
                         (0, p, i),
                     );
                     if beyond_tolerance(&candidate) {
-                        in_set.insert(candidate.key);
+                        in_set.insert(candidate.key, ());
                         contacts.push(candidate);
                         moved = true;
                     }
@@ -1255,7 +1256,7 @@ pub(crate) fn contact_step(
             }
             let (g, shares) = contact_geometry(grid, x, used, &solution.u, candidate);
             if -(g + start_gap) > allowed(candidate, &shares) {
-                in_set.insert(candidate.key);
+                in_set.insert(candidate.key, ());
                 contacts.push(candidate.clone());
                 moved = true;
                 #[cfg(all(test, feature = "experimental"))]
@@ -1477,7 +1478,7 @@ pub(crate) fn contact_step(
                 );
                 gap > allowance
             }
-            _ => !last_held.contains_key(&c.key),
+            _ => !last_held.contains(&c.key),
         }
     };
     report.impacting = contacts.iter().any(|c| c.multiplier > 0.0 && start_open(c));

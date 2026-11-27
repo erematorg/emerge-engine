@@ -755,3 +755,58 @@ impl Friction<'_> {
         }
     }
 }
+
+/// Values by key in a vector kept sorted by key, found by binary search:
+/// as cheap as a scan on the few contacts of a body at rest and
+/// logarithmic on many, with no size threshold. A key is held once; only
+/// lookups read it, so the order of insertion reads nowhere.
+pub(crate) struct Keyed<K, V> {
+    entries: Vec<(K, V)>,
+}
+
+impl<K: Ord + Copy, V> Keyed<K, V> {
+    pub(crate) fn new() -> Self {
+        Self {
+            entries: Vec::new(),
+        }
+    }
+
+    /// Inserts `value` at `key`; false, and nothing changed, if `key` is
+    /// already held.
+    pub(crate) fn insert(&mut self, key: K, value: V) -> bool {
+        match self.entries.binary_search_by(|e| e.0.cmp(&key)) {
+            Ok(_) => false,
+            Err(at) => {
+                self.entries.insert(at, (key, value));
+                true
+            }
+        }
+    }
+
+    pub(crate) fn get(&self, key: &K) -> Option<&V> {
+        self.entries
+            .binary_search_by(|e| e.0.cmp(key))
+            .ok()
+            .map(|at| &self.entries[at].1)
+    }
+
+    pub(crate) fn contains(&self, key: &K) -> bool {
+        self.get(key).is_some()
+    }
+
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The value at `key`, made by `make` the first time.
+    pub(crate) fn get_or_insert_with(&mut self, key: K, make: impl FnOnce() -> V) -> &V {
+        let at = match self.entries.binary_search_by(|e| e.0.cmp(&key)) {
+            Ok(at) => at,
+            Err(at) => {
+                self.entries.insert(at, (key, make()));
+                at
+            }
+        };
+        &self.entries[at].1
+    }
+}

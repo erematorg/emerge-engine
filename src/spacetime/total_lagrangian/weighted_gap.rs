@@ -228,8 +228,8 @@ pub(crate) fn reaching_conditions(
         // once: a point belongs to several multiplier functions, and the
         // search reads only the positions and velocities.
         type Facing = Option<(ContactPoint, f64, f64)>;
-        let mut searched: std::collections::HashMap<(usize, usize), Facing> =
-            std::collections::HashMap::new();
+        let mut searched: super::contact::Keyed<(usize, usize), Facing> =
+            super::contact::Keyed::new();
         for members in &trace.functions {
             for (index, plane) in planes.iter().enumerate() {
                 let mut inward = DVec2::ZERO;
@@ -291,8 +291,9 @@ pub(crate) fn reaching_conditions(
                 let mut facing: Vec<(ContactPoint, f64, f64, f64)> = Vec::new();
                 for &(r, w) in members {
                     if let Some((point, signed, closing)) = *searched
-                        .entry((r, other))
-                        .or_insert_with(|| facing_segment(grid, (x, v), (outline, r), master))
+                        .get_or_insert_with((r, other), || {
+                            facing_segment(grid, (x, v), (outline, r), master)
+                        })
                     {
                         facing.push((point, w, signed, closing));
                     }
