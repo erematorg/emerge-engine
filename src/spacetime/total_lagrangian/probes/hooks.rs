@@ -1508,6 +1508,23 @@ pub(crate) fn take_slope() -> [u64; 3] {
     std::mem::take(&mut *SLOPE.lock().expect("slope lock"))
 }
 
+/// The smallest margin of a bracket decision (`solve`'s line search): the
+/// merit's distance beyond the edge it was decided against, in half-widths.
+static SLOPE_MARGIN: std::sync::Mutex<f64> = std::sync::Mutex::new(f64::INFINITY);
+
+pub(super) fn add_slope_margin(margin: f64) {
+    let mut least = SLOPE_MARGIN.lock().expect("slope margin lock");
+    *least = least.min(margin);
+}
+
+/// The smallest margin since the last call (infinite: none).
+pub(crate) fn take_slope_margin() -> f64 {
+    std::mem::replace(
+        &mut *SLOPE_MARGIN.lock().expect("slope margin lock"),
+        f64::INFINITY,
+    )
+}
+
 pub(crate) fn take_responses() -> (f64, f64) {
     std::mem::take(&mut *RESPONSES.lock().expect("responses lock"))
 }

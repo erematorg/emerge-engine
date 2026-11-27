@@ -2855,6 +2855,24 @@ pub(crate) fn solve(
                         Some((_, high)) if value > merit_now + ARMIJO_C1 * t * high => false,
                         _ => value <= merit_now + ARMIJO_C1 * t * slope(),
                     };
+                    // The decision's margin: how far the merit sits beyond the
+                    // bracket edge it was decided against, over the edge's
+                    // half-width (`c1 t (high - low) / 2`).
+                    #[cfg(all(test, feature = "experimental"))]
+                    if let Some((low, high)) = bracket
+                        && value.is_finite()
+                    {
+                        let half = 0.5 * ARMIJO_C1 * t * (high - low);
+                        let (below, above) = (
+                            merit_now + ARMIJO_C1 * t * low,
+                            merit_now + ARMIJO_C1 * t * high,
+                        );
+                        if value <= below {
+                            hooks::add_slope_margin((below - value) / half);
+                        } else if value > above {
+                            hooks::add_slope_margin((value - above) / half);
+                        }
+                    }
                     #[cfg(all(test, feature = "experimental"))]
                     if hooks::slope_check() {
                         let formed = value <= merit_now + ARMIJO_C1 * t * slope();

@@ -38,6 +38,55 @@ fn soil_slab(refine: usize) -> Simulation {
     sim
 }
 
+/// The lazy slope decides as the formed slope would (`solve`'s line search):
+/// the soil slab's brushed slide and wall impact (`probe_impact_anatomy`'s
+/// scene, frames 0 to 100), the slope formed at every trial beside the
+/// bracket's decision. No decision differs; the smallest margin is printed.
+/// A later change to GMRES or the residual that broke the bracket's equality
+/// would show here.
+#[test]
+fn the_lazy_slope_decides_as_the_formed_slope() {
+    use crate::spacetime::total_lagrangian::hooks;
+    let mut sim = soil_slab(1);
+    hooks::check_slope(true);
+    let _ = hooks::take_slope();
+    let _ = hooks::take_slope_margin();
+    let cell = f64::from(sim.config().dx_meters);
+    let frame = f64::from(sim.config().dt);
+    let floor = sim.config().boundary_thickness as f32;
+    let (left, right) = (12.0f32, 28.0f32);
+    let radius = 0.015 / sim.config().dx_meters;
+    let mut brushed: Option<Vec2> = None;
+    for n in 0..=100usize {
+        if (60..90).contains(&n) && sim.total_lagrangian_frame().is_some() {
+            let along = (n - 60) as f32 / 29.0;
+            let target = Vec2::new(left + along * (right - left), floor + 1.0);
+            let velocity = brushed.map_or(DVec2::ZERO, |last| {
+                (target - last).as_dvec2() * cell / frame
+            });
+            brushed = Some(target);
+            let p = sim.particles();
+            let forces: Vec<(usize, DVec2)> = (0..p.len())
+                .filter(|&i| (p.x[i] - target).length() <= radius)
+                .map(|i| (i, (velocity - p.v[i].as_dvec2() * cell) / frame))
+                .collect();
+            sim.push_total_lagrangian_each(&forces);
+        }
+        sim.step();
+    }
+    hooks::check_slope(false);
+    let [decisions, formed, mismatches] = hooks::take_slope();
+    println!(
+        "lazy slope: {decisions} line searches, {formed} slopes formed, {mismatches} differing decisions, smallest margin {:.3e} half-widths",
+        hooks::take_slope_margin()
+    );
+    assert!(decisions > 0, "no line search ran");
+    assert_eq!(
+        mismatches, 0,
+        "a bracket decision differed from the formed slope's"
+    );
+}
+
 /// The soil window's scripted brush (`--smoke-brush`): frames 60 to 89 a
 /// 1.5 cm brush crosses the slab at mid-height, left to right, as a force
 /// held over each frame; then the slab slides on and meets the right wall.
@@ -62,6 +111,7 @@ fn probe_impact_anatomy() {
     // (`hooks::check_slope`); off, only the counts.
     hooks::check_slope(std::env::var_os("EMERGE_PROBE_SLOPE_CHECK").is_some());
     let _ = hooks::take_slope();
+    let _ = hooks::take_slope_margin();
     let cell = f64::from(sim.config().dx_meters);
     let frame = f64::from(sim.config().dt);
     let floor = sim.config().boundary_thickness as f32;
@@ -227,7 +277,8 @@ fn probe_impact_anatomy() {
             );
             let [decisions, formed, mismatches] = hooks::take_slope();
             println!(
-                "lazy slope: {decisions} line searches, {formed} slopes formed, {mismatches} bracket decisions differing from the formed slope's"
+                "lazy slope: {decisions} line searches, {formed} slopes formed, {mismatches} bracket decisions differing from the formed slope's, smallest margin {:.3e} half-widths",
+                hooks::take_slope_margin()
             );
         }
         if !recorded {
