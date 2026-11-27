@@ -514,4 +514,60 @@ mod tests {
         let t0 = plane_strain_biot_principal(c, 0.0, 1.0);
         assert_eq!(t0[2], 0.0);
     }
+
+    /// Confined compression (oedometer): the stress fully broken matter
+    /// carries against the intact law's, at the stretch `s = 1 - e` along
+    /// the load, the other two at 1 (plane strain), Poisson 0.434
+    /// (`ViscoelasticRecord::plasticine_crandall_1970_fresh`). The real
+    /// reference is the intact one: a closed crack with no gap transmits
+    /// like intact matter. Stresses `dW/ds` by central differences of each
+    /// energy. Kept here, `corotated_compression_energy`; Amor's form at
+    /// finite strain (derived, an adaptation: the law at the pure dilation of
+    /// the same `J`), `2 mu (sqrt J - 1)^2 + lambda/2 (J - 1)^2`. The linear
+    /// limits are `lambda / (lambda + 2 mu)` and `(lambda + mu) / (lambda + 2
+    /// mu)`. What Amor's form leaves to degrade, `W - W-`, must not be
+    /// negative over the range (it is not where a stretch falls below 1/2).
+    #[test]
+    fn the_oedometer_ratios_of_broken_to_intact() {
+        let nu = 0.434;
+        let mu = 1.0e6;
+        let lambda = 2.0 * mu * nu / (1.0 - 2.0 * nu);
+        let intact = |s: f64| (mu + 0.5 * lambda) * (s - 1.0).powi(2);
+        let ours = |s: f64| {
+            corotated_compression_energy(DMat2::from_diagonal(DVec2::new(s * s, 1.0)), lambda)
+        };
+        let amor = |s: f64| {
+            let j: f64 = s;
+            if j < 1.0 {
+                2.0 * mu * (j.sqrt() - 1.0).powi(2) + 0.5 * lambda * (j - 1.0).powi(2)
+            } else {
+                0.0
+            }
+        };
+        let stress = |w: &dyn Fn(f64) -> f64, s: f64| {
+            let h = 1e-6 * s;
+            (w(s + h) - w(s - h)) / (2.0 * h)
+        };
+        let linear = (
+            lambda / (lambda + 2.0 * mu),
+            (lambda + mu) / (lambda + 2.0 * mu),
+        );
+        println!(
+            "oedometer, Poisson {nu}: linear limits ours {:.4} Amor {:.4} of intact",
+            linear.0, linear.1
+        );
+        for e in [1e-4, 1e-2, 0.1, 0.3] {
+            let s = 1.0 - e;
+            let reference = stress(&intact, s);
+            let (o, a) = (stress(&ours, s) / reference, stress(&amor, s) / reference);
+            println!("  strain {e}: ours {o:.4} Amor {a:.4} of intact");
+            assert!(intact(s) - amor(s) >= 0.0, "strain {e}: W - W- negative");
+            if e == 1e-4 {
+                assert!(
+                    (o - linear.0).abs() < 1e-3 && (a - linear.1).abs() < 1e-3,
+                    "{o} {a}"
+                );
+            }
+        }
+    }
 }
