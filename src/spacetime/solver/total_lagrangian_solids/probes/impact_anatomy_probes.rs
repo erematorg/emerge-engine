@@ -57,6 +57,11 @@ fn probe_impact_anatomy() {
         .and_then(|v| v.parse().ok())
         .unwrap_or(1);
     let mut sim = soil_slab(refine);
+    // `EMERGE_PROBE_SLOPE_CHECK`: the line search forms its slope at every
+    // trial beside the bracket's decision and counts the differences
+    // (`hooks::check_slope`); off, only the counts.
+    hooks::check_slope(std::env::var_os("EMERGE_PROBE_SLOPE_CHECK").is_some());
+    let _ = hooks::take_slope();
     let cell = f64::from(sim.config().dx_meters);
     let frame = f64::from(sim.config().dt);
     let floor = sim.config().boundary_thickness as f32;
@@ -219,6 +224,10 @@ fn probe_impact_anatomy() {
             println!(
                 "bits: kinetic {:?} heat {:?} balance {:?} state {hash:016x}",
                 f.parts[0], f.heat, f.balance
+            );
+            let [decisions, formed, mismatches] = hooks::take_slope();
+            println!(
+                "lazy slope: {decisions} line searches, {formed} slopes formed, {mismatches} bracket decisions differing from the formed slope's"
             );
         }
         if !recorded {

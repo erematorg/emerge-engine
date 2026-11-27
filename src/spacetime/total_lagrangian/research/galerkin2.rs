@@ -404,9 +404,10 @@ pub(crate) fn step_total_lagrangian_eg2(
             out
         };
         let minus_r: Vec<f64> = r.iter().map(|e| -e).collect();
-        let (delta, iterations) = gmres(
+        let (delta, iterations) = gmres_from(
             &jacobian,
             &minus_r,
+            None,
             (&precondition, &active2),
             settings.gmres_tolerance,
             settings,

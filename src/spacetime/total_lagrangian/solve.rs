@@ -2515,9 +2515,10 @@ pub(crate) fn solve(
                     }
                     iterations += 1;
                     let minus: Vec<f64> = ry.iter().map(|e| -e).collect();
-                    let (delta, its) = gmres(
+                    let (delta, its) = gmres_from(
                         &|d: &[f64]| jacobian_at(&y, d),
                         &minus,
+                        None,
                         (&precondition, &grid.active),
                         settings.gmres_tolerance,
                         settings,
@@ -2569,9 +2570,10 @@ pub(crate) fn solve(
                     for _ in 0..12 {
                         let norm = size(&z).max(f64::MIN_POSITIVE);
                         z.iter_mut().for_each(|e| *e /= norm);
-                        let (solved, _) = gmres(
+                        let (solved, _) = gmres_from(
                             &|d: &[f64]| jacobian_at(&y, d),
                             &z,
+                            None,
                             (&precondition, &grid.active),
                             settings.gmres_tolerance,
                             settings,
@@ -2690,9 +2692,10 @@ pub(crate) fn solve(
         // (choice 2, capped at 0.1) left Newton short of convergence on 14
         // and 16 of 60 frame-long steps (measured, reverted).
         let start = Instant::now();
-        let (delta, iterations) = gmres(
+        let (delta, iterations, stopped_on) = gmres_reporting(
             &jacobian,
             &minus_r,
+            None,
             (&precondition, &grid.active),
             settings.gmres_tolerance,
             settings,
@@ -2726,9 +2729,10 @@ pub(crate) fn solve(
                         }
                         z
                     };
-                    let (d2, i2) = gmres(
+                    let (d2, i2) = gmres_from(
                         &jacobian,
                         &minus_r,
+                        None,
                         (&precondition_exact, &grid.active),
                         settings.gmres_tolerance,
                         settings,
@@ -2780,20 +2784,54 @@ pub(crate) fn solve(
         const SHORTEST_STEP: f64 = 1e-12;
         let merit = |y: &[f64]| 0.5 * y.iter().map(|e| e * e).sum::<f64>();
         let merit_now = merit(&r);
-        let slope: f64 = {
-            let jd = jacobian(&delta);
-            r.iter()
-                .zip(&jd)
+        // The slope `R . J delta`, formed only when a decision needs it.
+        // GMRES solved `J delta = b - r_g` with `b = -R` on the active
+        // entries, so `R . J delta = -|R|^2 - R . r_g`, and by Cauchy-Schwarz
+        // it lies within `|R| |r_g|` of `-|R|^2`, widened by the round-off of
+        // forming it (`m eps |R| (|R| + |r_g|)`, `m` the active entries):
+        // the bracket `[low, high]` (N&W sec. 11.5, the bound this search's
+        // comment cites). Rounding is monotone, so a trial that passes the
+        // condition with `low` in place of the slope passes it with the
+        // slope, and one that fails it with `high` fails it with the slope:
+        // those decisions are the same bits as with the slope formed. Only a
+        // trial between the two forms it (and a GMRES run that did not meet
+        // its tolerance always does).
+        let slope_formed = std::cell::OnceCell::new();
+        let slope = || {
+            *slope_formed.get_or_init(|| {
+                #[cfg(all(test, feature = "experimental"))]
+                hooks::add_slope_product();
+                let jd = jacobian(&delta);
+                r.iter()
+                    .zip(&jd)
+                    .zip(&grid.active)
+                    .map(|((a, b), &on)| if on { a * b } else { 0.0 })
+                    .sum::<f64>()
+            })
+        };
+        let bracket = stopped_on.map(|reached| {
+            let (square, count) = r
+                .iter()
                 .zip(&grid.active)
-                .map(|((a, b), &on)| if on { a * b } else { 0.0 })
-                .sum()
+                .filter(|&(_, &on)| on)
+                .fold((0.0f64, 0usize), |(s, c), (a, _)| (s + a * a, c + 1));
+            let size = square.sqrt();
+            let half = size * reached + count as f64 * f64::EPSILON * size * (size + reached);
+            (-square - half, -square + half)
+        });
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::add_slope_decision();
+        let descent = match bracket {
+            Some((_, high)) if high < 0.0 => true,
+            Some((low, _)) if low >= 0.0 => false,
+            _ => slope() < 0.0,
         };
         let mut t = 1.0;
         let mut accepted = false;
         // Whether every trial was inadmissible (the probes' count).
         #[cfg(all(test, feature = "experimental"))]
         let mut only_inadmissible = true;
-        if slope < 0.0 {
+        if descent {
             while t >= SHORTEST_STEP {
                 let trial: Vec<f64> = u.iter().zip(&delta).map(|(a, b)| a + t * b).collect();
                 if admissible(&trial) {
@@ -2805,7 +2843,18 @@ pub(crate) fn solve(
                     hooks::add_evaluation(if t == 1.0 { 3 } else { 4 });
                     let rt = residual(&trial);
                     // A NaN merit fails the comparison and backtracks.
-                    if merit(&rt) <= merit_now + ARMIJO_C1 * t * slope {
+                    let value = merit(&rt);
+                    let passes = match bracket {
+                        Some((low, _)) if value <= merit_now + ARMIJO_C1 * t * low => true,
+                        Some((_, high)) if value > merit_now + ARMIJO_C1 * t * high => false,
+                        _ => value <= merit_now + ARMIJO_C1 * t * slope(),
+                    };
+                    #[cfg(all(test, feature = "experimental"))]
+                    if hooks::slope_check() {
+                        let formed = value <= merit_now + ARMIJO_C1 * t * slope();
+                        hooks::add_slope_mismatch(usize::from(formed != passes));
+                    }
+                    if passes {
                         u = trial;
                         r = rt;
                         accepted = true;
@@ -2817,7 +2866,7 @@ pub(crate) fn solve(
         }
         if !accepted {
             #[cfg(all(test, feature = "experimental"))]
-            if only_inadmissible && slope < 0.0 {
+            if only_inadmissible && descent {
                 hooks::add_inadmissible_exit();
                 // The tested points that refuse the smallest trial: their
                 // index, det F at the current iterate and at the trial, and

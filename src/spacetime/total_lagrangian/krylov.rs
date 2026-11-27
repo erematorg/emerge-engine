@@ -81,19 +81,9 @@ pub(crate) fn preconditioned_cg(
 /// A linear map on the unknowns.
 pub(crate) type Operator<'a> = &'a dyn Fn(&[f64]) -> Vec<f64>;
 
-/// Restarted GMRES with right preconditioning on the active entries;
-/// returns the step and the iterations spent.
-pub(crate) fn gmres(
-    apply: Operator<'_>,
-    b: &[f64],
-    (precondition, active): (Operator<'_>, &[bool]),
-    tolerance: f64,
-    settings: &ConservingSettings,
-) -> (Vec<f64>, u32) {
-    gmres_from(apply, b, None, (precondition, active), tolerance, settings)
-}
-
-/// `gmres` from the iterate `start` instead of zero. The stopping test is
+/// Restarted GMRES with right preconditioning on the active entries, from
+/// the iterate `start` (zero for `None`); returns the step and the
+/// iterations spent. The stopping test is
 /// absolute in `b`, `|b - A x| <= tolerance |b|`, so the answer meets the
 /// same tolerance from any start: a start near the solution only saves
 /// iterations. Its inactive entries are dropped, and a start whose
@@ -108,6 +98,23 @@ pub(crate) fn gmres_from(
     tolerance: f64,
     settings: &ConservingSettings,
 ) -> (Vec<f64>, u32) {
+    let (x, iterations, _) =
+        gmres_reporting(apply, b, start, (precondition, active), tolerance, settings);
+    (x, iterations)
+}
+
+/// `gmres_from`, also returning the residual norm `|b - A x|` it stopped on
+/// when it met the tolerance (the explicit residual at a restart's start, or
+/// the Givens recurrence's `|g|` at a cycle's end), `None` when it ran out of
+/// iterations. The same iterates and the same answer as `gmres_from`.
+pub(crate) fn gmres_reporting(
+    apply: Operator<'_>,
+    b: &[f64],
+    start: Option<&[f64]>,
+    (precondition, active): (Operator<'_>, &[bool]),
+    tolerance: f64,
+    settings: &ConservingSettings,
+) -> (Vec<f64>, u32, Option<f64>) {
     let n = b.len();
     let dot = |a: &[f64], b: &[f64]| a.iter().zip(b).map(|(x, y)| x * y).sum::<f64>();
     let norm_b = dot(b, b).sqrt();
@@ -121,7 +128,7 @@ pub(crate) fn gmres_from(
     };
     let mut iterations = 0u32;
     if norm_b == 0.0 {
-        return (vec![0.0; n], 0);
+        return (vec![0.0; n], 0, Some(0.0));
     }
     let m = settings.gmres_restart;
     let mut first = start.is_some();
@@ -137,7 +144,7 @@ pub(crate) fn gmres_from(
             beta = dot(&r, &r).sqrt();
         }
         if beta <= tolerance * norm_b {
-            break;
+            return (x, iterations, Some(beta));
         }
         let mut basis: Vec<Vec<f64>> = vec![r.iter().map(|e| e / beta).collect()];
         let mut hess = vec![vec![0.0; m]; m + 1];
@@ -204,8 +211,8 @@ pub(crate) fn gmres_from(
             *xk += zk;
         }
         if g[used].abs() <= tolerance * norm_b {
-            break;
+            return (x, iterations, Some(g[used].abs()));
         }
     }
-    (x, iterations)
+    (x, iterations, None)
 }

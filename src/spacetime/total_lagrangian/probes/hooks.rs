@@ -1477,6 +1477,37 @@ pub(crate) fn take_response_use() -> (u64, u64) {
     std::mem::take(&mut *RESPONSE_USE.lock().expect("response use lock"))
 }
 
+/// The lazy slope (`solve`'s line search): its decisions, the slopes it had
+/// to form, and, with the check on, the trials whose bracket decision
+/// differed from the formed slope's (expected none).
+static SLOPE: std::sync::Mutex<[u64; 3]> = std::sync::Mutex::new([0; 3]);
+static SLOPE_CHECK: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub(super) fn add_slope_decision() {
+    SLOPE.lock().expect("slope lock")[0] += 1;
+}
+
+pub(super) fn add_slope_product() {
+    SLOPE.lock().expect("slope lock")[1] += 1;
+}
+
+pub(super) fn add_slope_mismatch(count: usize) {
+    SLOPE.lock().expect("slope lock")[2] += count as u64;
+}
+
+pub(crate) fn check_slope(on: bool) {
+    SLOPE_CHECK.store(on, std::sync::atomic::Ordering::Relaxed);
+}
+
+pub(super) fn slope_check() -> bool {
+    SLOPE_CHECK.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// `[decisions, slopes formed, mismatches]` since the last call.
+pub(crate) fn take_slope() -> [u64; 3] {
+    std::mem::take(&mut *SLOPE.lock().expect("slope lock"))
+}
+
 pub(crate) fn take_responses() -> (f64, f64) {
     std::mem::take(&mut *RESPONSES.lock().expect("responses lock"))
 }
