@@ -45,6 +45,7 @@ pub(super) fn settled_block(kick: f64) -> Simulation {
     };
     rest.settle(kick, &mut state);
     sim.total_lagrangian = Some(state);
+    sim.rebase_total_lagrangian_ledger();
     sim
 }
 

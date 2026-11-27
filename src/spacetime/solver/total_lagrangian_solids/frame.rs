@@ -247,3 +247,68 @@ pub(super) fn particle_energy(
         state.mass[p] * gravity.dot(state.x[p]),
     )
 }
+
+/// Work counts over a run's frames, for the speed levers' predictions
+/// (test builds): frames' steps, rejected tries, passes, Newton
+/// iterations, stagnated solves and modal frames and refusals, plus the
+/// hooks' line-search trials, pass split and modal budgets, taken at the
+/// end.
+#[cfg(all(test, feature = "experimental"))]
+#[derive(Default)]
+pub(crate) struct LeverCounts {
+    frames: u64,
+    steps: u64,
+    rejected: u64,
+    passes: u64,
+    newton: u64,
+    stagnated: u64,
+    modal: u64,
+}
+
+#[cfg(all(test, feature = "experimental"))]
+impl LeverCounts {
+    /// Resets the hooks' counters, before the run.
+    pub(crate) fn start() -> Self {
+        let _ = crate::spacetime::total_lagrangian::hooks::take_evaluations();
+        let _ = crate::spacetime::total_lagrangian::hooks::take_modal_budget();
+        let _ = crate::spacetime::total_lagrangian::hooks::take_pass_newton();
+        let _ = crate::spacetime::total_lagrangian::hooks::take_response_use();
+        Self::default()
+    }
+
+    pub(crate) fn add(&mut self, f: &TotalLagrangianFrame) {
+        self.frames += 1;
+        self.steps += u64::from(f.steps);
+        self.rejected += u64::from(f.rejected);
+        self.passes += u64::from(f.passes);
+        self.newton += u64::from(f.newton);
+        self.stagnated += u64::from(f.stagnated);
+        self.modal += u64::from(f.modal);
+    }
+
+    /// The counts' line, labelled.
+    pub(crate) fn line(&self, label: &str, last: &TotalLagrangianFrame) -> String {
+        use crate::spacetime::total_lagrangian::hooks;
+        let e = hooks::take_evaluations();
+        let [judged, kept, derived] = hooks::take_modal_budget();
+        let [first, first_newton, later, later_newton] = hooks::take_pass_newton();
+        let (solved, read) = hooks::take_response_use();
+        format!(
+            "lever counts {label}: frames {} steps {} rejected {} passes {} newton {} stagnated {} | evaluations by kind {:?} (3 full trials, 4 halved) | passes first {first} ({:.2} newton each), later {later} ({:.2} newton each) | modal frames {} hand-backs {} refused law {} yielded {} bound {} | modal segments judged {judged}, kept under (rho tol)^2 E0 {kept}, under the derived bound {derived} | responses solved {solved} read {read}",
+            self.frames,
+            self.steps,
+            self.rejected,
+            self.passes,
+            self.newton,
+            self.stagnated,
+            e,
+            first_newton as f64 / first.max(1) as f64,
+            later_newton as f64 / later.max(1) as f64,
+            self.modal,
+            last.hand_backs,
+            last.modal_refused_law,
+            last.modal_refused_yielded,
+            last.modal_refused_bound
+        )
+    }
+}

@@ -1801,3 +1801,45 @@ pub(crate) fn add_damage_stop(kind: usize) {
 pub(crate) fn take_damage_stops() -> [u64; 3] {
     std::mem::take(&mut *DAMAGE_STOPS.lock().expect("damage stops lock"))
 }
+
+/// The modal segments judged by their energy residual since the last call
+/// (`flown_energy_kept`): `[judged, kept under the committed budget
+/// (rho tol)^2 E0, kept under the derived first-order bound 2 rho tol
+/// sqrt(E E0) + (rho tol)^2 E0]`.
+static MODAL_BUDGET: std::sync::Mutex<[u64; 3]> = std::sync::Mutex::new([0; 3]);
+
+pub(crate) fn add_modal_budget(committed: bool, derived: bool) {
+    let mut counts = MODAL_BUDGET.lock().expect("modal budget lock");
+    counts[0] += 1;
+    counts[1] += u64::from(committed);
+    counts[2] += u64::from(derived);
+}
+
+pub(crate) fn take_modal_budget() -> [u64; 3] {
+    std::mem::take(&mut *MODAL_BUDGET.lock().expect("modal budget lock"))
+}
+
+/// The walls' passes and their Newton iterations since the last call
+/// (`step`): `[first passes, their iterations, later passes, theirs]`.
+static PASS_NEWTON: std::sync::Mutex<[u64; 4]> = std::sync::Mutex::new([0; 4]);
+
+pub(crate) fn add_pass_newton(later: bool, newton: u32) {
+    let mut counts = PASS_NEWTON.lock().expect("pass newton lock");
+    let at = if later { 2 } else { 0 };
+    counts[at] += 1;
+    counts[at + 1] += u64::from(newton);
+}
+
+pub(crate) fn take_pass_newton() -> [u64; 4] {
+    std::mem::take(&mut *PASS_NEWTON.lock().expect("pass newton lock"))
+}
+
+/// The per-frame ledger check (test builds): each frame's balance change
+/// against its own allowance, on by default in every test, a breach failing
+/// it. `EMERGE_PROBE_FRAME_LEDGER=print` reports without failing,
+/// `EMERGE_PROBE_FRAME_LEDGER=off` turns it off (a probe that breaks the
+/// books on purpose).
+pub(crate) fn frame_ledger_check() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var("EMERGE_PROBE_FRAME_LEDGER").as_deref() != Ok("off"))
+}

@@ -1074,6 +1074,22 @@ impl Simulation {
         let flight_budget = (control.safety * control.tolerance * scale).powi(2);
         let mut frame = TotalLagrangianFrame::default();
         state.modal_tolerance = config.tolerance;
+        // The frame's checkpoints for the per-step ledger trace
+        // (`EMERGE_PROBE_STEP_LEDGER`): mechanical energy plus pending and
+        // deposited heat at the frame's start, and the steps' changes summed.
+        #[cfg(all(test, feature = "experimental"))]
+        let books = |state: &TotalLagrangianState| {
+            solids_energy(state, gravity)
+                + state
+                    .cache
+                    .as_ref()
+                    .map_or(0.0, |c| c.heat.iter().sum::<f64>())
+                + state.heat
+        };
+        #[cfg(all(test, feature = "experimental"))]
+        let frame_start_books = books(&state);
+        #[cfg(all(test, feature = "experimental"))]
+        let mut steps_change = 0.0f64;
         let framing = std::time::Instant::now();
         let length = f64::from(self.config.dt);
         // The modal flight and rest carry a free body's own modes, which do
@@ -1219,7 +1235,64 @@ impl Simulation {
                     (&control, scale),
                 )
             };
+            // The per-step ledger trace (`EMERGE_PROBE_STEP_LEDGER`, test
+            // builds): the step's energy change, heat pending included,
+            // against its own booked allowance, and the held conditions'
+            // own planes against the real walls.
+            #[cfg(all(test, feature = "experimental"))]
+            let step_ledger = std::env::var_os("EMERGE_PROBE_STEP_LEDGER").is_some();
+            #[cfg(all(test, feature = "experimental"))]
+            let pending = |state: &TotalLagrangianState| {
+                state
+                    .cache
+                    .as_ref()
+                    .map_or(0.0, |c| c.heat.iter().sum::<f64>())
+            };
+            #[cfg(all(test, feature = "experimental"))]
+            let energy_before = solids_energy(&state, gravity) + pending(&state);
             let step = take(&mut state, &config.settings);
+            #[cfg(all(test, feature = "experimental"))]
+            if step_ledger {
+                let change = solids_energy(&state, gravity) + pending(&state) - energy_before;
+                steps_change += change;
+                let allowed: f64 = step
+                    .kept
+                    .iter()
+                    .map(|k| k.residual_work + k.contact_work_bound)
+                    .sum();
+                let work: f64 = step.kept.iter().map(|k| k.work.0).sum();
+                println!(
+                    "step ledger at t {:.6}: dt {:.3e}, change {change:+.3e} J/m against {allowed:.3e}, contact work {work:+.3e}, kept {}, rejected {}, contact {}",
+                    now + length - remaining,
+                    step.dt,
+                    step.kept.len(),
+                    step.rejected,
+                    step.contact
+                );
+                if change.abs() > 1e-7
+                    && let Some(cache) = state.cache.as_ref()
+                {
+                    for c in cache.contacts.iter().filter(|c| c.multiplier > 0.0) {
+                        let own = c.points.first().map(|(point, _)| point.plane);
+                        let (own_at, wall_at) = match own {
+                            Some(i)
+                                if i < cache.planes.len()
+                                    && c.key.0 != 4
+                                    && c.key.2 < planes.len() =>
+                            {
+                                (cache.planes[i].at, planes[c.key.2].at)
+                            }
+                            _ => (f64::NAN, f64::NAN),
+                        };
+                        println!(
+                            "  held {:?}: multiplier {:.3e}, own plane at {own_at:.9e}, real wall at {wall_at:.9e}, offset {:+.3e}",
+                            c.key,
+                            c.multiplier,
+                            own_at - wall_at
+                        );
+                    }
+                }
+            }
             if step.model_gap {
                 state.model_gap = true;
                 frame.rejected += step.rejected;
@@ -1319,12 +1392,24 @@ impl Simulation {
                 }
             }
         }
+        #[cfg(all(test, feature = "experimental"))]
+        let before_deposit = books(&state);
         let heat = state
             .cache
             .as_mut()
             .map(LagrangianCache::take_heat)
             .unwrap_or_default();
         self.deposit_total_lagrangian_heat(&mut state, &heat);
+        #[cfg(all(test, feature = "experimental"))]
+        if std::env::var_os("EMERGE_PROBE_STEP_LEDGER").is_some() {
+            let after_deposit = books(&state);
+            println!(
+                "frame books: steps' changes summed {steps_change:+.3e}, start to before the deposit {:+.3e}, the deposit {:+.3e}, heat taken {:.9e}",
+                before_deposit - frame_start_books,
+                after_deposit - before_deposit,
+                heat.iter().sum::<f64>()
+            );
+        }
         // The pushed frame's work: a constant force over the frame does `m a
         // . (x_1 - x_0)` on each particle, exactly what the steps' nodal
         // forces `sum_p N_I m_p a_p` do on the grid's displacements.
@@ -1414,6 +1499,61 @@ impl Simulation {
             - frame.start_energy
             - frame.active_total
             - frame.external_total;
+        // The per-frame ledger check (`EMERGE_PROBE_FRAME_LEDGER`, test
+        // builds): this frame's balance change against this frame's own
+        // allowance plus round-off, printed where it fails. The tests'
+        // cumulative check sums every frame's allowance, so earlier modal
+        // budgets can hide a later stepped frame's loss.
+        #[cfg(all(test, feature = "experimental"))]
+        if crate::spacetime::total_lagrangian::hooks::frame_ledger_check() {
+            let change = frame.balance - state.frame.balance;
+            let round_off = 64.0
+                * f64::EPSILON
+                * (frame.parts.iter().map(|e| e.abs()).sum::<f64>()
+                    + frame.heat.abs()
+                    + frame.start_energy.abs());
+            let allowed = frame.ledger_allowance() + round_off;
+            if change.abs() > allowed {
+                let line = format!(
+                    "per-frame ledger breach: change {change:+.3e} J/m against {allowed:.3e} (residual {:.2e} contact {:.2e} modal {:.2e} push {:.2e} round-off {:.2e}), modal {} rest {}, steps {} rejected {}",
+                    frame.residual_work,
+                    frame.contact_work_bound,
+                    frame.modal_energy_bound,
+                    frame.push_round_off,
+                    round_off,
+                    frame.modal,
+                    frame.modal_rest,
+                    frame.steps,
+                    frame.rejected
+                );
+                let before = &state.frame;
+                let line = format!(
+                    "{line} | this frame: energy {:.9e} start_energy {:.9e} heat {:.9e} hand_backs {} rest_hand_backs {} modal_refused {} | previous frame: balance {:+.3e} modal {} rest {} modal change {:+.3e} modal bound {:.3e} rest entry loss {:+.3e} energy {:.9e} heat {:.9e} steps {}",
+                    frame.energy,
+                    frame.start_energy,
+                    frame.heat,
+                    frame.hand_backs,
+                    frame.rest_hand_backs,
+                    frame.modal_refused,
+                    before.balance,
+                    before.modal,
+                    before.modal_rest,
+                    before.modal_energy_change,
+                    before.modal_energy_bound,
+                    before.rest_entry_loss,
+                    before.energy,
+                    before.heat,
+                    before.steps
+                );
+                // A breach fails its test, unless `EMERGE_PROBE_FRAME_LEDGER=
+                // print` asks for a report only.
+                if std::env::var("EMERGE_PROBE_FRAME_LEDGER").as_deref() == Ok("print") {
+                    println!("{line}");
+                } else {
+                    panic!("{line}");
+                }
+            }
+        }
         state.frame = frame;
         // A kept probe (`EMERGE_PROBE_STATE_HASH`, experimental builds only):
         // the bit-identity gate of a change meant to be lossless, an FNV-1a
@@ -1868,6 +2008,19 @@ impl Simulation {
         )
     }
 
+    /// The ledger restarted at the present state, after a test placed the
+    /// bodies by hand between frames (`rest::Rest::settle`): an initial
+    /// condition, before any measured frame, so its energy change is not a
+    /// step's.
+    #[cfg(all(test, feature = "experimental"))]
+    pub(crate) fn rebase_total_lagrangian_ledger(&mut self) {
+        let mut state = self.total_lagrangian.take().expect("on the path");
+        let energy = self.total_lagrangian_energy(&state);
+        state.start_energy = energy + state.heat - state.active_work - state.external_work;
+        state.frame.balance = 0.0;
+        self.total_lagrangian = Some(state);
+    }
+
     pub fn total_lagrangian_frame(&self) -> Option<TotalLagrangianFrame> {
         self.total_lagrangian.as_ref().map(|s| s.frame)
     }
@@ -1898,6 +2051,14 @@ fn flown_energy_kept(
     budget: f64,
 ) -> bool {
     let residual = solids_energy(state, gravity) + heat.iter().sum::<f64>() - before;
+    // The count of answer 204's comparison: the derived first-order bound,
+    // `2 rho tol sqrt(E E0) + (rho tol)^2 E0` with `rho tol sqrt(E0) =
+    // sqrt(budget)`, beside the committed one.
+    #[cfg(all(test, feature = "experimental"))]
+    crate::spacetime::total_lagrangian::hooks::add_modal_budget(
+        residual.abs() <= budget,
+        residual.abs() <= 2.0 * budget.sqrt() * before.abs().sqrt() + budget,
+    );
     residual.abs() <= budget
 }
 

@@ -105,6 +105,7 @@ fn stretched_bar(tolerance: f64) -> BarRun {
     };
     sim.kick_total_lagrangian_each(&kicks);
     let (mut allowed, mut fracture, mut steps) = (0.0, 0.0, 0);
+    let mut counts = super::frame::LeverCounts::start();
     let (mut frame_fracture, mut gap) = (Vec::new(), None);
     let (mut frame_kinetic, mut frame_rejected) = (Vec::new(), Vec::new());
     let mut first_zones: Vec<(f64, f64)> = Vec::new();
@@ -114,6 +115,7 @@ fn stretched_bar(tolerance: f64) -> BarRun {
         allowed += f.ledger_allowance();
         fracture += f.fracture_work;
         frame_fracture.push(f.fracture_work);
+        counts.add(&f);
         frame_kinetic.push(f.parts[0]);
         frame_rejected.push(f.rejected);
         if frame == 1 {
@@ -176,6 +178,7 @@ fn stretched_bar(tolerance: f64) -> BarRun {
         }
     }
     let f = sim.total_lagrangian_frame().expect("on the path");
+    println!("{}", counts.line("stretched bar", &f));
     let state = sim.total_lagrangian.as_ref().expect("on the path");
     let broken = state.solids[..state.particles]
         .iter()

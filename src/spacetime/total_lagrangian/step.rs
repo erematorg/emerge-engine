@@ -1264,6 +1264,8 @@ pub(crate) fn contact_step(
             }
         }
         most = most.max(contacts.len());
+        #[cfg(all(test, feature = "experimental"))]
+        hooks::add_pass_newton(passes > 0, solution.report.newton);
         passes += 1;
         // A Newton step on the multipliers is kept only if the solve it
         // led to converged: otherwise its multipliers are replaced by those

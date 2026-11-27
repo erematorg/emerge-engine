@@ -22,6 +22,14 @@ fn soil_slab(refine: usize) -> Simulation {
         .with_subframe_handoff()
         .with_rest_dissipation(),
     );
+    // `EMERGE_PROBE_FORECAST`: the demo's configuration, a contact closing
+    // within its step held from the step's start (`forecast_activation`).
+    if std::env::var_os("EMERGE_PROBE_FORECAST").is_some()
+        && let Some(path) = config.total_lagrangian.as_mut()
+    {
+        path.settings.forecast_activation = true;
+        println!("knob active: forecast_activation");
+    }
     let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
     material.relaxation = Some(record.spectrum);
     let mut sim = Simulation::empty(config);
@@ -126,6 +134,8 @@ fn probe_impact_anatomy() {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(110);
+    let mut counts = super::frame::LeverCounts::start();
+    let mut allowed = 0.0f64;
     for n in 0..=last {
         let recorded = n <= 5 || (92..=110).contains(&n);
         hooks::set_anatomy(recorded);
@@ -157,6 +167,24 @@ fn probe_impact_anatomy() {
         let tries = hooks::take_anatomy();
         hooks::set_anatomy(false);
         let f = sim.total_lagrangian_frame().expect("on the path");
+        counts.add(&f);
+        allowed += f.ledger_allowance();
+        if std::env::var_os("EMERGE_PROBE_LEDGER_FRAMES").is_some() {
+            println!(
+                "ledger frame {n}: balance {:+.6e} allowed so far {:.6e} | this frame residual_work {:.3e} contact_work_bound {:.3e} modal_energy_bound {:.3e} push_round_off {:.3e} rest_entry_loss {:+.3e} modal {} modal_rest {} steps {} rejected {}",
+                f.balance,
+                allowed,
+                f.residual_work,
+                f.contact_work_bound,
+                f.modal_energy_bound,
+                f.push_round_off,
+                f.rest_entry_loss,
+                f.modal,
+                f.modal_rest,
+                f.steps,
+                f.rejected
+            );
+        }
         if (92..=110).contains(&n) {
             impact_tries += f.steps + f.rejected;
             (responses_all, responses_kept, impact_wall) = (
@@ -245,6 +273,7 @@ fn probe_impact_anatomy() {
             );
         }
         if n == last {
+            println!("{}", counts.line("impact", &f));
             let (gap, compared) = hooks::take_collapse();
             if compared > 0 {
                 println!(

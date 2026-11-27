@@ -157,6 +157,7 @@ fn settled_on(
     }
     state.flight = None;
     sim.total_lagrangian = Some(state);
+    sim.rebase_total_lagrangian_ledger();
     Ok(sim)
 }
 

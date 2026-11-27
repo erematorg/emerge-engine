@@ -858,6 +858,12 @@ fn probe_coulomb_slide_travel_and_heat() {
         const CELL_M: f32 = 0.01;
         let mut config = SimConfig::earth(40, CELL_M, 1.0 / 60.0);
         config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-1));
+        // `EMERGE_PROBE_FORECAST`: the demo's configuration.
+        if std::env::var_os("EMERGE_PROBE_FORECAST").is_some()
+            && let Some(path) = config.total_lagrangian.as_mut()
+        {
+            path.settings.forecast_activation = true;
+        }
         let props = ElasticProps::ILLUSTRATIVE;
         let mut sim = Simulation::empty(config);
         let id = sim
@@ -896,9 +902,11 @@ fn probe_coulomb_slide_travel_and_heat() {
         let start = centre(&sim);
         let count = sim.particles().len() as f64;
         let (mut allowed, mut worst) = (0.0f64, 0.0f64);
+        let mut counts = super::frame::LeverCounts::start();
         for _ in 0..30 {
             sim.step();
             let frame = sim.total_lagrangian_frame().expect("the path is on");
+            counts.add(&frame);
             allowed += frame.residual_work + frame.contact_work_bound;
             let round_off = count
                 * f64::EPSILON
@@ -908,6 +916,7 @@ fn probe_coulomb_slide_travel_and_heat() {
             worst = worst.max(frame.balance.abs() / (allowed + round_off));
         }
         let frame = sim.total_lagrangian_frame().expect("the path is on");
+        println!("{}", counts.line("coulomb slide", &frame));
         let travel = centre(&sim) - start;
         // In metres: the grid's speed and gravity, as the tests' own heat check.
         let stopping = f64::from(speed) * f64::from(speed)

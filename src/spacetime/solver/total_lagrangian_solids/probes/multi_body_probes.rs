@@ -674,12 +674,14 @@ fn probe_block_on_soil() {
     let _ = hooks::take_exact_factors();
     let mut allowed = 0.0f64;
     let mut total = 0.0f64;
+    let mut counts = super::frame::LeverCounts::start();
     for frame in 1..=frames() {
         let clock = std::time::Instant::now();
         sim.step();
         let wall = clock.elapsed().as_secs_f64();
         total += wall;
         let f = sim.total_lagrangian_frame().expect("the path is on");
+        counts.add(&f);
         allowed += f.ledger_allowance();
         let (built, fallen) = hooks::take_exact_factors();
         println!(
@@ -693,6 +695,13 @@ fn probe_block_on_soil() {
         );
     }
     println!("soil total: {total:.2} s over {} frames", frames());
+    println!(
+        "{}",
+        counts.line(
+            "soil",
+            &sim.total_lagrangian_frame().expect("the path is on")
+        )
+    );
     // The end state at full precision: the identity check of a bit-identical
     // lever on a body landing on deformable ground.
     let f = sim.total_lagrangian_frame().expect("the path is on");

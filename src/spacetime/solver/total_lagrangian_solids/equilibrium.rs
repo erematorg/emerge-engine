@@ -245,6 +245,9 @@ impl Simulation {
         state.last_held = super::rest::held_keys(&state);
         // The ledger from the equilibrium.
         state.start_energy = self.total_lagrangian_energy(&state);
+        // The last frame's balance on the same books, so the next frame's
+        // change reads against the settled state, not the state before it.
+        state.frame.balance = state.heat - state.active_work - state.external_work;
         let kinetic_and_stored: f64 = (0..n)
             .map(|p| {
                 0.5 * state.mass[p] * state.v[p].length_squared()

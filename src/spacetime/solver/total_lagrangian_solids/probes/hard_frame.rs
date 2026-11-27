@@ -262,6 +262,7 @@ fn settled_rest() {
         };
         rest.settle(kick, &mut state);
         sim.total_lagrangian = Some(state);
+        sim.rebase_total_lagrangian_ledger();
         if let Some(path) = sim.config.total_lagrangian.as_mut() {
             path.tolerance = tolerance;
         }

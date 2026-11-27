@@ -215,6 +215,12 @@ fn equal_bars(tolerance: f64) -> (Simulation, Vec<bool>, f32) {
     let cell = 0.01;
     let mut config = SimConfig::earth(80, cell, 1.0 / 60.0);
     config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
+    // `EMERGE_PROBE_FORECAST`: the demo's configuration (`forecast_activation`).
+    if std::env::var_os("EMERGE_PROBE_FORECAST").is_some()
+        && let Some(path) = config.total_lagrangian.as_mut()
+    {
+        path.settings.forecast_activation = true;
+    }
     let mut sim = Simulation::empty(config);
     let props = ElasticProps::ILLUSTRATIVE;
     let id = sim
@@ -426,4 +432,35 @@ fn probe_contact_layer_mass_share() {
             bottom.len()
         );
     }
+}
+
+/// The equal bars against their exact answer (two identical elastic bars,
+/// the striker stops and the struck one leaves at the striker's speed:
+/// striker 0 and struck 1 of `V` after the impact), at
+/// `EMERGE_BARS_TOLERANCE`, 30 frames: the errors of both velocities and
+/// the work counts, for a lever's comparison against the base at several
+/// tolerances.
+#[test]
+#[ignore = "diagnostic probe: run with --ignored --nocapture"]
+fn probe_equal_bars_exact() {
+    let tolerance = bars_tolerance();
+    let (mut sim, striker, speed) = equal_bars(tolerance);
+    let mut counts = super::frame::LeverCounts::start();
+    for _ in 0..30 {
+        sim.step();
+        counts.add(&sim.total_lagrangian_frame().expect("on the path"));
+    }
+    let struck: Vec<bool> = striker.iter().map(|&s| !s).collect();
+    let (vs, vt) = (
+        striker_velocity(&sim, &striker) / f64::from(speed),
+        striker_velocity(&sim, &struck) / f64::from(speed),
+    );
+    let f = sim.total_lagrangian_frame().expect("on the path");
+    println!(
+        "equal bars exact at {tolerance:e}: striker {vs:+.6e} of V (exact 0), struck {vt:.9e} of V (exact 1), errors {:.3e} {:.3e}, balance {:+.3e}",
+        vs.abs(),
+        (vt - 1.0).abs(),
+        f.balance
+    );
+    println!("{}", counts.line("equal bars", &f));
 }
