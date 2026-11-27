@@ -276,6 +276,11 @@ path = "examples/cpu/tl_window_soil.rs"
 required-features = ["render"]
 
 [[example]]
+name = "tl_window_fracture"
+path = "examples/cpu/tl_window_fracture.rs"
+required-features = ["render"]
+
+[[example]]
 name = "viscoelastic_cost_probe"
 path = "examples/cpu/viscoelastic_cost_probe.rs"
 
