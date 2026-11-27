@@ -860,8 +860,10 @@ pub(crate) fn solve(
     // Each particle's `C_n = F_n^T F_n` and its branches' start parts
     // (`Elastic::step_start`), fixed while the step is solved: formed once
     // here, read by every evaluation and linearisation, the same values.
+    // Serial: on 128 particles a parallel map cost more than it saved
+    // (measured on the impact frames, as was a parallel admissibility test
+    // keeping `F_n+1` for the force, removed).
     let starts: Vec<(DMat2, Option<super::relaxation::BranchStart>)> = (0..n)
-        .into_par_iter()
         .map(|p| {
             let c0 = f_now[p].transpose() * f_now[p];
             let branches = if statics || v0[p] <= 0.0 {
@@ -901,10 +903,6 @@ pub(crate) fn solve(
     // The iterate and, per point, the first Piola stress, `F_n+1` and the law's stress.
     type Kept = Option<(Vec<f64>, Vec<(DMat2, DMat2, DMat2)>)>;
     let last_stresses: SharedCell<Kept> = SharedCell::new(None);
-    // The last admissibility test's iterate, bit for bit, with each point's
-    // `F_n+1` there: a line search tests a trial, then evaluates its force,
-    // which reads these instead of forming the same `F_n+1` again.
-    let tested: SharedCell<Option<(Vec<f64>, Vec<DMat2>)>> = SharedCell::new(None);
     let evaluate_internal = |u: &[f64]| -> Vec<f64> {
         evaluations.set(evaluations.get() + 1);
         #[cfg(all(test, feature = "experimental"))]
@@ -961,15 +959,8 @@ pub(crate) fn solve(
         // expressions on the same inputs, the same sums, so the force is
         // bitwise the serial one (one chunk
         // holds 64 points, so a small body's law ran on one thread).
-        let tested = tested.borrow();
-        let tested_f = tested
-            .as_ref()
-            .filter(|(at, _)| {
-                at.len() == u.len() && at.iter().zip(u).all(|(a, b)| a.to_bits() == b.to_bits())
-            })
-            .map(|(_, fs)| fs.as_slice());
         let first_at = |p: usize| -> (DMat2, DMat2, DMat2) {
-            let f1 = tested_f.map_or_else(|| deformation_at(u, p), |fs| fs[p]);
+            let f1 = deformation_at(u, p);
             let f0 = f_now[p];
             let (c0, c1) = (starts[p].0, f1.transpose() * f1);
             // The law's step stress and the Kelvin-Voigt dashpot's in
@@ -1450,13 +1441,9 @@ pub(crate) fn solve(
     #[cfg(not(all(test, feature = "experimental")))]
     let through_axis = |_: &[f64], _: usize| false;
     let admissible = |u: &[f64]| {
-        let fs: Vec<DMat2> = (0..n)
-            .into_par_iter()
-            .map(|p| deformation_at(u, p))
-            .collect();
-        let ok = (0..n).all(|p| v0[p] <= 0.0 || (fs[p].determinant() > 0.0 && !through_axis(u, p)));
-        *tested.borrow_mut() = Some((u.to_vec(), fs));
-        ok
+        (0..n).all(|p| {
+            v0[p] <= 0.0 || (deformation_at(u, p).determinant() > 0.0 && !through_axis(u, p))
+        })
     };
     let mut u: Vec<f64> = (0..grid.len)
         .map(|k| if grid.active[k] { dt * v_n[k] } else { 0.0 })
