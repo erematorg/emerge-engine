@@ -693,4 +693,18 @@ fn probe_block_on_soil() {
         );
     }
     println!("soil total: {total:.2} s over {} frames", frames());
+    // The end state at full precision: the identity check of a bit-identical
+    // lever on a body landing on deformable ground.
+    let f = sim.total_lagrangian_frame().expect("the path is on");
+    let p = sim.particles();
+    let mut hash = 0xcbf2_9ce4_8422_2325u64;
+    for (x, v) in p.x.iter().zip(&p.v) {
+        for value in [x.x, x.y, v.x, v.y] {
+            hash = (hash ^ u64::from(value.to_bits())).wrapping_mul(0x0100_0000_01b3);
+        }
+    }
+    println!(
+        "bits: soil heat {:?} balance {:?} state {hash:016x}",
+        f.heat, f.balance
+    );
 }

@@ -794,6 +794,26 @@ impl Elastic {
     /// the relaxation branches' (`Relaxation::step_stress`). The one
     /// definition the internal force and its derivative use.
     pub(crate) fn step_stress(&self, c0: DMat2, c1: DMat2, dt: f64) -> DMat2 {
+        self.step_stress_from(c0, c1, dt, None)
+    }
+
+    /// What this solid's step from `C_n` over `dt` starts from, fixed while
+    /// the step is solved: its relaxation branches' (`Relaxation::start`);
+    /// none without branches.
+    pub(crate) fn step_start(&self, c0: DMat2, dt: f64) -> Option<super::relaxation::BranchStart> {
+        self.is_relaxing()
+            .then(|| self.relaxation.start(c0, dt, self.lame()))
+    }
+
+    /// `step_stress` from its start parts (`step_start` at the same `C_n` and
+    /// `dt`), formed in place when `None`: the same values either way.
+    pub(crate) fn step_stress_from(
+        &self,
+        c0: DMat2,
+        c1: DMat2,
+        dt: f64,
+        start: Option<&super::relaxation::BranchStart>,
+    ) -> DMat2 {
         let mut s = self.algorithmic_stress_over(c0, c1, dt);
         // With damage: `omega_bar S_dg[W+] + S_dg[W-] = omega_bar S_dg[W] +
         // (1 - omega_bar) S_dg[W-]` (the parts' increments sum to the law's).
@@ -806,7 +826,12 @@ impl Elastic {
             s += self.viscous_stress_over(c0, c1, dt);
         }
         if self.is_relaxing() {
-            s += self.relaxation.step_stress(c0, c1, dt, self.lame());
+            s += match start {
+                Some(start) => self
+                    .relaxation
+                    .step_stress_from(c0, c1, dt, self.lame(), start),
+                None => self.relaxation.step_stress(c0, c1, dt, self.lame()),
+            };
         }
         // The active fiber's, at the step's midpoint (`active_work_over`).
         if let Some(fiber) = self.active.filter(|a| a.activation != 0.0) {
@@ -843,12 +868,26 @@ impl Elastic {
     /// `step_stress_tangent` along each of `dcs`: `S(C_m)`, `S(C_{n+1})` and
     /// `dW` do not depend on the direction, so they are evaluated once. Each
     /// direction's value is the same expression on the same inputs as alone.
+    #[cfg(test)]
     pub(crate) fn step_stress_tangents<const N: usize>(
         &self,
         c0: DMat2,
         c1: DMat2,
         dt: f64,
         dcs: [DMat2; N],
+    ) -> [DMat2; N] {
+        self.step_stress_tangents_from(c0, c1, dt, dcs, None)
+    }
+
+    /// `step_stress_tangents` from the step's start parts (`step_start`),
+    /// formed in place when `None`: the same values either way.
+    pub(crate) fn step_stress_tangents_from<const N: usize>(
+        &self,
+        c0: DMat2,
+        c1: DMat2,
+        dt: f64,
+        dcs: [DMat2; N],
+        start: Option<&super::relaxation::BranchStart>,
     ) -> [DMat2; N] {
         #[cfg(all(test, feature = "experimental"))]
         if hooks::split() || hooks::trapezoid() {
@@ -965,9 +1004,17 @@ impl Elastic {
             }
         });
         if let (true, Some(at_mid)) = (derived_branches, &at_mid) {
+            let formed;
+            let start = match start {
+                Some(start) => start,
+                None => {
+                    formed = self.relaxation.start(c0, dt, self.lame());
+                    &formed
+                }
+            };
             let branches =
                 self.relaxation
-                    .step_stress_tangents(c0, c1, dt, self.lame(), dcs, at_mid);
+                    .step_stress_tangents(c0, c1, dt, self.lame(), dcs, (at_mid, start));
             for (o, b) in out.iter_mut().zip(branches) {
                 *o += b;
             }

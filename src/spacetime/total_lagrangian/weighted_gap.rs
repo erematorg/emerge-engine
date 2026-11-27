@@ -213,7 +213,7 @@ pub(crate) fn reaching_conditions(
     (x, v, dt): (&[DVec2], &[DVec2], f64),
     planes: &[Plane],
     own: &mut Vec<Plane>,
-    reaches: Reaches<'_>,
+    (reaches, with_bodies): (Reaches<'_>, bool),
 ) -> Vec<Contact> {
     // With the walls held at the step's end (`end_gap_refund`), every wall
     // condition is a candidate, against the wall itself.
@@ -224,6 +224,12 @@ pub(crate) fn reaching_conditions(
     let mut found = Vec::new();
     let mut function = 0usize;
     for (o, (trace, outline)) in traces.iter().zip(outlines).enumerate() {
+        // Each outline point's facing segment on each other body, searched
+        // once: a point belongs to several multiplier functions, and the
+        // search reads only the positions and velocities.
+        type Facing = Option<(ContactPoint, f64, f64)>;
+        let mut searched: std::collections::HashMap<(usize, usize), Facing> =
+            std::collections::HashMap::new();
         for members in &trace.functions {
             for (index, plane) in planes.iter().enumerate() {
                 let mut inward = DVec2::ZERO;
@@ -276,76 +282,19 @@ pub(crate) fn reaching_conditions(
                     tangential: 0.0,
                 });
             }
-            for (other, master) in outlines.iter().enumerate().skip(o + 1) {
+            // Body-body conditions only where the caller reads them.
+            let others = if with_bodies { outlines.len() } else { 0 };
+            for (other, master) in outlines.iter().enumerate().take(others).skip(o + 1) {
                 if master.len() < 2 {
                     continue;
                 }
                 let mut facing: Vec<(ContactPoint, f64, f64, f64)> = Vec::new();
                 for &(r, w) in members {
-                    let p = outline[r];
-                    let (normal, nodal) = outward(grid, x, outline, r);
-                    // A point penetrates only inside the other body
-                    // (Laursen and Chawla 1997, eq. (1)), tested on its
-                    // outline polygon.
-                    let penetrating = inside(x, master, x[p]);
-                    // The master's segment through which the point's normal
-                    // line enters it: ahead of the point and nearest when the
-                    // point is outside (a positive gap), behind it and nearest
-                    // when inside (the way it came in, a negative gap). A line
-                    // that meets the other body only behind an outside point,
-                    // through the point's own body, has no facing segment.
-                    let mut best: Option<(f64, (usize, usize), f64)> = None;
-                    for k in 0..master.len() {
-                        let (first, second) = (master[k], master[(k + 1) % master.len()]);
-                        let side = x[second] - x[first];
-                        let length = side.length();
-                        if length <= f64::MIN_POSITIVE {
-                            continue;
-                        }
-                        let denominator = normal.perp_dot(side);
-                        if denominator.abs() <= f64::MIN_POSITIVE {
-                            continue;
-                        }
-                        let xi = normal.perp_dot(x[p] - x[first]) / denominator;
-                        if !(0.0..=1.0).contains(&xi) {
-                            continue;
-                        }
-                        // The master runs counter-clockwise, its outward
-                        // normal on the right of `side`: the line enters the
-                        // body across this segment exactly when it points
-                        // against that normal (no angle chosen).
-                        if normal.dot(DVec2::new(side.y, -side.x)) >= 0.0 {
-                            continue;
-                        }
-                        let hit = x[first] + xi * side;
-                        let signed = (hit - x[p]).dot(normal);
-                        if penetrating != (signed <= 0.0) {
-                            continue;
-                        }
-                        if best.is_some_and(|(s, _, _)| s.abs() <= signed.abs()) {
-                            continue;
-                        }
-                        // An outside point whose way to the segment crosses
-                        // its own body does not face it (self-shadowing).
-                        if !penetrating && crosses_own_outline(x, outline, r, hit) {
-                            continue;
-                        }
-                        let closing = ((1.0 - xi) * v[first] + xi * v[second] - v[p]).dot(normal);
-                        best = Some((signed, (first, second), closing));
-                    }
-                    if let Some((signed, ends, closing)) = best {
-                        facing.push((
-                            ContactPoint {
-                                particle: p,
-                                plane: usize::MAX,
-                                partner: None,
-                                segment: Some(ends),
-                                nodal: Some(nodal),
-                            },
-                            w,
-                            signed,
-                            closing,
-                        ));
+                    if let Some((point, signed, closing)) = *searched
+                        .entry((r, other))
+                        .or_insert_with(|| facing_segment(grid, (x, v), (outline, r), master))
+                    {
+                        facing.push((point, w, signed, closing));
                     }
                 }
                 let total: f64 = facing.iter().map(|f| f.1).sum();
@@ -368,6 +317,81 @@ pub(crate) fn reaching_conditions(
         }
     }
     found
+}
+
+/// The facing segment of the outline point `r` (of `outline`) on the other
+/// body's outline `master`, with the signed gap and closing rate along the
+/// point's normal; none where no segment faces it (`reaching_conditions`).
+fn facing_segment(
+    grid: &Grid,
+    (x, v): (&[DVec2], &[DVec2]),
+    (outline, r): (&[usize], usize),
+    master: &[usize],
+) -> Option<(ContactPoint, f64, f64)> {
+    let p = outline[r];
+    let (normal, nodal) = outward(grid, x, outline, r);
+    // A point penetrates only inside the other body
+    // (Laursen and Chawla 1997, eq. (1)), tested on its
+    // outline polygon.
+    let penetrating = inside(x, master, x[p]);
+    // The master's segment through which the point's normal
+    // line enters it: ahead of the point and nearest when the
+    // point is outside (a positive gap), behind it and nearest
+    // when inside (the way it came in, a negative gap). A line
+    // that meets the other body only behind an outside point,
+    // through the point's own body, has no facing segment.
+    let mut best: Option<(f64, (usize, usize), f64)> = None;
+    for k in 0..master.len() {
+        let (first, second) = (master[k], master[(k + 1) % master.len()]);
+        let side = x[second] - x[first];
+        let length = side.length();
+        if length <= f64::MIN_POSITIVE {
+            continue;
+        }
+        let denominator = normal.perp_dot(side);
+        if denominator.abs() <= f64::MIN_POSITIVE {
+            continue;
+        }
+        let xi = normal.perp_dot(x[p] - x[first]) / denominator;
+        if !(0.0..=1.0).contains(&xi) {
+            continue;
+        }
+        // The master runs counter-clockwise, its outward
+        // normal on the right of `side`: the line enters the
+        // body across this segment exactly when it points
+        // against that normal (no angle chosen).
+        if normal.dot(DVec2::new(side.y, -side.x)) >= 0.0 {
+            continue;
+        }
+        let hit = x[first] + xi * side;
+        let signed = (hit - x[p]).dot(normal);
+        if penetrating != (signed <= 0.0) {
+            continue;
+        }
+        if best.is_some_and(|(s, _, _)| s.abs() <= signed.abs()) {
+            continue;
+        }
+        // An outside point whose way to the segment crosses
+        // its own body does not face it (self-shadowing).
+        if !penetrating && crosses_own_outline(x, outline, r, hit) {
+            continue;
+        }
+        let closing = ((1.0 - xi) * v[first] + xi * v[second] - v[p]).dot(normal);
+        best = Some((signed, (first, second), closing));
+    }
+    best.map(|(signed, ends, closing)| {
+        (
+            ContactPoint {
+                particle: p,
+                plane: usize::MAX,
+                partner: None,
+                segment: Some(ends),
+                nodal: Some(nodal),
+            },
+            signed,
+            closing,
+        )
+    })
 }
 
 /// Whether `q` lies inside the polygon through the outline points `polygon` (in order), by the crossing count of a

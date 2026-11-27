@@ -317,3 +317,47 @@ fn the_bar_fracture_converges_in_dt() {
         assert_eq!(run.unconverged, 0);
     }
 }
+
+/// A matter change under damage stops with a reported model gap: the
+/// field's nodes are those of the matter it was enabled on, and nothing
+/// carries them to the rebuilt grid yet (`controlled_step`'s guard).
+#[test]
+fn a_matter_change_under_damage_reports_a_model_gap() {
+    let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let dx = 0.01f32;
+    let mut config = SimConfig::earth(64, dx, 1.0 / 60.0);
+    config.gravity = Vec2::ZERO;
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+    let material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    let mut sim = Simulation::empty(config);
+    let id = sim.register_material(Box::new(material)).0;
+    let _bar = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(8, 2))
+            .at(Vec2::new(32.0, 32.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    sim.step();
+    let (lambda, mu) = sim.total_lagrangian.as_ref().expect("on the path").solids[0].lame();
+    let tensile = 2.0 * mu * 0.02;
+    let strength = Strength {
+        tensile,
+        hydrostatic: 1.5 * tensile,
+    };
+    let (gc, eps) = (75.0, 2.0 * f64::from(dx));
+    let w_ts = corotated_uniaxial_energy(tensile, lambda, mu).expect("below the peak stress");
+    sim.enable_total_lagrangian_damage(
+        (gc, strength),
+        (eps, kamarei_fitted_delta(strength, w_ts, gc, eps)),
+    )
+    .expect("the corotated bar takes damage");
+    sim.step();
+    let f = sim.total_lagrangian_frame().expect("on the path");
+    assert!(!f.model_gap, "no matter change, no gap");
+    sim.total_lagrangian.as_mut().expect("on the path").mass[0] *= 0.5;
+    sim.step();
+    let f = sim.total_lagrangian_frame().expect("on the path");
+    assert!(f.model_gap, "the matter changed under damage without a gap");
+}

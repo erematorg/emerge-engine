@@ -152,8 +152,12 @@ pub(crate) struct Nodes {
     pub(crate) face: Vec<usize>,
     /// The node of each face of the first lattice, `usize::MAX` for none.
     local: Vec<usize>,
-    /// `L`, row-major over the nodes.
-    pub(crate) laplacian: Vec<f64>,
+    /// `L` by rows, its stored entries only (compressed sparse rows): row
+    /// `i` is `laplacian[row_start[i]..row_start[i + 1]]`, each `(j, L_ij)`
+    /// in increasing `j`. An entry is stored where some point's reach joins
+    /// `i` and `j`, so its value may still be zero by cancellation.
+    row_start: Vec<usize>,
+    laplacian: Vec<(usize, f64)>,
     /// How many domains a knot line cuts (each piece integrated alone).
     pub(crate) straddling: usize,
     /// Per node, whether some particle's centre reaches it (`N_I(X_p) >
@@ -164,6 +168,29 @@ pub(crate) struct Nodes {
     /// volume, its component (`usize::MAX` without volume).
     pub(crate) component: Vec<usize>,
     pub(crate) particle_component: Vec<usize>,
+}
+
+impl Nodes {
+    /// Row `i` of `L`: its stored `(j, L_ij)`, in increasing `j`.
+    pub(crate) fn laplacian_row(&self, i: usize) -> &[(usize, f64)] {
+        &self.laplacian[self.row_start[i]..self.row_start[i + 1]]
+    }
+}
+
+/// Each particle's nodes with its weight and weight gradient there
+/// (`Nodes::weights`), formed once for a damage solve, during which the
+/// grid does not change, and read by every evaluation in it: the same
+/// values as forming them again.
+pub(crate) struct Reach(Vec<Vec<(usize, f64, DVec2)>>);
+
+impl Reach {
+    pub(crate) fn of(grid: &Grid, nodes: &Nodes, particles: usize) -> Self {
+        Self((0..particles).map(|p| nodes.weights(grid, p)).collect())
+    }
+
+    fn at(&self, p: usize) -> &[(usize, f64, DVec2)] {
+        &self.0[p]
+    }
 }
 
 /// The first lattice's faces a point `q` reaches with its weight and
@@ -269,7 +296,10 @@ impl Nodes {
                 }
             });
         }
-        let mut laplacian = vec![0.0; n * n];
+        // Each entry summed in the points' order, as a dense matrix's would
+        // be: the same values.
+        let mut rows: Vec<std::collections::BTreeMap<usize, f64>> =
+            vec![std::collections::BTreeMap::new(); n];
         for (q, w) in points.iter().flatten() {
             let reach: Vec<(usize, DVec2)> = point_weights(grid, *q)
                 .into_iter()
@@ -278,9 +308,16 @@ impl Nodes {
                 .collect();
             for &(i, gi) in &reach {
                 for &(j, gj) in &reach {
-                    laplacian[i * n + j] += w * gi.dot(gj);
+                    *rows[i].entry(j).or_insert(0.0) += w * gi.dot(gj);
                 }
             }
+        }
+        let mut row_start = Vec::with_capacity(n + 1);
+        let mut laplacian = Vec::new();
+        row_start.push(0);
+        for row in rows {
+            laplacian.extend(row);
+            row_start.push(laplacian.len());
         }
         // The components of the particle-node graph: each particle joins
         // every node its centre or a domain point reaches.
@@ -335,6 +372,7 @@ impl Nodes {
         Self {
             face,
             local,
+            row_start,
             laplacian,
             straddling,
             centred,
@@ -403,7 +441,7 @@ struct Change {
 
 impl Change {
     fn new(
-        (grid, nodes): (&Grid, &Nodes),
+        (reach, nodes): (&Reach, &Nodes),
         (volume, (a, c)): (&[f64], (&[f64], &[f64])),
         (d, s): (&[f64], &[f64]),
         crack: Crack,
@@ -412,7 +450,7 @@ impl Change {
         let parts: Vec<(f64, f64, f64, f64)> = (0..volume.len())
             .filter(|&p| volume[p] > 0.0)
             .map(|p| {
-                let weights = nodes.weights(grid, p);
+                let weights = reach.at(p);
                 let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
                 let along: f64 = weights.iter().map(|&(k, w, _)| w * s[k]).sum();
                 let z = 1.0 - x;
@@ -429,8 +467,7 @@ impl Change {
         let (mut sld, mut sls, mut size_sld, mut size_sls) = (0.0, 0.0, 0.0, 0.0);
         let mut nonzero = 0usize;
         for i in 0..n {
-            for j in 0..n {
-                let l = nodes.laplacian[i * n + j];
+            for &(j, l) in nodes.laplacian_row(i) {
                 if l != 0.0 {
                     nonzero += 1;
                     sld += l * s[i] * d[j];
@@ -475,11 +512,16 @@ impl Change {
     }
 }
 
-/// `L d`.
+/// `L d`, from the stored entries in increasing `j`: each row the dense
+/// sum's value (the entries left out add `+0`, which changes no sum).
 fn laplacian_times(nodes: &Nodes, d: &[f64]) -> Vec<f64> {
-    let n = nodes.len();
-    (0..n)
-        .map(|i| (0..n).map(|j| nodes.laplacian[i * n + j] * d[j]).sum())
+    (0..nodes.len())
+        .map(|i| {
+            nodes
+                .laplacian_row(i)
+                .iter()
+                .fold(0.0, |sum, &(j, l)| sum + l * d[j])
+        })
         .collect()
 }
 
@@ -527,7 +569,7 @@ pub(crate) fn surface_functional(
 /// `E_f`'s gradient in the nodal coefficients, `g_I = sum_p V_p h_p'(d_p)
 /// N_pI + 2 b eps^2 (L d)_I`, `h_p'(x) = -2 (1 - x) a_p + (1 - x)^2 c_p + b`.
 pub(crate) fn fracture_gradient(
-    (grid, nodes): (&Grid, &Nodes),
+    (reach, nodes): (&Reach, &Nodes),
     (volume, (a, c)): (&[f64], (&[f64], &[f64])),
     d: &[f64],
     crack: Crack,
@@ -539,11 +581,11 @@ pub(crate) fn fracture_gradient(
         .map(|v| spread * v)
         .collect();
     for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
-        let weights = nodes.weights(grid, p);
+        let weights = reach.at(p);
         let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
         let z = 1.0 - x;
         let slope = volume[p] * (-2.0 * z * a[p] + z * z * c[p] + b);
-        for (k, w, _) in weights {
+        for &(k, w, _) in weights {
             g[k] += slope * w;
         }
     }
@@ -556,7 +598,7 @@ pub(crate) fn fracture_gradient(
 /// the round-off of a sum of `m` terms is at most `(m - 1) eps` times their
 /// sizes (near a nucleation threshold the terms cancel to far below them).
 fn gradient_sizes(
-    (grid, nodes): (&Grid, &Nodes),
+    (reach, nodes): (&Reach, &Nodes),
     (volume, (a, c)): (&[f64], (&[f64], &[f64])),
     d: &[f64],
     crack: Crack,
@@ -567,24 +609,27 @@ fn gradient_sizes(
     let mut size: Vec<f64> = (0..n)
         .map(|i| {
             spread
-                * (0..n)
-                    .map(|j| (nodes.laplacian[i * n + j] * d[j]).abs())
-                    .sum::<f64>()
+                * nodes
+                    .laplacian_row(i)
+                    .iter()
+                    .fold(0.0, |sum, &(j, l)| sum + (l * d[j]).abs())
         })
         .collect();
     let mut count: Vec<f64> = (0..n)
         .map(|i| {
-            (0..n)
-                .filter(|&j| nodes.laplacian[i * n + j] != 0.0)
+            nodes
+                .laplacian_row(i)
+                .iter()
+                .filter(|&&(_, l)| l != 0.0)
                 .count() as f64
         })
         .collect();
     for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
-        let weights = nodes.weights(grid, p);
+        let weights = reach.at(p);
         let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
         let z = 1.0 - x;
         let term = volume[p] * (2.0 * z * a[p].abs() + z * z * c[p].abs() + b);
-        for (k, w, _) in weights {
+        for &(k, w, _) in weights {
             size[k] += term * w;
             count[k] += 1.0;
         }
@@ -643,6 +688,7 @@ pub(crate) fn step_damage(
     if (0..volume.len()).any(|p| volume[p] > 0.0 && !(a[p].is_finite() && c[p].is_finite())) {
         return Err(Refused::NonFiniteDrive);
     }
+    let reach = Reach::of(grid, nodes, volume.len());
     let all = nodes.len();
     let free: Vec<usize> = (0..all).filter(|&i| d0[i] < 1.0).collect();
     let m = free.len();
@@ -669,8 +715,8 @@ pub(crate) fn step_damage(
     // gradient size, and whether an upper bound holds with a multiplier
     // (`-g`) beyond its round-off.
     let finish = |end: Vec<f64>, (iterations, subproblem_iterations, zero_steps, unresolved)| {
-        let g_end = fracture_gradient((grid, nodes), (volume, (a, c)), &end, crack);
-        let (size, count) = gradient_sizes((grid, nodes), (volume, (a, c)), &end, crack);
+        let g_end = fracture_gradient((&reach, nodes), (volume, (a, c)), &end, crack);
+        let (size, count) = gradient_sizes((&reach, nodes), (volume, (a, c)), &end, crack);
         // Over each node's gradient round-off, `(m - 1) eps` times its terms'
         // sizes: at most 1 is a Kuhn-Tucker point to round-off.
         let kkt = free
@@ -695,8 +741,8 @@ pub(crate) fn step_damage(
     };
     let mut d = d0.to_vec();
     for iteration in 0..cap {
-        let g = fracture_gradient((grid, nodes), (volume, (a, c)), &d, crack);
-        let (g_size, g_count) = gradient_sizes((grid, nodes), (volume, (a, c)), &d, crack);
+        let g = fracture_gradient((&reach, nodes), (volume, (a, c)), &d, crack);
+        let (g_size, g_count) = gradient_sizes((&reach, nodes), (volume, (a, c)), &d, crack);
         // Converged when every node meets its Kuhn-Tucker condition to its
         // gradient's round-off, `(m - 1) eps` times its terms' sizes: a free
         // node's gradient, a bound node's wrong-signed one (a first-order
@@ -715,7 +761,7 @@ pub(crate) fn step_damage(
         let mut h = vec![0.0; m * m];
         let mut curved = vec![false; components];
         for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
-            let weights = nodes.weights(grid, p);
+            let weights = reach.at(p);
             let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
             let exact = 2.0 * a[p] - 2.0 * (1.0 - x) * c[p];
             let curvature = if exact > 0.0 { exact } else { 2.0 * a[p] };
@@ -724,11 +770,11 @@ pub(crate) fn step_damage(
             }
             curved[nodes.particle_component[p]] = true;
             let point = volume[p] * curvature;
-            for &(i, wi, _) in &weights {
+            for &(i, wi, _) in weights {
                 if unknown[i] == usize::MAX {
                     continue;
                 }
-                for &(j, wj, _) in &weights {
+                for &(j, wj, _) in weights {
                     if unknown[j] != usize::MAX {
                         h[unknown[i] * m + unknown[j]] += point * wi * wj;
                     }
@@ -736,8 +782,10 @@ pub(crate) fn step_damage(
             }
         }
         for (k, &i) in free.iter().enumerate() {
-            for (l, &j) in free.iter().enumerate() {
-                h[k * m + l] += spread * nodes.laplacian[i * all + j];
+            for &(j, l) in nodes.laplacian_row(i) {
+                if unknown[j] != usize::MAX {
+                    h[k * m + unknown[j]] += spread * l;
+                }
             }
         }
         let working: Vec<Bound> = free
@@ -826,7 +874,7 @@ pub(crate) fn step_damage(
         // is reported (`Damaged::kkt`).
         let slope: f64 = free.iter().map(|&i| g[i] * (target[i] - d[i])).sum();
         let step: Vec<f64> = target.iter().zip(&d).map(|(y, x)| y - x).collect();
-        let change = Change::new((grid, nodes), (volume, (a, c)), (&d, &step), crack);
+        let change = Change::new((&reach, nodes), (volume, (a, c)), (&d, &step), crack);
         if moved <= step_tolerance || -slope <= change.round_off(1.0) {
             return Ok(finish(
                 target,
@@ -976,7 +1024,8 @@ mod tests {
             .map(|i| 0.1 * (i as f64 * 1.3).cos())
             .collect();
         let f = |d: &[f64]| fracture_functional((&grid, &nodes), (&volume, (&a, &c)), d, crack);
-        let change = Change::new((&grid, &nodes), (&volume, (&a, &c)), (&d, &s), crack);
+        let reach = Reach::of(&grid, &nodes, volume.len());
+        let change = Change::new((&reach, &nodes), (&volume, (&a, &c)), (&d, &s), crack);
         for t in [1.0, 0.5, 0.125] {
             let moved: Vec<f64> = d.iter().zip(&s).map(|(x, y)| x + t * y).collect();
             let difference = f(&moved) - f(&d);
@@ -1004,7 +1053,8 @@ mod tests {
         let d: Vec<f64> = (0..nodes.len())
             .map(|i| 0.3 + 0.2 * (i as f64 * 0.7).sin())
             .collect();
-        let g = fracture_gradient((&grid, &nodes), (&volume, (&a, &c)), &d, crack);
+        let reach = Reach::of(&grid, &nodes, volume.len());
+        let g = fracture_gradient((&reach, &nodes), (&volume, (&a, &c)), &d, crack);
         let f = |d: &[f64]| fracture_functional((&grid, &nodes), (&volume, (&a, &c)), d, crack);
         let step = 1e-6;
         let size = g.iter().fold(0.0f64, |m, v| m.max(v.abs()));

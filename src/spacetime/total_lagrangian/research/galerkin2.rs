@@ -176,7 +176,7 @@ pub(crate) fn step_total_lagrangian_eg2(
     }
     let mass_factor = factors
         .mass
-        .get_or_insert_with(|| grid.mass_band(mass, eps));
+        .get_or_insert_with(|| std::sync::Arc::new(grid.mass_band(mass, eps)));
     let v_n = preconditioned_cg(
         &|y: &[f64]| grid.mass_times(y, mass, eps),
         &rhs,

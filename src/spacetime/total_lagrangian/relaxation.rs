@@ -284,8 +284,44 @@ impl Relaxation {
             .fold(DMat2::ZERO, |sum, s| sum + s)
     }
 
+    /// What the branches' step from `C_n` over `dt` starts from, fixed while
+    /// a step is solved (`BranchStart`): each part's `S_P(C_n)` and each
+    /// branch's `(S_P(C_n) - mu_b E_n) phi1`, the same expressions as formed
+    /// in place.
+    pub(crate) fn start(&self, c0: DMat2, dt: f64, (lambda, mu): (f64, f64)) -> BranchStart {
+        let parts = [(0.0, mu), (lambda, 0.0)];
+        let on = |part: usize| {
+            self.branches[..self.count]
+                .iter()
+                .any(|b| b[part].is_some())
+        };
+        let s0 = [0, 1].map(|k| on(k).then(|| corotated_second_pk(c0, parts[k].0, parts[k].1)));
+        let mut held = [[DMat2::ZERO; 2]; MAX_MECHANISMS];
+        for (pair, out) in self.branches[..self.count].iter().zip(&mut held) {
+            for k in 0..2 {
+                if let (Some(b), Some(s0)) = (&pair[k], s0[k]) {
+                    out[k] = branch_held(b, s0, dt);
+                }
+            }
+        }
+        BranchStart { s0, held }
+    }
+
     /// The branches' step stress between `C_n` and `C_{n+1}` over `dt`.
     pub(crate) fn step_stress(&self, c0: DMat2, c1: DMat2, dt: f64, moduli: (f64, f64)) -> DMat2 {
+        self.step_stress_from(c0, c1, dt, moduli, &self.start(c0, dt, moduli))
+    }
+
+    /// `step_stress` from its start parts (`start`, at the same `C_n`, `dt`
+    /// and moduli).
+    pub(crate) fn step_stress_from(
+        &self,
+        c0: DMat2,
+        c1: DMat2,
+        dt: f64,
+        moduli: (f64, f64),
+        start: &BranchStart,
+    ) -> DMat2 {
         let dc = c1 - c0;
         let z = dc * 0.5;
         let norm2 = colon(z, z);
@@ -304,15 +340,18 @@ impl Relaxation {
                 .iter()
                 .any(|b| b[part].is_some())
         };
-        let part = |(l, m): (f64, f64)| {
+        let part = |k: usize, (l, m): (f64, f64)| {
             (
-                corotated_second_pk(c0, l, m),
+                start.s0[k].expect("formed for each part a branch is on"),
                 corotated_second_pk(c1, l, m),
                 corotated_second_pk_increment(c0, c1, l, m),
             )
         };
         let parts = [(0.0, mu), (lambda, 0.0)];
-        let formed = [on(0).then(|| part(parts[0])), on(1).then(|| part(parts[1]))];
+        let formed = [
+            on(0).then(|| part(0, parts[0])),
+            on(1).then(|| part(1, parts[1])),
+        ];
         #[cfg(all(test, feature = "experimental"))]
         if let Some(update) = branch_update::active() {
             return self.branches[..self.count]
@@ -335,12 +374,13 @@ impl Relaxation {
         // declared).
         let guarded = 4.0 * norm2 <= 1e-28;
         let mut sums: [Option<BranchSums>; 2] = [None, None];
-        for (b, k) in self.branches[..self.count]
+        for (b, k, i) in self.branches[..self.count]
             .iter()
-            .flat_map(|pair| (0..2).filter_map(move |k| pair[k].as_ref().map(|b| (b, k))))
+            .enumerate()
+            .flat_map(|(i, pair)| (0..2).filter_map(move |k| pair[k].as_ref().map(|b| (b, k, i))))
         {
             let (s0, s1, ds) = formed[k].expect("formed for each part a branch is on");
-            let one = branch_stress_sums(b, (s0, s1, ds), dt, guarded);
+            let one = branch_stress_sums(b, (s0, s1, ds), (dt, start.held[i][k]), guarded);
             sums[k] = Some(sums[k].map_or(one, |sum| sum.add(one)));
         }
         let mut out = DMat2::ZERO;
@@ -375,7 +415,7 @@ impl Relaxation {
         dt: f64,
         moduli: (f64, f64),
         dcs: [DMat2; N],
-        at_mid: &CorotatedAt,
+        (at_mid, start): (&CorotatedAt, &BranchStart),
     ) -> [DMat2; N] {
         let dc = c1 - c0;
         let z = dc * 0.5;
@@ -388,28 +428,29 @@ impl Relaxation {
         };
         let parts = [(0.0, mu), (lambda, 0.0)];
         let at_end = CorotatedAt::new(c1);
-        let formed = |(l, m): (f64, f64)| {
+        let formed = |k: usize, (l, m): (f64, f64)| {
             (
-                corotated_second_pk(c0, l, m),
+                start.s0[k].expect("formed for each part a branch is on"),
                 corotated_second_pk(c1, l, m),
                 corotated_second_pk_increment(c0, c1, l, m),
                 dcs.map(|a| at_end.tangent(a, l, m)),
             )
         };
         let formed = [
-            on(0).then(|| formed(parts[0])),
-            on(1).then(|| formed(parts[1])),
+            on(0).then(|| formed(0, parts[0])),
+            on(1).then(|| formed(1, parts[1])),
         ];
         // Each part's branches summed into `BranchSums`, then the part's
         // derivative formed once from the sums (`collapsed_step_stress_tangents`).
         let guarded = 4.0 * norm2 <= 1e-28;
         let mut sums: [Option<BranchSums>; 2] = [None, None];
-        for (b, k) in self.branches[..self.count]
+        for (b, k, i) in self.branches[..self.count]
             .iter()
-            .flat_map(|pair| (0..2).filter_map(move |k| pair[k].as_ref().map(|b| (b, k))))
+            .enumerate()
+            .flat_map(|(i, pair)| (0..2).filter_map(move |k| pair[k].as_ref().map(|b| (b, k, i))))
         {
             let (s0, s1, ds, _) = formed[k].expect("formed for each part a branch is on");
-            let one = branch_sums(b, (s0, s1, ds), dt, guarded);
+            let one = branch_sums(b, (s0, s1, ds), (dt, start.held[i][k]), guarded);
             sums[k] = Some(sums[k].map_or(one, |sum| sum.add(one)));
         }
         let mut out = [DMat2::ZERO; N];
@@ -748,19 +789,36 @@ impl BranchSums {
     }
 }
 
+/// A branch's part of `Q_bar` fixed by the step's start, `(S_P(C_n) - mu_b
+/// E_n) phi1` (`BranchStart`).
+fn branch_held(b: &BranchState, s0: DMat2, dt: f64) -> DMat2 {
+    let mu_b = b.branch.modulus;
+    let constants = step_constants(dt * mu_b / b.branch.viscosity);
+    (s0 - b.strain * mu_b) * constants.weights.0
+}
+
+/// What a particle's branches start a step from, fixed while it is solved
+/// (`Relaxation::start`): each part's `S_P(C_n)` (none where no branch is
+/// on it) and each branch's `(S_P(C_n) - mu_b E_n) phi1`.
+#[derive(Clone, Copy)]
+pub(crate) struct BranchStart {
+    s0: [Option<DMat2>; 2],
+    held: [[DMat2; 2]; MAX_MECHANISMS],
+}
+
 /// One branch's share of the step stress's sums (`Relaxation::step_stress`):
 /// `q = Q_bar / mu_b` and its `work`, `branch_step_stress`'s own expressions;
 /// below the quotient's guard `q` alone.
 fn branch_stress_sums(
     b: &BranchState,
     (s0, s1, ds): (DMat2, DMat2, DMat2),
-    dt: f64,
+    (dt, held): (f64, DMat2),
     guarded: bool,
 ) -> BranchSums {
     let mu_b = b.branch.modulus;
     let constants = step_constants(dt * mu_b / b.branch.viscosity);
-    let (phi1, phi2) = constants.weights;
-    let q_bar = (s0 - b.strain * mu_b) * phi1 + (s1 - s0) * phi2;
+    let (_, phi2) = constants.weights;
+    let q_bar = held + (s1 - s0) * phi2;
     let q = q_bar * mu_b.recip();
     let work = if guarded {
         0.0
@@ -783,14 +841,14 @@ fn branch_stress_sums(
 fn branch_sums(
     b: &BranchState,
     (s0, s1, ds): (DMat2, DMat2, DMat2),
-    dt: f64,
+    (dt, held): (f64, DMat2),
     guarded: bool,
 ) -> BranchSums {
     let mu_b = b.branch.modulus;
     let h = dt * mu_b / b.branch.viscosity;
     let constants = step_constants(h);
-    let (phi1, phi2) = constants.weights;
-    let q_bar = (s0 - b.strain * mu_b) * phi1 + (s1 - s0) * phi2;
+    let (_, phi2) = constants.weights;
+    let q_bar = held + (s1 - s0) * phi2;
     let (q, p) = (q_bar * mu_b.recip(), phi2 * mu_b.recip());
     if guarded {
         return BranchSums {
@@ -1323,7 +1381,14 @@ mod tangent_tests {
             for dt in [1e-3, 1e-5, 1e-7] {
                 let c1 = c0 + direction * step;
                 let at_mid = CorotatedAt::new(0.5 * (c0 + c1));
-                let derived = start.step_stress_tangents(c0, c1, dt, moduli, units, &at_mid);
+                let derived = start.step_stress_tangents(
+                    c0,
+                    c1,
+                    dt,
+                    moduli,
+                    units,
+                    (&at_mid, &start.start(c0, dt, moduli)),
+                );
                 for (a, t) in units.iter().zip(derived) {
                     let gap = [1e-6, 1e-7, 1e-8]
                         .iter()

@@ -147,7 +147,10 @@ pub(crate) fn gmres_reporting(
             return (x, iterations, Some(beta));
         }
         let mut basis: Vec<Vec<f64>> = vec![r.iter().map(|e| e / beta).collect()];
-        let mut hess = vec![vec![0.0; m]; m + 1];
+        // The Hessenberg matrix by columns, each grown as it is formed
+        // (column `col` holds rows `0..=col + 1`): only the columns a cycle
+        // uses are allocated.
+        let mut hess: Vec<Vec<f64>> = Vec::with_capacity(m);
         let (mut cs, mut sn) = (vec![0.0; m], vec![0.0; m]);
         let mut g = vec![0.0; m + 1];
         g[0] = beta;
@@ -161,29 +164,32 @@ pub(crate) fn gmres_reporting(
                     *value = 0.0;
                 }
             }
-            for (row, q) in basis.iter().enumerate() {
+            let mut h = Vec::with_capacity(col + 2);
+            for q in &basis {
                 let hval = dot(&w, q);
-                hess[row][col] = hval;
+                h.push(hval);
                 for k in 0..n {
                     w[k] -= hval * q[k];
                 }
             }
             let wn = dot(&w, &w).sqrt();
-            hess[col + 1][col] = wn;
+            h.push(wn);
             for row in 0..col {
-                let temp = cs[row] * hess[row][col] + sn[row] * hess[row + 1][col];
-                hess[row + 1][col] = -sn[row] * hess[row][col] + cs[row] * hess[row + 1][col];
-                hess[row][col] = temp;
+                let temp = cs[row] * h[row] + sn[row] * h[row + 1];
+                h[row + 1] = -sn[row] * h[row] + cs[row] * h[row + 1];
+                h[row] = temp;
             }
-            let denom = (hess[col][col].powi(2) + hess[col + 1][col].powi(2)).sqrt();
+            let denom = (h[col].powi(2) + h[col + 1].powi(2)).sqrt();
             if denom == 0.0 {
+                hess.push(h);
                 used = col;
                 break;
             }
-            cs[col] = hess[col][col] / denom;
-            sn[col] = hess[col + 1][col] / denom;
-            hess[col][col] = denom;
-            hess[col + 1][col] = 0.0;
+            cs[col] = h[col] / denom;
+            sn[col] = h[col + 1] / denom;
+            h[col] = denom;
+            h[col + 1] = 0.0;
+            hess.push(h);
             g[col + 1] = -sn[col] * g[col];
             g[col] *= cs[col];
             used = col + 1;
@@ -197,7 +203,7 @@ pub(crate) fn gmres_reporting(
         for row in (0..used).rev() {
             let mut sum = g[row];
             for c in row + 1..used {
-                sum -= hess[row][c] * y[c];
+                sum -= hess[c][row] * y[c];
             }
             y[row] = sum / hess[row][row];
         }

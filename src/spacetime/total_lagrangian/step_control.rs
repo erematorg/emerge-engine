@@ -829,6 +829,35 @@ pub fn controlled_step(
     (control, scale): (&StepControl, f64),
 ) -> ControlledStep {
     let Particles { x, v, f, mass, v0 } = particles;
+    // A correctness guard: the damage field's nodes are built on the grid of
+    // the matter it was enabled on, and a matter change rebuilds the grid
+    // (`refresh_matter`) but does not carry the field across (not built:
+    // the particles' `d_p` carried, the nodes refit, irreversibility held at
+    // the particles). The step stops with a reported model gap instead of
+    // reading the old nodes against the new grid.
+    if let Some(c) = cache.as_ref()
+        && c.damage.is_some()
+        && !c.holds_matter(mass, v0)
+    {
+        return ControlledStep {
+            timing: Timing::default(),
+            dt: 0.0,
+            kept: Vec::new(),
+            rejected: 0,
+            solves: 0,
+            error: 0.0,
+            contact: false,
+            next: *tau,
+            at_floor: false,
+            error_parts: (0.0, 0.0),
+            unconverged: 0,
+            stagnated: 0,
+            reaching: false,
+            model_gap: true,
+            #[cfg(all(test, feature = "experimental"))]
+            ledger_breaches: 0,
+        };
+    }
     // That estimator's points read the plane's stress, with no hoop.
     #[cfg(all(test, feature = "experimental"))]
     assert!(

@@ -214,7 +214,9 @@ pub(crate) struct Inputs<'a> {
 /// it.
 #[derive(Clone, Default)]
 pub(crate) struct Factors {
-    pub(crate) mass: Option<Band>,
+    /// Shared, not copied, by the tries that clone the factors (it is only
+    /// read once built).
+    pub(crate) mass: Option<std::sync::Arc<Band>>,
     /// What `mass` was factored from: `epsilon`'s bits and the particles'
     /// masses. A band is reused only while both are the same (`solve`), as
     /// `MassMatrix` guards itself: a run that changes `epsilon` between
@@ -735,8 +737,10 @@ pub(crate) fn solve(
         })
     };
     // The step's start parts, if a previous pass of this step computed
-    // them (`Factors::start`).
-    let reused: Option<StartParts> = factors.start.as_ref().and_then(Clone::clone);
+    // them (`Factors::start`), taken out for this pass and put back
+    // unchanged at its end (moved, not copied).
+    let collect_start = matches!(factors.start, Some(None));
+    let mut reused: Option<StartParts> = factors.start.as_mut().and_then(Option::take);
     let same = |kept: &(u64, Vec<f64>)| {
         kept.0 == eps.to_bits()
             && kept.1.len() == mass.len()
@@ -747,12 +751,12 @@ pub(crate) fn solve(
                 .all(|(a, b)| a.to_bits() == b.to_bits())
     };
     if factors.mass.is_none() || !same(&factors.mass_of) {
-        factors.mass = Some(grid.mass_band(mass, eps));
+        factors.mass = Some(std::sync::Arc::new(grid.mass_band(mass, eps)));
         factors.mass_of = (eps.to_bits(), mass.to_vec());
     }
     let factor = factors.mass.as_ref().expect("factored above");
-    let (v_n, rhs) = match &reused {
-        Some(kept) => (kept.v_n.clone(), kept.rhs.clone()),
+    let (v_n, rhs) = match &mut reused {
+        Some(kept) => (kept.v_n.clone(), std::mem::take(&mut kept.rhs)),
         None if statics => (vec![0.0; grid.len], vec![0.0; grid.len]),
         None => grid_velocity(grid, (mass, v), eps, factor),
     };
@@ -791,8 +795,8 @@ pub(crate) fn solve(
             (projection, largest(&projected))
         }
     };
-    let external: Vec<f64> = match &reused {
-        Some(kept) => kept.external.clone(),
+    let external: Vec<f64> = match &mut reused {
+        Some(kept) => std::mem::take(&mut kept.external),
         None => {
             let external = match body {
                 Some(body) => parallel_scatter(grid.len, n, |p, acc| {
@@ -853,6 +857,21 @@ pub(crate) fn solve(
         }
     };
     let f_now: &[DMat2] = f;
+    // Each particle's `C_n = F_n^T F_n` and its branches' start parts
+    // (`Elastic::step_start`), fixed while the step is solved: formed once
+    // here, read by every evaluation and linearisation, the same values.
+    let starts: Vec<(DMat2, Option<super::relaxation::BranchStart>)> = (0..n)
+        .into_par_iter()
+        .map(|p| {
+            let c0 = f_now[p].transpose() * f_now[p];
+            let branches = if statics || v0[p] <= 0.0 {
+                None
+            } else {
+                solids[p].step_start(c0, dt)
+            };
+            (c0, branches)
+        })
+        .collect();
     let deformation_at = |u: &[f64], p: usize| -> DMat2 {
         let (gu, gv) = (grid.gradient(u, p, 0), grid.gradient(u, p, 1));
         let grad = DMat2::from_cols(DVec2::new(gu.x, gv.x), DVec2::new(gu.y, gv.y));
@@ -882,6 +901,10 @@ pub(crate) fn solve(
     // The iterate and, per point, the first Piola stress, `F_n+1` and the law's stress.
     type Kept = Option<(Vec<f64>, Vec<(DMat2, DMat2, DMat2)>)>;
     let last_stresses: SharedCell<Kept> = SharedCell::new(None);
+    // The last admissibility test's iterate, bit for bit, with each point's
+    // `F_n+1` there: a line search tests a trial, then evaluates its force,
+    // which reads these instead of forming the same `F_n+1` again.
+    let tested: SharedCell<Option<(Vec<f64>, Vec<DMat2>)>> = SharedCell::new(None);
     let evaluate_internal = |u: &[f64]| -> Vec<f64> {
         evaluations.set(evaluations.get() + 1);
         #[cfg(all(test, feature = "experimental"))]
@@ -938,10 +961,17 @@ pub(crate) fn solve(
         // expressions on the same inputs, the same sums, so the force is
         // bitwise the serial one (one chunk
         // holds 64 points, so a small body's law ran on one thread).
+        let tested = tested.borrow();
+        let tested_f = tested
+            .as_ref()
+            .filter(|(at, _)| {
+                at.len() == u.len() && at.iter().zip(u).all(|(a, b)| a.to_bits() == b.to_bits())
+            })
+            .map(|(_, fs)| fs.as_slice());
         let first_at = |p: usize| -> (DMat2, DMat2, DMat2) {
-            let f1 = deformation_at(u, p);
+            let f1 = tested_f.map_or_else(|| deformation_at(u, p), |fs| fs[p]);
             let f0 = f_now[p];
-            let (c0, c1) = (f0.transpose() * f0, f1.transpose() * f1);
+            let (c0, c1) = (starts[p].0, f1.transpose() * f1);
             // The law's step stress and the Kelvin-Voigt dashpot's in
             // parallel, on the same `F_n+1/2` (`Elastic::step_stress`); at
             // rest, the law's own stress at the end state, through `F_1`.
@@ -952,7 +982,10 @@ pub(crate) fn solve(
                 (solids[p].static_stress(c1), f1)
             } else {
                 // The stress acts through `F_n+1/2`.
-                (solids[p].step_stress(c0, c1, dt), f0 * 0.5 + f1 * 0.5)
+                (
+                    solids[p].step_stress_from(c0, c1, dt, starts[p].1.as_ref()),
+                    f0 * 0.5 + f1 * 0.5,
+                )
             };
             let law_stress = s;
             #[cfg(all(test, feature = "experimental"))]
@@ -1015,14 +1048,16 @@ pub(crate) fn solve(
     // iterate matches bit for bit, filled by the first pass until its start
     // parts are kept. A probe that samples every evaluation turns it off,
     // and `EMERGE_PROBE_NO_START_FORCES` (test builds) for the identity check.
-    let kept_forces: SharedCell<Vec<KeptForce>> =
-        SharedCell::new(reused.as_ref().map_or_else(Vec::new, |kept| {
-            kept.forces
-                .iter()
-                .chain(&kept.previous_force)
-                .cloned()
-                .collect()
-        }));
+    let (forces_start, kept_force_count) = match &mut reused {
+        Some(kept) => {
+            let mut forces = std::mem::take(&mut kept.forces);
+            let count = forces.len();
+            forces.extend(kept.previous_force.take());
+            (forces, count)
+        }
+        None => (Vec::new(), 0),
+    };
+    let kept_forces: SharedCell<Vec<KeptForce>> = SharedCell::new(forces_start);
     // The last evaluated internal force with its iterate, kept with the
     // start parts for the next pass (`StartParts::previous_force`).
     let last_force: SharedCell<Option<(Vec<f64>, Vec<f64>)>> = SharedCell::new(None);
@@ -1415,9 +1450,13 @@ pub(crate) fn solve(
     #[cfg(not(all(test, feature = "experimental")))]
     let through_axis = |_: &[f64], _: usize| false;
     let admissible = |u: &[f64]| {
-        (0..n).all(|p| {
-            v0[p] <= 0.0 || (deformation_at(u, p).determinant() > 0.0 && !through_axis(u, p))
-        })
+        let fs: Vec<DMat2> = (0..n)
+            .into_par_iter()
+            .map(|p| deformation_at(u, p))
+            .collect();
+        let ok = (0..n).all(|p| v0[p] <= 0.0 || (fs[p].determinant() > 0.0 && !through_axis(u, p)));
+        *tested.borrow_mut() = Some((u.to_vec(), fs));
+        ok
     };
     let mut u: Vec<f64> = (0..grid.len)
         .map(|k| if grid.active[k] { dt * v_n[k] } else { 0.0 })
@@ -1481,10 +1520,12 @@ pub(crate) fn solve(
             )
         }
     };
-    if matches!(factors.start, Some(None)) {
+    if let Some(kept) = reused.as_mut() {
+        kept.rhs = rhs;
+    } else if collect_start {
         factors.start = Some(Some(StartParts {
             v_n: v_n.clone(),
-            rhs: rhs.clone(),
+            rhs,
             projection,
             external: external.clone(),
             inertial,
@@ -1566,9 +1607,7 @@ pub(crate) fn solve(
     #[cfg(not(all(test, feature = "experimental")))]
     let exact = true;
     let (linearise_clock, push_clock) = (Cell::new(0.0), Cell::new(0.0));
-    let kept_linear = reused
-        .as_ref()
-        .and_then(|kept| kept.previous_linear.clone());
+    let kept_linear = reused.as_mut().and_then(|kept| kept.previous_linear.take());
     let last_linear: SharedCell<Option<(Vec<f64>, Vec<Linearised>)>> = SharedCell::new(None);
     // Each particle's linearisation at `u`, once per Newton iterate; `None`
     // when the product is taken by differences.
@@ -1607,12 +1646,9 @@ pub(crate) fn solve(
                 if v0[p] <= 0.0 {
                     return Linearised::default();
                 }
-                let (f0, f1) = (
-                    f_now[p],
-                    kept.map_or_else(|| deformation_at(u, p), |k| k[p].1),
-                );
+                let f1 = kept.map_or_else(|| deformation_at(u, p), |k| k[p].1);
                 let law_stress = kept.map(|k| k[p].2);
-                let (c0, c1) = (f0.transpose() * f0, f1.transpose() * f1);
+                let (c0, c1) = (starts[p].0, f1.transpose() * f1);
                 #[cfg(all(test, feature = "experimental"))]
                 if let Some(hoop) = hoop {
                     let r = hoop.radii[p];
@@ -1642,8 +1678,10 @@ pub(crate) fn solve(
                 }
                 Linearised {
                     f1,
-                    s: law_stress.unwrap_or_else(|| solids[p].step_stress(c0, c1, dt)),
-                    ds: solids[p].step_stress_tangents(c0, c1, dt, unit),
+                    s: law_stress.unwrap_or_else(|| {
+                        solids[p].step_stress_from(c0, c1, dt, starts[p].1.as_ref())
+                    }),
+                    ds: solids[p].step_stress_tangents_from(c0, c1, dt, unit, starts[p].1.as_ref()),
                     #[cfg(all(test, feature = "experimental"))]
                     hoop: None,
                 }
@@ -3205,6 +3243,17 @@ pub(crate) fn solve(
         hooks::add_part(7, 1.0);
         hooks::add_part(8, solve_clock.elapsed().as_secs_f64());
         hooks::add_part(9, f64::from(report.newton));
+    }
+    // The taken start parts back in place, as they came.
+    if let Some(mut kept) = reused {
+        let mut forces = std::mem::take(&mut *kept_forces.borrow_mut());
+        if forces.len() > kept_force_count {
+            kept.previous_force = forces.pop();
+        }
+        kept.forces = forces;
+        kept.external = external;
+        kept.previous_linear = kept_linear;
+        factors.start = Some(Some(kept));
     }
     if let (Some(Some(parts)), Some((at, force))) =
         (factors.start.as_mut(), last_force.borrow_mut().take())
