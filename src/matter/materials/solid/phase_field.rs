@@ -104,8 +104,10 @@ pub fn biot_invariants(t: [f64; 3]) -> (f64, f64) {
 /// expansive volumetric energy and never the compressive one, and the
 /// regularised energy converges to brittle fracture with
 /// non-interpenetration (their Theorem 1: two dimensions, linearised
-/// strain); Amor, Marigo and Maurini 2009 (JMPS 57, 1209-1229; cited there,
-/// not read: unobtainable) introduced the split numerically.
+/// strain). Their Remark 2: the same limit holds when only `k (div- u)^2`
+/// is kept, for any `0 < k <= K`, the bulk modulus `K = lambda + 2 mu / n`.
+/// Amor, Marigo and Maurini 2009 (JMPS 57, 1209-1229), eq. 35, keep
+/// `K tr-(eps)^2 / 2`: the `k = K` member of that family.
 ///
 /// Adaptation, declared: the split is applied to the corotated law's own
 /// terms as they are, the shear term `mu sum (s_i - 1)^2` degraded whole and
@@ -113,7 +115,14 @@ pub fn biot_invariants(t: [f64; 3]) -> (f64, f64) {
 /// Remark 2 with `k = lambda` (the shear term's non-isochoric part is the
 /// `(K - k)` part it lets one degrade); at finite strain, with Kumar's
 /// strength and the AT1 surface term, its convergence is measured, not
-/// proven. At `lambda = 0` nothing is kept.
+/// proven. At `lambda = 0` nothing is kept, outside Remark 2's `k > 0`.
+///
+/// Confined compression (oedometer, derived from the energies above in the
+/// linear limit, strain `e` along the load): fully broken matter carries
+/// `lambda e` here, `K e` in Amor's form, `(lambda + 2 mu) e` intact. The
+/// softer response is
+/// confined to the damaged band, whose width shrinks with the length `eps`
+/// of the regularisation, so all three tend to the intact closed crack.
 pub fn corotated_compression_energy(c: DMat2, lambda: f64) -> f64 {
     let j = c.determinant().max(0.0).sqrt();
     if j < 1.0 {
