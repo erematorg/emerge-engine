@@ -18,6 +18,13 @@ use glam::IVec2;
 /// four ran).
 struct BarRun {
     frame_fracture: Vec<f64>,
+    /// Each frame's kinetic energy at its end, and its rejected tries.
+    frame_kinetic: Vec<f64>,
+    frame_rejected: Vec<u32>,
+    /// At the first frame's end, the broken zones (`d >= 0.99`) as ranges
+    /// of the reference `x` (m) of their particles, joined where columns
+    /// are next to each other.
+    first_zones: Vec<(f64, f64)>,
     gap: Option<u32>,
     fracture: f64,
     surface: f64,
@@ -99,12 +106,31 @@ fn stretched_bar(tolerance: f64) -> BarRun {
     sim.kick_total_lagrangian_each(&kicks);
     let (mut allowed, mut fracture, mut steps) = (0.0, 0.0, 0);
     let (mut frame_fracture, mut gap) = (Vec::new(), None);
+    let (mut frame_kinetic, mut frame_rejected) = (Vec::new(), Vec::new());
+    let mut first_zones: Vec<(f64, f64)> = Vec::new();
     for frame in 1..=4 {
         sim.step();
         let f = sim.total_lagrangian_frame().expect("on the path");
         allowed += f.ledger_allowance();
         fracture += f.fracture_work;
         frame_fracture.push(f.fracture_work);
+        frame_kinetic.push(f.parts[0]);
+        frame_rejected.push(f.rejected);
+        if frame == 1 {
+            let state = sim.total_lagrangian.as_ref().expect("on the path");
+            let mut xs: Vec<f64> = (0..state.particles)
+                .filter(|&p| state.solids[p].damage.is_some_and(|d| d.d0 >= 0.99))
+                .map(|p| state.reference[p].x)
+                .collect();
+            xs.sort_by(f64::total_cmp);
+            let column = 0.5 * f64::from(dx);
+            for x in xs {
+                match first_zones.last_mut() {
+                    Some((_, end)) if x - *end <= 1.5 * column => *end = x,
+                    _ => first_zones.push((x, x)),
+                }
+            }
+        }
         steps += f.steps;
         let round_off = 64.0
             * f64::EPSILON
@@ -157,6 +183,9 @@ fn stretched_bar(tolerance: f64) -> BarRun {
         .count();
     BarRun {
         frame_fracture,
+        frame_kinetic,
+        frame_rejected,
+        first_zones,
         gap,
         fracture,
         surface: f.crack_total,
@@ -516,5 +545,224 @@ fn probe_bar_fracture_at_the_fourth_tolerance() {
     println!(
         "stretched bar in dt: tolerance 1.25e-3: first frame's fracture work {:.6e}, in all {:.6e}, steps {}, model gap in frame {:?}, unconverged {}",
         run.frame_fracture[0], run.fracture, run.steps, run.gap, run.unconverged
+    );
+}
+
+/// The stretched bar at fixed steps, the controller taken out: the longest
+/// step set by `EMERGE_PROBE_LARGEST` (s) and a tolerance no step fails, so
+/// each step is taken at that length (a refused damage solve still halves
+/// one; the frame's rejected count says how often). Run once per step length
+/// (1e-4, 5e-5, 2.5e-5, 1.25e-5): if the first frame's fracture work
+/// converges here and not under the controller, the controller does not
+/// see the damage; if not, the event's time discretisation or the path is
+/// at fault.
+///
+/// Measured (kept halves 5e-5, 2.5e-5, 1.25e-5, 6.25e-6 s, none rejected):
+/// first frame's fracture work 4.6795, 4.8870, 4.5820, 4.6340 J/m and its
+/// end kinetic energy 5.6593, 5.4117, 5.7639, 5.7298 J/m, alternating in
+/// sign, not converging. One broken zone each time, centred, its width a
+/// whole number of particle columns: 16, 14, 16, 16 (the 14-column run the
+/// outlier); the three same-width runs still alternate. The uniformly
+/// stretched bar is past its strength everywhere at once, an unstable
+/// state, so it is not a convergence test (an open observation, not a
+/// conclusion); `probe_notched_spall_in_dt` is.
+#[test]
+#[ignore = "convergence probe: run with --ignored --nocapture, EMERGE_PROBE_LARGEST set"]
+fn probe_bar_fracture_at_fixed_steps() {
+    let largest: f64 = std::env::var("EMERGE_PROBE_LARGEST")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .expect("EMERGE_PROBE_LARGEST names the step length");
+    let run = stretched_bar(1e6);
+    println!(
+        "stretched bar at fixed steps {largest:e} s (kept halves of {:e} s): first frame's fracture work {:.9e}, its end kinetic energy {:.9e}, rejected {}, in all {:.6e}, steps {}, model gap in frame {:?}, unconverged {}",
+        0.5 * largest,
+        run.frame_fracture[0],
+        run.frame_kinetic[0],
+        run.frame_rejected[0],
+        run.fracture,
+        run.steps,
+        run.gap,
+        run.unconverged
+    );
+    println!(
+        "stretched bar at fixed steps {largest:e} s: frame 1 broken zones (reference x, m) {:?}",
+        run.first_zones
+    );
+}
+
+/// The notched spall bar (`probe_bar_fracture_frames`'s scene) in `dt`:
+/// frames of 5e-4 s over 10 ms, at the controller's tolerance
+/// `EMERGE_PROBE_SPALL_TOLERANCE` (1e-2 by default; `1e6` with
+/// `EMERGE_PROBE_LARGEST` set gives fixed steps). Recorded: the fracture
+/// work so far and the kinetic energy at each frame's end, the first frame
+/// in which a particle outside the notch is fully broken, and the broken
+/// zones at the end (reference `x`, m), the kinetic energy averaged over
+/// 8-10 ms, each fragment's centre-of-mass velocity at 10 ms (free of the
+/// ringing's phase; a spall experiment measures the free surface's), and
+/// the steps and rejected tries of the first frame, where the break starts.
+/// Here the notch and the meeting of the two tension waves fix where the
+/// bar breaks, so the run is a convergence test, unlike the uniformly
+/// stretched bar. The fracture work converges at first order in `dt`, as
+/// expected: the damage is solved at each step's end (a backward-Euler
+/// update in `d`), so its time error is `O(dt)` even though the mechanics'
+/// midpoint step is second order. Measured at fixed steps (kept halves
+/// 5e-5, 2.5e-5, 1.25e-5, 6.25e-6 s): the fracture work at 10 ms 2.5618,
+/// 2.4810, 2.4690, 2.4637 J/m (ratios of the differences 6.7, 2.3); the
+/// fragments' separation velocity 1.13168, 1.13625, 1.14149, 1.14135 m/s;
+/// the same zone (10 columns) and the first break in the first 0.5 ms in
+/// every run. Under the controller (tolerance 1e-2 to 1.25e-3) the
+/// separation velocity is within 0.3 % of the fixed steps' finest, and the
+/// steps in the first frame grow 12, 16, 22, 28.
+#[test]
+#[ignore = "convergence probe: run with --ignored --nocapture"]
+fn probe_notched_spall_in_dt() {
+    let tolerance: f64 = std::env::var("EMERGE_PROBE_SPALL_TOLERANCE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1e-2);
+    let record = ViscoelasticRecord::plasticine_crandall_1970_fresh();
+    let dx = 0.01f32;
+    let frame_s = 5e-4;
+    let mut config = SimConfig::earth(64, dx, frame_s as f32);
+    config.min_dt = config.min_dt.min(config.dt);
+    config.gravity = Vec2::ZERO;
+    let mut path = TotalLagrangianConfig::new(tolerance);
+    path.settings.damage_keep_broken = true;
+    config.total_lagrangian = Some(path);
+    let material = CorotatedMaterial::from_physical(&record.relaxed, &config);
+    let mut sim = Simulation::empty(config);
+    let id = sim.register_material(Box::new(material)).0;
+    let _bar = sim.add_body(
+        SpawnRegion::for_sim(&config)
+            .box_of(IVec2::new(24, 4))
+            .at(Vec2::new(32.0, 32.0))
+            .spacing(0.5)
+            .material(id)
+            .mass_from(&record.relaxed, &config),
+    );
+    sim.step();
+    let (lambda, mu) = sim.total_lagrangian.as_ref().expect("on the path").solids[0].lame();
+    let tensile = 2.0 * mu * 0.02;
+    let strength = Strength {
+        tensile,
+        hydrostatic: 1.5 * tensile,
+    };
+    let (gc, eps) = (75.0, 2.0 * f64::from(dx));
+    let w_ts = corotated_uniaxial_energy(tensile, lambda, mu).expect("below the peak stress");
+    sim.enable_total_lagrangian_damage(
+        (gc, strength),
+        (eps, kamarei_fitted_delta(strength, w_ts, gc, eps)),
+    )
+    .expect("the corotated bar takes damage");
+    let speed = 1.2;
+    let (notch, kicks): (Vec<usize>, Vec<(usize, DVec2)>) = {
+        let state = sim.total_lagrangian.as_ref().expect("on the path");
+        let n = state.particles;
+        let centre = state.x[..n].iter().fold(DVec2::ZERO, |sum, q| sum + *q) / n as f64;
+        let bottom = state.x[..n]
+            .iter()
+            .map(|q| q.y)
+            .fold(f64::INFINITY, f64::min);
+        let h = 0.5 * f64::from(dx);
+        let half = state.x[..n]
+            .iter()
+            .map(|q| (q.x - centre.x).abs())
+            .fold(0.0, f64::max);
+        let notch = (0..n)
+            .filter(|&p| (state.x[p].x - centre.x).abs() < h && state.x[p].y < bottom + 1.5 * h)
+            .collect();
+        let kicks = (0..n)
+            .filter(|&p| (state.x[p].x - centre.x).abs() > 0.5 * half)
+            .map(|p| {
+                (
+                    p,
+                    DVec2::new(speed * (state.x[p].x - centre.x).signum(), 0.0),
+                )
+            })
+            .collect();
+        (notch, kicks)
+    };
+    {
+        let state = sim.total_lagrangian.as_mut().expect("on the path");
+        let cache = state.cache.as_mut().expect("stepped once");
+        cache
+            .damage
+            .as_mut()
+            .expect("damage enabled")
+            .break_particles(&cache.grid, &notch);
+    }
+    sim.kick_total_lagrangian_each(&kicks);
+    let (mut fracture, mut steps, mut rejected) = (0.0, 0, 0);
+    let mut first_break = None;
+    let mut frames_out = Vec::new();
+    let mut first_frame = (0, 0);
+    for frame in 1..=20 {
+        sim.step();
+        let f = sim.total_lagrangian_frame().expect("on the path");
+        fracture += f.fracture_work;
+        steps += f.steps;
+        rejected += f.rejected;
+        frames_out.push((fracture, f.parts[0]));
+        if frame == 1 {
+            first_frame = (f.steps, f.rejected);
+        }
+        let state = sim.total_lagrangian.as_ref().expect("on the path");
+        if first_break.is_none()
+            && (0..state.particles).any(|p| {
+                !notch.contains(&p) && state.solids[p].damage.is_some_and(|d| d.d0 >= 0.99)
+            })
+        {
+            first_break = Some(frame);
+        }
+        assert!(!f.model_gap, "frame {frame}: model gap");
+    }
+    let state = sim.total_lagrangian.as_ref().expect("on the path");
+    let mut xs: Vec<f64> = (0..state.particles)
+        .filter(|&p| state.solids[p].damage.is_some_and(|d| d.d0 >= 0.99))
+        .map(|p| state.reference[p].x)
+        .collect();
+    xs.sort_by(f64::total_cmp);
+    let mut zones: Vec<(f64, f64)> = Vec::new();
+    for x in xs {
+        match zones.last_mut() {
+            Some((_, end)) if x - *end <= 0.75 * f64::from(dx) => *end = x,
+            _ => zones.push((x, x)),
+        }
+    }
+    let at = |k: usize| frames_out[k - 1];
+    let ke_mean = (16..=20).map(|k| at(k).1).sum::<f64>() / 5.0;
+    let centre_ref = state.reference[..state.particles]
+        .iter()
+        .map(|q| q.x)
+        .sum::<f64>()
+        / state.particles as f64;
+    let fragment = |left: bool| {
+        let (mut m, mut mv) = (0.0, 0.0);
+        for p in 0..state.particles {
+            if (state.reference[p].x < centre_ref) == left {
+                m += state.mass[p];
+                mv += state.mass[p] * state.v[p].x;
+            }
+        }
+        mv / m
+    };
+    let (v_left, v_right) = (fragment(true), fragment(false));
+    println!(
+        "notched spall, tolerance {tolerance:e}, largest {:?}: kinetic energy averaged over 8-10 ms {ke_mean:.9e}, fragments' velocities {v_left:.9e} {v_right:.9e} m/s (separation {:.9e}), first frame steps {} rejected {}",
+        std::env::var("EMERGE_PROBE_LARGEST").ok(),
+        v_right - v_left,
+        first_frame.0,
+        first_frame.1
+    );
+    println!(
+        "notched spall, tolerance {tolerance:e}, largest {:?}: fracture work at 2.5/5/10 ms {:.9e} {:.9e} {:.9e}, kinetic energy at 10 ms {:.9e}, first break outside the notch in frame {:?} (of 0.5 ms), zones {:?}, steps {steps}, rejected {rejected}",
+        std::env::var("EMERGE_PROBE_LARGEST").ok(),
+        at(5).0,
+        at(10).0,
+        at(20).0,
+        at(20).1,
+        first_break,
+        zones
     );
 }
