@@ -63,7 +63,8 @@ fn settled_plasticine_at(
 
 /// The same on walls of Coulomb friction `friction` (none at 0), or why its
 /// rest did not start: `true` beyond the record's limit, `false` a held
-/// multiplier outside its bounds.
+/// multiplier outside its bounds. Two measurements; the settle between them
+/// is a placement, not part of either.
 fn settled_on(
     dx: f32,
     height: i32,
