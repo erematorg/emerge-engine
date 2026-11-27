@@ -541,13 +541,18 @@ fn damage_drives(
     solids: &[Elastic],
     f1: &[DMat2],
     v0: &[f64],
-    drives: &[crate::matter::materials::solid::phase_field::DruckerPragerDrive],
-) -> ((Vec<f64>, Vec<f64>), Vec<f64>, u32) {
+    laws: &[crate::matter::materials::solid::phase_field::DruckerPragerDrive],
+) -> (super::damage::Drives, Vec<f64>, u32) {
     use crate::matter::materials::solid::phase_field::{
         biot_invariants, plane_strain_biot_principal,
     };
     let n = solids.len();
-    let (mut a, mut c, mut w_end, mut ties) = (vec![0.0; n], vec![0.0; n], vec![0.0; n], 0);
+    let mut drives = super::damage::Drives {
+        a: vec![0.0; n],
+        c: vec![0.0; n],
+        c_size: vec![0.0; n],
+    };
+    let (mut w_end, mut ties) = (vec![0.0; n], 0);
     for p in 0..n {
         if solids[p].damage.is_none() || v0[p] <= 0.0 {
             continue;
@@ -559,9 +564,10 @@ fn damage_drives(
         if biot_invariants(t).0 == 0.0 && w > 0.0 {
             ties += 1;
         }
-        (a[p], c[p]) = super::damage::particle_drive(w, t, &drives[p]);
+        (drives.a[p], drives.c[p]) = super::damage::particle_drive(w, t, &laws[p]);
+        drives.c_size[p] = super::damage::drive_size(t, &laws[p]);
     }
-    ((a, c), w_end, ties)
+    (drives, w_end, ties)
 }
 
 /// `a s + b t`, the states' linear combination (positions, velocities and
@@ -1066,12 +1072,12 @@ pub fn controlled_step(
                         });
                     break report;
                 }
-                let ((a, c), w_end, ties) = damage_drives(&s.solids, &s.f, v0, &field.drives);
+                let (drives, w_end, ties) = damage_drives(&s.solids, &s.f, v0, &field.drives);
                 report.damage_sign_ties = ties;
                 let grid = &s.cache.as_ref().expect("stepped").grid;
                 let solved = match super::damage::step_damage(
                     (grid, &field.nodes),
-                    (v0, (&a, &c)),
+                    (v0, &drives),
                     &field.d0,
                     field.crack,
                     (

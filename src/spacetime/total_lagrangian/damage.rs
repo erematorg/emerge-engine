@@ -138,6 +138,23 @@ impl DamageField {
 /// One particle's inputs to the fracture functional from its law's stored
 /// energy `w` and undamaged principal Biot stresses `t` at the step's end:
 /// `(a, c) = (W H(I1), c_0)` (`phase_field` module doc; `H(0) = 0`).
+/// Each particle's drives at the step's end: `a`, `c` (`particle_drive`)
+/// and the size of `c`'s own terms (`drive_size`).
+#[derive(Default)]
+pub(crate) struct Drives {
+    pub(crate) a: Vec<f64>,
+    pub(crate) c: Vec<f64>,
+    pub(crate) c_size: Vec<f64>,
+}
+
+/// The size of `c_0`'s terms at the Biot stresses `t`, `|A| R + |B| sum |t_i|`
+/// (`DruckerPragerDrive::undamaged`, `A R + B I1`): its round-off is relative
+/// to this, not to `c_0`, which cancels near the strength surface.
+pub(crate) fn drive_size(t: [f64; 3], drive: &DruckerPragerDrive) -> f64 {
+    let (_, r) = biot_invariants(t);
+    drive.a.abs() * r + drive.b.abs() * t.iter().map(|v| v.abs()).sum::<f64>()
+}
+
 pub(crate) fn particle_drive(w: f64, t: [f64; 3], drive: &DruckerPragerDrive) -> (f64, f64) {
     let (i1, _) = biot_invariants(t);
     (if i1 > 0.0 { w } else { 0.0 }, drive.undamaged(t))
@@ -592,17 +609,24 @@ pub(crate) fn fracture_gradient(
     g
 }
 
-/// The sizes of `fracture_gradient`'s terms per node, `sum_p V_p (2 (1 - x)
-/// |a_p| + (1 - x)^2 |c_p| + b) N_pI + 2 b eps^2 sum_J |L_IJ d_J|`, and their
-/// counts (each particle reaching the node, each nonzero of the row of `L`):
-/// the round-off of a sum of `m` terms is at most `(m - 1) eps` times their
-/// sizes (near a nucleation threshold the terms cancel to far below them).
-fn gradient_sizes(
+/// Each node's gradient round-off: the sizes of `fracture_gradient`'s terms,
+/// `sum_p V_p (2 (1 - x) |a_p| + (1 - x)^2 |c|_p + b) N_pI + 2 b eps^2 sum_J
+/// |L_IJ d_J|`, and their counts (three per particle reaching the node, its
+/// slope's three terms, and each nonzero of the row of `L`): the round-off
+/// of a sum of `m` terms is at most `(m - 1) eps` times their sizes (near a
+/// nucleation threshold the terms cancel to far below them). `|c|_p` is the
+/// size of `c_p`'s own terms (`drive_size`: `c` is itself a cancellation
+/// near the strength surface). Plus the round-off the slope carries in from
+/// `x_p = sum_k N_k d_k` (`(n - 1) eps sum_k |N_k d_k|` for `n` nodes, and
+/// `eps` for `1 - x`), through `h'' = 2a - 2(1 - x)c`: `V_p |h''| dx N_pI`
+/// (derived: `dh' = h'' dx`). Returned per node: the sizes, the counts and
+/// the carried part (`Noise::at`).
+fn gradient_noise(
     (reach, nodes): (&Reach, &Nodes),
     (volume, (a, c)): (&[f64], (&[f64], &[f64])),
-    d: &[f64],
+    (d, c_size): (&[f64], &[f64]),
     crack: Crack,
-) -> (Vec<f64>, Vec<f64>) {
+) -> Noise {
     let b = crack.b();
     let spread = 2.0 * b * crack.eps * crack.eps;
     let n = nodes.len();
@@ -624,17 +648,42 @@ fn gradient_sizes(
                 .count() as f64
         })
         .collect();
+    let mut carried = vec![0.0; n];
     for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
         let weights = reach.at(p);
         let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
+        let x_size: f64 = weights.iter().map(|&(k, w, _)| (w * d[k]).abs()).sum();
+        let dx = ((weights.len() as f64 - 1.0).max(0.0) * x_size + 1.0) * f64::EPSILON;
         let z = 1.0 - x;
-        let term = volume[p] * (2.0 * z * a[p].abs() + z * z * c[p].abs() + b);
+        let term = volume[p] * (2.0 * z * a[p].abs() + z * z * c_size[p] + b);
+        let through = volume[p] * (2.0 * a[p] - 2.0 * z * c[p]).abs() * dx;
         for &(k, w, _) in weights {
             size[k] += term * w;
-            count[k] += 1.0;
+            count[k] += 3.0;
+            carried[k] += through * w;
         }
     }
-    (size, count)
+    Noise {
+        size,
+        count,
+        carried,
+    }
+}
+
+/// A gradient's round-off parts per node (`gradient_noise`).
+struct Noise {
+    size: Vec<f64>,
+    count: Vec<f64>,
+    carried: Vec<f64>,
+}
+
+impl Noise {
+    /// Node `i`'s round-off with `extra` more terms of sizes `extra_size`
+    /// summed into it: `(m - 1) eps` times the sizes, plus the carried part.
+    fn at(&self, i: usize, (extra, extra_size): (f64, f64)) -> f64 {
+        (self.count[i] + extra - 1.0).max(0.0) * f64::EPSILON * (self.size[i] + extra_size)
+            + self.carried[i]
+    }
 }
 
 /// Why the damage step stopped without an answer: the subproblem's
@@ -677,11 +726,16 @@ pub(crate) struct Damaged {
 /// either.
 pub(crate) fn step_damage(
     (grid, nodes): (&Grid, &Nodes),
-    (volume, (a, c)): (&[f64], (&[f64], &[f64])),
+    (volume, drives): (&[f64], &Drives),
     d0: &[f64],
     crack: Crack,
     (step_tolerance, cap): (f64, usize),
 ) -> Result<Damaged, Refused> {
+    let (a, c, c_size) = (
+        drives.a.as_slice(),
+        drives.c.as_slice(),
+        drives.c_size.as_slice(),
+    );
     const ARMIJO_C1: f64 = 1e-4;
     const CONTRACTION: f64 = 0.5;
     const SHORTEST_STEP: f64 = 1e-12;
@@ -716,19 +770,16 @@ pub(crate) fn step_damage(
     // (`-g`) beyond its round-off.
     let finish = |end: Vec<f64>, (iterations, subproblem_iterations, zero_steps, unresolved)| {
         let g_end = fracture_gradient((&reach, nodes), (volume, (a, c)), &end, crack);
-        let (size, count) = gradient_sizes((&reach, nodes), (volume, (a, c)), &end, crack);
-        // Over each node's gradient round-off, `(m - 1) eps` times its terms'
-        // sizes: at most 1 is a Kuhn-Tucker point to round-off.
+        let noise = gradient_noise((&reach, nodes), (volume, (a, c)), (&end, c_size), crack);
+        // Over each node's gradient round-off (`gradient_noise`): at most 1 is
+        // a Kuhn-Tucker point to round-off.
         let kkt = free
             .iter()
-            .map(|&i| {
-                let noise = (count[i] - 1.0).max(1.0) * f64::EPSILON * size[i];
-                violation(&end, &g_end, i) / noise.max(f64::MIN_POSITIVE)
-            })
+            .map(|&i| violation(&end, &g_end, i) / noise.at(i, (0.0, 0.0)).max(f64::MIN_POSITIVE))
             .fold(0.0f64, f64::max);
-        let bound_active = free.iter().any(|&i| {
-            end[i] == 1.0 && -g_end[i] > (count[i] - 1.0).max(0.0) * f64::EPSILON * size[i]
-        });
+        let bound_active = free
+            .iter()
+            .any(|&i| end[i] == 1.0 && -g_end[i] > noise.at(i, (0.0, 0.0)));
         Damaged {
             end,
             bound_active,
@@ -742,15 +793,16 @@ pub(crate) fn step_damage(
     let mut d = d0.to_vec();
     for iteration in 0..cap {
         let g = fracture_gradient((&reach, nodes), (volume, (a, c)), &d, crack);
-        let (g_size, g_count) = gradient_sizes((&reach, nodes), (volume, (a, c)), &d, crack);
+        let g_noise = gradient_noise((&reach, nodes), (volume, (a, c)), (&d, c_size), crack);
         // Converged when every node meets its Kuhn-Tucker condition to its
         // gradient's round-off, `(m - 1) eps` times its terms' sizes: a free
         // node's gradient, a bound node's wrong-signed one (a first-order
         // test, so the field is resolved to round-off, not to its square root
         // as an energy test would give).
-        if free.iter().all(|&i| {
-            violation(&d, &g, i) <= (g_count[i] - 1.0).max(0.0) * f64::EPSILON * g_size[i]
-        }) {
+        if free
+            .iter()
+            .all(|&i| violation(&d, &g, i) <= g_noise.at(i, (0.0, 0.0)))
+        {
             #[cfg(all(test, feature = "experimental"))]
             hooks::add_damage_stop(0);
             return Ok(finish(
@@ -820,7 +872,7 @@ pub(crate) fn step_damage(
         let mut cs_noise = vec![0.0; m];
         for k in 0..m {
             let mut linear = g[free[k]];
-            let (mut size, mut count) = (g_size[free[k]], g_count[free[k]]);
+            let (mut size, mut count) = (0.0, 0.0);
             for l in 0..m {
                 linear -= h[k * m + l] * d[free[l]];
                 if h[k * m + l] != 0.0 {
@@ -830,7 +882,7 @@ pub(crate) fn step_damage(
                 hs[k * m + l] = h[k * m + l] / (scale[k] * scale[l]);
             }
             cs[k] = linear / scale[k];
-            cs_noise[k] = (count - 1.0).max(0.0) * f64::EPSILON * size / scale[k];
+            cs_noise[k] = g_noise.at(free[k], (count, size)) / scale[k];
         }
         let lower: Vec<f64> = (0..m).map(|k| scale[k] * d0[free[k]]).collect();
         let upper = scale.clone();
@@ -950,7 +1002,12 @@ mod tests {
         d0: &[f64],
         crack: Crack,
     ) -> Damaged {
-        step_damage((grid, nodes), (volume, (a, c)), d0, crack, (1e-14, 10_000))
+        let drives = Drives {
+            a: a.to_vec(),
+            c: c.to_vec(),
+            c_size: c.iter().map(|v| v.abs()).collect(),
+        };
+        step_damage((grid, nodes), (volume, &drives), d0, crack, (1e-14, 10_000))
             .unwrap_or_else(|refused| panic!("damage step refused: {refused:?}"))
     }
 
