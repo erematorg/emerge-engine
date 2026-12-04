@@ -22,4 +22,4 @@ What senses, decides, and remembers **in** the simulated world -- not tooling th
 
 ## Status
 
-`Lnn` is production -- a real gradient-trained biped walker exists via the `spacetime::diff` adjoint chain. `measures` is experimental but functionally complete (no external dependencies, pure Rust).
+`Lnn` is a working controller, run with hand-set weights (`Lnn::coupled_traveling_wave`). No trained walker exists yet: no training loop drives it, and `spacetime::diff` (the gradient chain) does not use `Lnn`; its own comments record its trained gaits collapsing (`diff/train.rs`, `diff/config.rs`). `measures` is experimental but functionally complete (no external dependencies, pure Rust).
