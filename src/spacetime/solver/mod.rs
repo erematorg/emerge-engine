@@ -34,7 +34,7 @@ pub(crate) use cfl::{
 };
 
 use std::cell::{Cell, RefCell};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use spatial_hash::SpatialHash;
 
@@ -81,8 +81,13 @@ pub struct Simulation {
     /// P2G / G2P only visit [0..active_count]. Maintained by sleep_particle / wake_particle.
     active_count: usize,
     /// Maps user_tag → physical indices of all particles with that tag.
-    /// HashSet gives O(1) insert/remove on every sleep/wake swap.
-    tag_index: HashMap<u32, HashSet<usize>>,
+    /// Ordered sets: a group is always visited in ascending index order, so
+    /// its float sums (`group_state`, `group_centroid`) and the order
+    /// `particles_with_tag` hands out are the same in every run (a `HashSet`
+    /// iterates in an order seeded per instance). O(log n) insert/remove on
+    /// every sleep/wake swap. The outer map is only ever looked up by key,
+    /// never iterated, so its own order does not matter.
+    tag_index: HashMap<u32, BTreeSet<usize>>,
     /// Monotonically increasing counter -- next tag issued by add_body.
     next_tag: u32,
     grid: Grid,

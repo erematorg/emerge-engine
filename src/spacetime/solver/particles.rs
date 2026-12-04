@@ -6,7 +6,7 @@
 //! queries (`solver::queries`) were pulled out. Everything here still
 //! mutates the particle buffer between `step()` calls, unlike `queries`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap};
 
 use glam::{Mat2, Vec2};
 
@@ -561,7 +561,7 @@ impl Simulation {
     }
 
     fn tag_index_replace(
-        tag_index: &mut HashMap<u32, HashSet<usize>>,
+        tag_index: &mut HashMap<u32, BTreeSet<usize>>,
         tag: u32,
         old_idx: usize,
         new_idx: usize,
@@ -647,8 +647,11 @@ impl Simulation {
         if sleeping_count > 0 {
             self.particles.rotate_range(old_active, old_len, new_len);
             // Sleeping particles moved from [old_active+k] → [old_active+new_count+k].
-            // Update tag_index for each displaced sleeping particle.
-            for k in 0..sleeping_count {
+            // Update tag_index for each displaced sleeping particle, highest
+            // first: in ascending order a particle's new index can still be
+            // held by a same-tag particle not yet moved, the insert is then a
+            // no-op and that particle's later removal drops the entry.
+            for k in (0..sleeping_count).rev() {
                 let old_pos = old_active + k;
                 let new_pos = old_active + new_count + k;
                 let t = self.particles.user_tag[new_pos];
@@ -660,7 +663,7 @@ impl Simulation {
         let group_start = old_active;
         let group_end = old_active + new_count;
         self.tag_index
-            .insert(tag, (group_start..group_end).collect::<HashSet<usize>>());
+            .insert(tag, (group_start..group_end).collect::<BTreeSet<usize>>());
         self.active_count = group_end;
 
         // Scatter only particles in the spawn region + 3-cell margin.
@@ -825,5 +828,101 @@ mod hydrostatic_tests {
             highest.0
         );
         assert!(highest.1 <= 1.0, "the free surface must not be stretched");
+    }
+}
+
+#[cfg(test)]
+mod tag_index_tests {
+    use crate::{SimConfig, Simulation, SpawnRegion};
+    use glam::{IVec2, Vec2};
+
+    /// Three tagged bodies, positions and velocities set to values whose
+    /// float sums depend on the summation order, then the same sleep and
+    /// wake swaps; returns the simulation and its tags.
+    fn scene() -> (Simulation, [u32; 3]) {
+        let config = SimConfig::standard(64, 0.01, Vec2::ZERO);
+        let mut sim = Simulation::empty(config);
+        let body = |center: Vec2| SpawnRegion {
+            spacing: 0.5,
+            box_size: IVec2::new(8, 8),
+            box_center: center,
+            ..SpawnRegion::for_sim(&config)
+        };
+        let a = sim.add_body(body(Vec2::new(16.0, 16.0)));
+        let b = sim.add_body(body(Vec2::new(32.0, 32.0)));
+        let p = sim.particles_mut();
+        for i in 0..p.len() {
+            let f = i as f32;
+            p.x[i] += Vec2::new((f * 0.731).sin() * 0.37, (f * 1.913).cos() * 0.29);
+            p.v[i] = Vec2::new((f * 0.17).sin() * 3.3, (f * 0.53).cos() * 1.7);
+        }
+        // Mixed swaps between tags.
+        for i in (0..sim.particles().len()).step_by(3) {
+            sim.sleep_particle(i);
+        }
+        sim.wake_tag(a);
+        sim.sleep_tag(b);
+        // A body spawned while more sleeping particles of one tag sit in the
+        // way than the new body has particles: they are all moved past it.
+        let c = sim.add_body(SpawnRegion {
+            box_size: IVec2::new(2, 2),
+            ..body(Vec2::new(48.0, 16.0))
+        });
+        for i in (0..sim.particles().len()).step_by(5) {
+            sim.wake_particle(i);
+        }
+        (sim, [a, b, c])
+    }
+
+    /// Two simulations built the same way give the same group sums, bit for
+    /// bit, and list every group in ascending index order: the order no
+    /// longer depends on a per-instance hasher seed.
+    #[test]
+    fn two_identical_runs_give_bit_identical_group_sums() {
+        let (s1, tags) = scene();
+        let (s2, _) = scene();
+        for tag in tags {
+            let l1: Vec<usize> = s1.particles_with_tag(tag).collect();
+            let l2: Vec<usize> = s2.particles_with_tag(tag).collect();
+            assert_eq!(l1, l2, "tag {tag}");
+            assert!(
+                l1.windows(2).all(|w| w[0] < w[1]),
+                "tag {tag} not ascending"
+            );
+            let c1 = s1.group_centroid(tag);
+            let c2 = s2.group_centroid(tag);
+            assert_eq!(
+                (c1.x.to_bits(), c1.y.to_bits()),
+                (c2.x.to_bits(), c2.y.to_bits())
+            );
+            let (g1, g2) = (s1.group_state(tag), s2.group_state(tag));
+            assert_eq!(g1.count, g2.count);
+            for (u, v) in [
+                (g1.avg_speed, g2.avg_speed),
+                (g1.avg_density, g2.avg_density),
+                (g1.avg_det_f, g2.avg_det_f),
+                (g1.avg_volume_ratio, g2.avg_volume_ratio),
+                (g1.centroid.x, g2.centroid.x),
+                (g1.centroid.y, g2.centroid.y),
+            ] {
+                assert_eq!(u.to_bits(), v.to_bits(), "tag {tag}");
+            }
+        }
+    }
+
+    /// After every swap and the rotation of a spawn, each tag's index list is
+    /// exactly the set of particles carrying that tag.
+    #[test]
+    fn tag_lists_match_the_particles_tags_after_swaps_and_spawns() {
+        let (sim, tags) = scene();
+        for tag in tags {
+            let mut listed: Vec<usize> = sim.particles_with_tag(tag).collect();
+            listed.sort_unstable();
+            let actual: Vec<usize> = (0..sim.particles().len())
+                .filter(|&i| sim.particles().user_tag[i] == tag)
+                .collect();
+            assert_eq!(listed, actual, "tag {tag}");
+            assert_eq!(sim.group_count(tag), actual.len());
+        }
     }
 }

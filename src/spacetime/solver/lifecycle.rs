@@ -7,7 +7,7 @@
 //! aggregate state from it (`solver::queries`).
 
 use std::cell::{Cell, RefCell};
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use glam::Vec2;
 
@@ -115,7 +115,7 @@ impl Simulation {
         let default_boundary: Box<dyn BoundaryCondition> =
             Box::new(SlipBoundary::new(config.boundary_thickness));
         let active_count = particles.len();
-        let mut tag_index: HashMap<u32, HashSet<usize>> = HashMap::new();
+        let mut tag_index: HashMap<u32, BTreeSet<usize>> = HashMap::new();
         if active_count > 0 {
             // Initial particles carry user_tag=0; register them so group ops work.
             tag_index.insert(0, (0..active_count).collect());
