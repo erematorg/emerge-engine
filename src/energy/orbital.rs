@@ -68,15 +68,36 @@ pub fn solar_elevation_deg(latitude_deg: f32, declination_deg: f32, hour_angle_d
 }
 
 /// Sun direction for a 2D side-view scene, as a unit vector: `x` = which way
-/// across the sky (east/west, from the hour angle's sign), `y` = height above
-/// the horizon (from the elevation angle). Combines daily rotation and the
-/// tilt-driven seasonal declination.
+/// across the sky (positive toward the west, so afternoon), `y` = height
+/// above the horizon. Combines daily rotation and the tilt-driven seasonal
+/// declination.
 pub fn sun_direction(latitude_deg: f32, day_of_year: f32, hour_of_day: f32) -> Vec2 {
-    let dec = solar_declination_deg(day_of_year);
-    let ha = hour_angle_deg(hour_of_day);
-    let elevation = solar_elevation_deg(latitude_deg, dec, ha).to_radians();
-    let sweep = ha.to_radians().sin();
-    Vec2::new(sweep * elevation.cos(), elevation.sin()).normalize_or_zero()
+    in_plane_sun_direction(
+        latitude_deg,
+        solar_declination_deg(day_of_year),
+        hour_angle_deg(hour_of_day),
+    )
+}
+
+/// The sun's direction projected on the scene's east-west vertical plane,
+/// normalized. A 2D scene is invariant along its depth axis (north-south
+/// here), so a ray's path in the plane is its projection along that axis:
+/// the projection, not the elevation angle, sets where shadows fall.
+///
+/// The true unit vector has west component `cos(dec) sin(ha)` and up
+/// component `sin(elevation)`. The up component is NOAA's zenith relation
+/// (`solar_elevation_deg`). The west component is derived here from NOAA's
+/// azimuth relation (General Solar Position Calculations, NOAA Global
+/// Monitoring Division): its north component is
+/// `(sin(dec) - sin(lat) sin(elevation)) / cos(lat)` up to sign, and
+/// `cos^2(elevation) - north^2` reduces to `cos^2(dec) sin^2(ha)`. Only the
+/// square is used, so the azimuth's quadrant convention does not enter; the
+/// sign is the hour angle's (east in the morning). Checked numerically in
+/// `the_west_component_closes_the_unit_vector_with_noaa_north`.
+fn in_plane_sun_direction(latitude_deg: f32, declination_deg: f32, hour_angle_deg: f32) -> Vec2 {
+    let elevation = solar_elevation_deg(latitude_deg, declination_deg, hour_angle_deg).to_radians();
+    let west = declination_deg.to_radians().cos() * hour_angle_deg.to_radians().sin();
+    Vec2::new(west, elevation.sin()).normalize_or_zero()
 }
 
 /// Converts real simulated time into (day_of_year, hour_of_day) under a
@@ -191,6 +212,34 @@ mod tests {
         let morning = sun_direction(45.0, 172.0, 8.0);
         let afternoon = sun_direction(45.0, 172.0, 16.0);
         assert!(morning.x.signum() != afternoon.x.signum() || morning.x == 0.0);
+    }
+
+    #[test]
+    fn equator_equinox_mid_morning_sun_is_at_45_degrees_in_the_plane() {
+        // At the equator on an equinox the sun moves in the east-west plane
+        // itself, so at hour angle -45 deg its in-plane angle is 45 deg
+        // (east and up components both 0.7071).
+        let dir = in_plane_sun_direction(0.0, 0.0, -45.0);
+        let angle = dir.y.atan2(-dir.x).to_degrees();
+        assert!((angle - 45.0).abs() < 1.0e-3, "angle={angle}");
+    }
+
+    #[test]
+    fn the_west_component_closes_the_unit_vector_with_noaa_north() {
+        // west^2 + north^2 + up^2 = 1, north from NOAA's azimuth relation.
+        for &(lat, dec, ha) in &[
+            (45.0f64, 23.44f64, -60.0f64),
+            (-30.0, -10.0, 75.0),
+            (60.0, 5.0, 120.0),
+            (10.0, -23.44, -20.0),
+        ] {
+            let (lat, dec, ha) = (lat.to_radians(), dec.to_radians(), ha.to_radians());
+            let up = lat.sin() * dec.sin() + lat.cos() * dec.cos() * ha.cos();
+            let north = (dec.sin() - lat.sin() * up) / lat.cos();
+            let west = dec.cos() * ha.sin();
+            let norm = west * west + north * north + up * up;
+            assert!((norm - 1.0).abs() < 1.0e-12, "norm={norm}");
+        }
     }
 
     #[test]
