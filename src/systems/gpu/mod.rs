@@ -16,6 +16,10 @@
 /// GPU-side constants (MAX_MATERIALS, workgroup sizes) are named here
 /// and must match their WGSL counterparts exactly.
 ///
+/// The total Lagrangian solid path (`SimConfig::total_lagrangian`) is CPU only:
+/// `GpuSimulation::new` and `with_device` refuse a config that turns it on
+/// instead of running the explicit solver in its place.
+///
 /// Enabled via `features = ["gpu"]`. Core library compiles without this feature.
 #[cfg(feature = "gpu")]
 pub mod pipeline;

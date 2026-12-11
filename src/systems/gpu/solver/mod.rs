@@ -253,6 +253,20 @@ fn build_bind_group_pool(
         .collect()
 }
 
+/// Refuses a configuration that asks for the total Lagrangian solid path
+/// (`SimConfig::total_lagrangian`). That path is CPU only; the shaders step
+/// the explicit solver, so honouring the flag silently would hand the caller
+/// a result from the wrong solver. Called first by every constructor, before
+/// any adapter or device is requested.
+pub(crate) fn refuse_total_lagrangian(config: &SimConfig) {
+    if config.total_lagrangian.is_some() {
+        panic!(
+            "the GPU path does not support the total Lagrangian solid path \
+             (SimConfig::total_lagrangian) yet; leave it off or run the CPU path"
+        );
+    }
+}
+
 impl GpuSimulation {
     /// Create a GpuSimulation, initialize wgpu, upload initial particle and material data.
     ///
@@ -263,6 +277,7 @@ impl GpuSimulation {
         particles: Vec<Particle>,
         registry: MaterialRegistry,
     ) -> Self {
+        refuse_total_lagrangian(&config);
         let instance = super::create_wgpu_instance();
 
         let adapter = instance
@@ -318,6 +333,7 @@ impl GpuSimulation {
         particles: Vec<Particle>,
         registry: MaterialRegistry,
     ) -> Self {
+        refuse_total_lagrangian(&config);
         // A material whose law the shaders do not implement would run with
         // another law in its place (zero stress, plain Tait fluid, NeoHookean
         // volume law), so refuse to start rather than simulate it wrongly.
@@ -433,3 +449,7 @@ impl GpuSimulation {
 // submodule (super::* private-field access) rather than a standalone integration test.
 #[cfg(test)]
 mod device_lost_tests;
+
+// The refusal of the precise path; needs no adapter, see refusal_tests.rs.
+#[cfg(test)]
+mod refusal_tests;
