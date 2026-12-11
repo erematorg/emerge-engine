@@ -276,12 +276,9 @@ impl Node {
                     continue;
                 }
                 let r_vec = bpos - pos;
-                let r2 = r_vec.length_squared();
-                // Skip self-interaction or particles within the softening radius.
-                if r2 < gp.eps2 {
-                    continue;
-                }
-                let norm_s = r2 + gp.eps2;
+                // Self-interaction is excluded by index above; every other pair, however
+                // close, takes the softened law (finite at r -> 0, continuous at r = eps).
+                let norm_s = r_vec.length_squared() + gp.eps2;
                 let scale = gp.g * bmass / (norm_s * norm_s.sqrt());
                 if scale.is_finite() {
                     total += r_vec * scale;
@@ -633,6 +630,107 @@ mod quadrupole_tests {
             "adding quadrupole moments should cut the error by >100x, not just help a \
              little: err_actual={err_actual:e} err_mono={err_mono:e} ratio={:.1}",
             err_mono / err_actual
+        );
+    }
+
+    /// Acceleration of every body in `bodies` (position, mass) under the field.
+    fn accelerations(bodies: &[(Vec2, f32)], g: f32, eps: f32, theta: f32) -> Vec<Vec2> {
+        let mut particles = Particles::default();
+        for &(x, m) in bodies {
+            particles.push(particle_at(x, m));
+        }
+        let mut field = NBodyGravityField::new(g, eps, theta);
+        field.max_bodies_per_node = 2;
+        field.prepare(&particles);
+        (0..bodies.len())
+            .map(|i| field.acceleration(&particles, i))
+            .collect()
+    }
+
+    /// Plummer magnitude `G m r / (r^2 + eps^2)^(3/2)` in f64, the file header's law.
+    fn plummer(g: f32, m: f32, r: f32, eps: f32) -> f64 {
+        let (g, m, r, eps) = (g as f64, m as f64, r as f64, eps as f64);
+        g * m * r / (r * r + eps * eps).powf(1.5)
+    }
+
+    /// Two bodies closer than the softening length still attract, each with the
+    /// Plummer value toward the other and opposite forces (Newton's third law).
+    #[test]
+    fn pair_closer_than_softening_attracts_with_the_plummer_value() {
+        let (g, eps, r) = (2.0_f32, 1.0_f32, 0.3_f32);
+        let (m0, m1) = (3.0_f32, 5.0_f32);
+        let bodies = [(Vec2::new(10.0, 10.0), m0), (Vec2::new(10.0 + r, 10.0), m1)];
+        let a = accelerations(&bodies, g, eps, 0.5);
+
+        let a0 = a[0].x as f64;
+        let a1 = a[1].x as f64;
+        let want0 = plummer(g, m1, r, eps);
+        let want1 = -plummer(g, m0, r, eps);
+        assert!(
+            want0 > 0.0 && (a0 - want0).abs() <= 1e-6 * want0,
+            "a0={a0} want={want0}"
+        );
+        assert!((a1 - want1).abs() <= 1e-6 * want0, "a1={a1} want={want1}");
+        assert_eq!(a[0].y, 0.0);
+        assert_eq!(a[1].y, 0.0);
+
+        let f0 = m0 as f64 * a0;
+        let f1 = m1 as f64 * a1;
+        assert!((f0 + f1).abs() <= 1e-6 * f0.abs(), "f0={f0} f1={f1}");
+    }
+
+    /// The pair force has no jump at r = eps: values just inside and just outside
+    /// agree with each other and with the Plummer law.
+    #[test]
+    fn pair_force_is_continuous_across_the_softening_length() {
+        let (g, eps, m) = (1.0_f32, 1.0_f32, 4.0_f32);
+        let at = |r: f32| {
+            let bodies = [(Vec2::new(10.0, 10.0), m), (Vec2::new(10.0 + r, 10.0), m)];
+            accelerations(&bodies, g, eps, 0.5)[0].x as f64
+        };
+        let inside = at(eps * (1.0 - 1e-3));
+        let outside = at(eps * (1.0 + 1e-3));
+        let exact = plummer(g, m, eps, eps);
+        assert!(
+            (inside - outside).abs() <= 1e-2 * exact,
+            "jump across eps: inside={inside} outside={outside}"
+        );
+        assert!(
+            (inside - exact).abs() <= 1e-2 * exact,
+            "inside={inside} exact={exact}"
+        );
+        assert!(
+            (outside - exact).abs() <= 1e-2 * exact,
+            "outside={outside} exact={exact}"
+        );
+    }
+
+    /// A close cluster (every separation below eps) conserves total momentum:
+    /// sum m_i a_i = 0 to round-off, since each pair acts with equal and opposite force.
+    #[test]
+    fn close_cluster_conserves_total_momentum() {
+        let eps = 1.0_f32;
+        let bodies = [
+            (Vec2::new(20.00, 20.00), 2.0_f32),
+            (Vec2::new(20.30, 20.10), 5.0),
+            (Vec2::new(19.80, 20.35), 1.0),
+            (Vec2::new(20.15, 19.70), 3.0),
+            (Vec2::new(20.45, 20.40), 4.0),
+            (Vec2::new(19.70, 19.85), 0.5),
+        ];
+        // theta = 0.05 keeps every body-to-body interaction a direct leaf sum.
+        let a = accelerations(&bodies, 1.5, eps, 0.05);
+
+        let mut net = Vec2::ZERO;
+        let mut scale = 0.0_f32;
+        for (&(_, m), &acc) in bodies.iter().zip(&a) {
+            net += m * acc;
+            scale += m * acc.length();
+        }
+        assert!(scale > 0.0, "cluster must feel mutual gravity");
+        assert!(
+            net.length() <= 1e-6 * scale,
+            "net force {net:?} vs sum of |forces| {scale}"
         );
     }
 }
