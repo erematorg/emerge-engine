@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main, master]
+    branches: [main, master, dev]
   pull_request:
 
 env:
@@ -64,6 +64,8 @@ jobs:
           - physics
           - grains
           - rods
+          - precise
+          - norton
           - rest
         include:
           - shard: lib
@@ -81,6 +83,14 @@ jobs:
               --test rod_network_branching --test rod_network_rigid_joints
               --test rod_phototropism --test rod_plasticity_integration
               --test rod_sleep_wake --test rod_soil_anchorage
+          # The total Lagrangian solver, the engine's target path. Norton is the
+          # slowest of them (measured locally at ~14 min), so it runs alone.
+          - shard: precise
+            args: >-
+              --test total_lagrangian_path --test modal_flight
+              --test kelvin_voigt_bar --test liquid_water --test zener
+          - shard: norton
+            args: "--test norton"
           - shard: rest
             args: >-
               --test autonomous_locomotion --test diagnostics
