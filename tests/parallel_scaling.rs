@@ -11,7 +11,7 @@ use glam::{IVec2, Vec2};
 
 const FRAME: f64 = 1.0 / 60.0;
 
-/// The clay drop's scene (`impact_local`'s `drop`): E2's clay block, tolerance
+/// The clay drop's scene (`impact_local`'s `drop`): the bounce's clay block, tolerance
 /// 1e-2, the sub-frame handoff on.
 fn run_d() -> Simulation {
     let clay = emerge::materials::physical_props::Elastic {

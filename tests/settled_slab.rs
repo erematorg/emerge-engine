@@ -8,7 +8,7 @@
 //! `rho g h^2 / (3 E)` exactly, relative to the floor. Measured relative to
 //! the slab's own lowest points (its outline on the bottom face, `y_b = 0`),
 //! the compression alone, not the contact's declared penetration into the
-//! floor (route C's `O(v dt)`, about 0.03 of a cell, which moves the whole
+//! floor (the velocity-held contact's `O(v dt)`, about 0.03 of a cell, which moves the whole
 //! slab down). A Kelvin-Voigt dashpot (shear viscosity `eta`, bulk `2 eta /
 //! 3`, the uniaxial pair of `kelvin_voigt_bar.rs`) damps the ringing from
 //! the stress-free spawn so the slab comes to rest; at rest it adds no

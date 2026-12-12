@@ -9,7 +9,7 @@
 //! module doc: "emerge supplies the controller math; it has no opinion on
 //! when or whether it runs"): this test gives it a fixed bias at
 //! construction and steps controller + physics every frame. emerge provides
-//! the capability; the host application decides when to invoke it.
+//! the capability; the caller decides when to invoke it.
 extern crate emerge_engine as emerge;
 use emerge::{
     Lnn, NeoHookeanMaterial, RatchetFrictionBoundary, SimConfig, Simulation, SpawnRegion,

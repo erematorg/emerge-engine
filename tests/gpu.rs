@@ -684,8 +684,8 @@ mod gpu_tests {
     /// `sync_particles_blocking` would for the same indices -- the whole point of the
     /// partial-readback path is to be cheaper, never to be a different (approximate or
     /// stale) answer. Spawns two disjoint disks (two "creature" ranges in a scene that
-    /// also has other particles between/around them, closer to the host application's real terrain+water+
-    /// creatures layout than a single contiguous spawn would be), steps real physics,
+    /// also has other particles between/around them, closer to a real terrain+water+
+    /// bodies layout than a single contiguous spawn would be), steps real physics,
     /// then compares a partial sync of both ranges against a full sync of the same
     /// particles.
     #[test]
@@ -742,15 +742,15 @@ mod gpu_tests {
         }
     }
 
-    /// Regression for a host application issue: `spawn_region`'s doc promises its
-    /// returned `Range<usize>` is stable ("the host application uses this as creature_id -> particle_range"),
+    /// Regression for a reported issue: `spawn_region`'s doc promises its
+    /// returned `Range<usize>` is stable (usable as a body id -> particle range map),
     /// so `step_frame`'s upload path must never spatially resort `self.particles` by grid
     /// cell (that's the GPU's own `particle_sort` pipeline's job, via a separate index
     /// buffer that never touches particle storage order).
     ///
     /// Tags a "creature" range with a distinct spawn-time-only marker per particle
     /// (`muscle_group_id = local index`), then repeatedly calls `mark_particles_dirty()`
-    /// before `step_frame()` every frame (the host application's real trigger via `drive_muscles`/
+    /// before `step_frame()` every frame (the real trigger in a muscle-driven scene, via `drive_muscles`/
     /// `update_damage`). The range must still map index-for-index to the same tags.
     #[test]
     fn gpu_particle_identity_stable_across_repeated_dirty_uploads() {
@@ -2244,17 +2244,17 @@ mod gpu_tests {
         }
     }
 
-    /// Stress-tests GPU per-step cost at the host application's stated target particle budget
-    /// (100k-500k particles @ 60fps) -- fixed grid_res=512
+    /// Stress-tests GPU per-step cost at a target particle budget of
+    /// 100k-500k particles @ 60fps -- fixed grid_res=512
     /// (well clear of the grid_resolution_cost cliff at 1024-2048), varying particle count.
     ///
     /// IMPORTANT CONTEXT: GpuSimulation has NO sleep/wake mechanism (unlike CPU Simulation,
     /// which partitions active/sleeping particles -- src/solver/mod.rs). Every step_frame()
-    /// processes every particle regardless of camera distance. The host application's chunk design assumes
-    /// "distant chunks are frozen by the sleep system" on a GPU-primary
-    /// architecture -- that assumption does not hold today. This test measures the cost of
-    /// that gap directly: if the host application's world has 500k total particles and none can sleep on GPU,
-    /// this is the per-step cost the host application would actually pay regardless of how many are on-screen.
+    /// processes every particle regardless of camera distance. A chunked world
+    /// design that assumes distant chunks are frozen by the sleep system, on a GPU-primary
+    /// architecture, would be wrong -- that assumption does not hold today. This test measures
+    /// the cost of that gap directly: if a world has 500k total particles and none can sleep on
+    /// GPU, this is the per-step cost paid regardless of how many are on-screen.
     ///
     /// Run with `cargo test --features gpu --test gpu gpu_particle_count_target_budget -- --nocapture`.
     #[test]
@@ -2380,9 +2380,8 @@ mod gpu_tests {
         }
     }
 
-    /// Same measurement as `gpu_particle_count_target_budget`, but sized to the 0.1.0 release's actual
-    /// target scene:
-    /// human-scale, single concurrent camera, a 320x180-cell viewport, not a larger
+    /// Same measurement as `gpu_particle_count_target_budget`, but sized to a
+    /// human-scale target scene: single concurrent camera, a 320x180-cell viewport, not a larger
     /// multi-camera figure. grid_res=320 here (not larger) because grid_clear/grid_update
     /// cost scales with grid_res^2 independent of particle count -- an oversized grid
     /// would overstate the per-step cost for this scene.
@@ -2502,7 +2501,8 @@ mod gpu_tests {
         }
     }
 
-    /// Baseline 2x2 grid (material x settle duration) for the per-frame CFL scan cost. Three rewrite attempts to cut
+    /// Baseline 2x2 grid (material x settle duration) for the per-frame CFL scan cost.
+    /// Three rewrite attempts to cut
     /// this block's measured ~10.5ms/frame cost all regressed ~2x specifically on long-settled
     /// granular scenes (confirmed real via this exact grid, not contention noise); all were
     /// reverted as unsafe to ship blind (a safe version needs the q-creep bug fixed first -- see
@@ -2589,9 +2589,9 @@ mod gpu_tests {
     }
 
     /// Correctness verification for the relaxed CFL coefficient (0.7, up from the 0.5 default)
-    /// that closed the gap to 55-60fps live (substeps
-    /// dropped 3->2 for DP-sand at the 50k target, sustained 60-64fps over thousands of real
-    /// frames with no visible instability) -- this test makes the same claim rigorously, with
+    /// that closed the gap to 55-60fps live
+    /// (substeps dropped 3->2 for DP-sand at the 50k target, sustained 60-64fps over thousands
+    /// of real frames with no visible instability) -- this test makes the same claim rigorously, with
     /// explicit assertions the live example doesn't have (no finite/J-collapse checks there).
     /// Long-settled, not just a quick smoke test, matching the scenario's duration.
     #[test]
@@ -2903,7 +2903,7 @@ mod gpu_tests {
     }
 
     /// Per-pass GPU timing for a pure fluid scene at ~50k particles. Fluids are core
-    /// host content, and `gpu_profile_passes_at_50k` above profiles NeoHookean only.
+    /// content, and `gpu_profile_passes_at_50k` above profiles NeoHookean only.
     /// This measures whether anything fluid-specific (the Tait EOS, the
     /// strict volume state) costs noticeably.
     #[test]
@@ -3081,7 +3081,7 @@ mod gpu_tests {
     /// measured 32-55% faster at 20k particles in its own bench) AND measured AFTER the scene
     /// settles, not right after spawn. Sleep/wake only helps once particles are actually at
     /// rest -- measuring a still-falling block (as the other test does) can't show its real
-    /// win. This matches the host application's actual common case better: a human standing near mostly-static
+    /// win. This matches the common case better: a human standing near mostly-static
     /// terrain, not a block in constant free-fall.
     #[test]
     #[ignore = "perf diagnostic (not correctness) -- 50k-particle GPU budget benchmark, multi-minute under software backends (WARP/lavapipe); run manually when investigating perf, not routine CI"]
@@ -3169,7 +3169,7 @@ mod gpu_tests {
     /// frame). Pushes 16 simultaneous radial impulses every frame for 20 frames and asserts
     /// particles stay finite and bounded -- the apply_impulses pass runs once per frame before
     /// any substep, so this checks the GPU-native impulse path under max simultaneous load
-    /// (e.g. many creature limbs pushing at once in the host application), not just the single-impulse smoke test.
+    /// (e.g. many limbs pushing at once), not just the single-impulse smoke test.
     #[test]
     fn gpu_apply_impulses_count_stress() {
         if !gpu_available() {
@@ -3241,8 +3241,8 @@ mod gpu_tests {
             500_000.0 / max_particles_by_binding as f64 * 100.0
         );
 
-        // Sanity: the host application's stated 500k-particle target must fit under whatever this hardware
-        // actually reports -- if this ever fails, the host application's budget assumption is unreachable
+        // Sanity: the 500k-particle target must fit under whatever this hardware
+        // actually reports -- if this ever fails, the budget assumption is unreachable
         // regardless of compute speed, on any hardware reporting limits this low.
         assert!(
             max_particles_by_binding >= 500_000,
@@ -3252,7 +3252,7 @@ mod gpu_tests {
     }
 
     /// Pushes GPU particle count toward the storage-binding ceiling (~1.19M particles at the
-    /// default 128MiB limit) to find the compute wall beyond the host application's stated 500k target --
+    /// default 128MiB limit) to find the compute wall beyond the stated 500k target --
     /// answering "what happens past the documented budget" with measurement, not guesswork.
     #[test]
     #[ignore = "perf diagnostic (not correctness) -- pushes toward the ~1.19M particle storage-binding ceiling, multi-minute under software backends (WARP/lavapipe); run manually when investigating perf, not routine CI"]
@@ -3301,9 +3301,9 @@ mod gpu_tests {
     }
 
     /// Combined realistic worst case: sand terrain + water + creature bodies (viscoelastic
-    /// with active-stress fields populated) sharing one grid at the host application's actual particle budget,
+    /// with active-stress fields populated) sharing one grid at the target particle budget,
     /// all at once -- not one axis at a time. This is the integration test that actually answers
-    /// "does the host application's real scene hold together," not just "does each isolated axis scale."
+    /// "does a real scene hold together," not just "does each isolated axis scale."
     ///
     /// `#[ignore]`d: the scene diverges. With water eos_stiffness=1.28e5 and
     /// max_substeps_per_step=8, substeps run 17-128/frame over frames 0-8 (2-16x the
@@ -4393,10 +4393,11 @@ mod gpu_tests {
         );
     }
 
-    /// Per-pass GPU timestamp profiling of the multi-field contact system, at the host application's
-    /// confirmed particle ceiling (~50k). `gpu_profile_passes_at_50k` above profiles the
+    /// Per-pass GPU timestamp profiling of the multi-field contact system, at the
+    /// ~50k particle ceiling. `gpu_profile_passes_at_50k` above profiles the
     /// base solver at 50k with no contact (single NeoHookean material, no
-    /// `contact_group`), proving the base solver hits 60-66fps at this scale -- but `resolve_contact` didn't exist yet then.
+    /// `contact_group`), proving the base solver hits 60-66fps at this scale
+    /// -- but `resolve_contact` didn't exist yet then.
     /// This asks the remaining question: at the same ~50k scale, with a contact-active
     /// body resting on real DP sand terrain, what does `resolve_contact` cost relative
     /// to the other 7 passes, measured directly via
@@ -4415,7 +4416,7 @@ mod gpu_tests {
         const SNAKE_CONTACT_GROUP: u32 = 1;
         // Same terrain/body aspect ratios as `gpu_snake_on_terrain_muscle_activity_
         // displaces_real_sand` above, scaled ~3x linearly (~9x particles: 5,376 -> ~48k)
-        // to sit at the host application's real ~50k ceiling instead of that test's smaller diagnostic scale.
+        // to sit at the real ~50k ceiling instead of that test's smaller diagnostic scale.
         let config = SimConfig {
             contact_friction: 0.5,
             max_substeps_per_step: 128,
@@ -5412,7 +5413,8 @@ mod gpu_tests {
         const DT: f32 = 0.1;
         // Moderately strong gravity -- 100x jellies_gpu's own weak -0.3
         // (not literal Earth g=981, which mixes in a SEPARATE CFL/substep
-        // regime for this soft material). This is the realistic "user turns gravity up and
+        // regime for this soft material -- see this test's own git history).
+        // This is the realistic "user turns gravity up and
         // it's too strong" regime the original bug report is actually about.
         let config = SimConfig {
             max_substeps_per_step: 64,

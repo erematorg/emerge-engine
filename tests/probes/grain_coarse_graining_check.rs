@@ -246,7 +246,8 @@ fn coarse_graining_alpha_2_real_wallclock_speedup() {
 /// file's earlier tests) is not a trustworthy basis for a production
 /// decision, matching this project's own established "n seeds, check
 /// batch-to-batch convergence" discipline (the same discipline the
-/// original 28.55deg figure was built on, which the single-seed run did not reproduce -- this settles whether
+/// original 28.55deg figure was built on, which a later
+/// single-seed run did not reproduce -- this settles whether
 /// that was real seed variance or something else). Honest report:
 /// mean, min, max, and standard deviation across seeds for BOTH fine and
 /// coarse, at the project's own already-calibrated rolling_friction=2.00.

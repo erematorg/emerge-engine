@@ -179,7 +179,7 @@ fn a_zener_rod_dropped_on_its_end_leaves_with_the_exact_restitution() {
 }
 
 /// In the record's band: the rod's quarter-wave near 530 Hz (`E` 4.6e8 Pa,
-/// `c` near 678 m/s), the E2 block's own band, against the exact
+/// `c` near 678 m/s), the bounce block's own band, against the exact
 /// restitution 0.64039 of the reference's table, at 1 cm and 0.5 cm cells.
 /// Criterion fixed before measuring: the restitution within 5 % at the
 /// finest cell run. The energy split is reported, under the gap declared

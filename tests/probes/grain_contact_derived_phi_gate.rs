@@ -1,6 +1,7 @@
 //! A gate for real DEM-to-continuum homogenization of poured-pile sand:
 //! does `GrainPopulation::effective_friction_angle_deg` (a real,
-//! Bagi/Christoffersen contact-force-to-stress mapping, added -- see `src/spacetime/grains/population.rs`) recover a friction
+//! Bagi/Christoffersen contact-force-to-stress mapping, see
+//! `src/spacetime/grains/population.rs`) recover a friction
 //! angle consistent with this project's own already-converged, real
 //! GEOMETRIC repose-angle measurement (23.87deg, n=20 seeds,
 //! `grain_coarse_graining_check.rs::coarse_graining_alpha_2_multi_

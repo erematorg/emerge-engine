@@ -2,14 +2,15 @@
 //! element: the real-time step's first measurement, taken before any
 //! optimisation. Each scene is one element of the physics, profiled alone,
 //! so a later element (or a lever) adds one row, not a new profile:
-//! E1 an elastic block at rest, E2 an elastic block bouncing on the floor
-//! (contact, the step controller), E3 a block sliding on a Coulomb floor
-//! (friction), E4 two blocks colliding (body-body contact), E5 a
-//! Kelvin-Voigt bar ringing down (the dashpot), E6 a J2 block splatting
-//! (plasticity), E7 a clay block landing on a stiff one (two materials in
-//! contact); E1 and E4 also at 2 and 4 times the particles and on 1, 4
-//! and 8 threads; E2 also under the step tolerance's earlier scale; E1
-//! with the modal rest and E2 with the modal flight.
+//! the resting block (an elastic block at rest), the bounce (an elastic
+//! block bouncing on the floor: contact, the step controller), the slide (a
+//! block sliding on a Coulomb floor: friction), the collision (two blocks
+//! colliding: body-body contact), the Kelvin-Voigt bar (ringing down: the
+//! dashpot), the J2 splat (plasticity), the clay on a stiff block (two
+//! materials in contact); the resting block and the collision also at 2 and
+//! 4 times the particles and on 1, 4 and 8 threads; the bounce also under the
+//! step tolerance's earlier scale; the resting block with the modal rest and
+//! the bounce with the modal flight.
 //!
 //! Each prints one row: milliseconds per frame by phase (the frame's own
 //! always-on timers, `TotalLagrangianFrame::timing`, every try's time
@@ -346,14 +347,14 @@ fn on_threads(threads: usize, run: impl FnOnce() + Send) {
         .install(run);
 }
 
-/// E1: an 8 by 4 block (times `scale`) at rest on the floor, 30 frames.
+/// The resting block: an 8 by 4 block (times `scale`) at rest on the floor, 30 frames.
 /// Gate: the worst balance over the weight scale (its test: below 1e-6).
 fn e1_rest(scale: (i32, i32)) {
     let config = config(RES * scale.0 as usize, 1e-1);
     e1_rest_with(config, scale, &format!("E1 rest x{}", scale.0 * scale.1));
 }
 
-/// E1 under `config` (the path's options), its row labelled `label`.
+/// The resting block under `config` (the path's options), its row labelled `label`.
 fn e1_rest_with(config: SimConfig, scale: (i32, i32), label: &str) {
     let mut sim = Simulation::empty(config);
     let id = sim
@@ -371,14 +372,14 @@ fn e1_rest_with(config: SimConfig, scale: (i32, i32), label: &str) {
     frame_classes(label, &t);
 }
 
-/// E2: the 8 by 4 block dropped 10 cells, 45 frames, the step tolerance
+/// The bounce: the 8 by 4 block dropped 10 cells, 45 frames, the step tolerance
 /// `tolerance`. Gate: the deepest sink below the floor over the declared
 /// penetration `v dt` (its test: at most 1).
 fn e2_bounce(tolerance: f64, label: &str) {
     e2_bounce_damped(tolerance, 0.0, label);
 }
 
-/// E2 with the generic Newtonian dashpot in the clay (shear viscosity
+/// The bounce with the generic Newtonian dashpot in the clay (shear viscosity
 /// `eta` Pa s, bulk `2 eta / 3`, as `tests/kelvin_voigt_bar.rs`): a scene
 /// parameter, the material's own damping, not a change of method. For
 /// scale: the block's first mode `omega = pi c / L` (c = sqrt(E / rho), L
@@ -388,7 +389,7 @@ fn e2_bounce_damped(tolerance: f64, eta_pa_s: f32, label: &str) {
     e2_bounce_with(config(RES, tolerance), eta_pa_s, label);
 }
 
-/// E2 under `config` (the path's options), the clay's viscosity `eta`.
+/// The bounce under `config` (the path's options), the clay's viscosity `eta`.
 fn e2_bounce_with(config: SimConfig, eta_pa_s: f32, label: &str) {
     let mut sim = Simulation::empty(config);
     let mut material = CorotatedMaterial::from_physical(&clay(), &config);
@@ -412,7 +413,7 @@ fn e2_bounce_with(config: SimConfig, eta_pa_s: f32, label: &str) {
     frame_classes(label, &t);
 }
 
-/// E3: the block sliding at 1 m/s on a Coulomb floor, mu 0.3, 30 frames.
+/// The slide: the block sliding at 1 m/s on a Coulomb floor, mu 0.3, 30 frames.
 /// Gate: the travel over the exact stop distance `v0^2 / (2 mu g)`.
 fn e3_slide() {
     let config = config(RES, 1e-1);
@@ -446,7 +447,7 @@ fn e3_slide() {
     frame_classes("E3 slide", &t);
 }
 
-/// E4: two 6 by 4 blocks (times `scale`) closing at 0.25 m/s, 30 frames.
+/// The collision: two 6 by 4 blocks (times `scale`) closing at 0.25 m/s, 30 frames.
 /// Gate: the horizontal momentum's drift (its test: below 1e-5).
 fn e4_collision(scale: (i32, i32)) {
     let config = config(RES * scale.0 as usize, 1e-1);
@@ -486,7 +487,7 @@ fn e4_collision(scale: (i32, i32)) {
     frame_classes(&label, &t);
 }
 
-/// E7: two materials in contact, the 6 by 4 clay block dropped 6 cells onto
+/// The clay on a stiff block: two materials in contact, the 6 by 4 clay block dropped 6 cells onto
 /// an 8 by 4 block of the path's rigid stand-in (`E` 1 GPa, the clay's
 /// density and `nu`, as `tests/total_lagrangian_path.rs`'s stiff slide)
 /// resting on the floor, 45 frames. Gate: the clay's lowest particle above
@@ -534,7 +535,7 @@ fn e7_two_materials() {
     frame_classes(label, &t);
 }
 
-/// E5: the Kelvin-Voigt bar of `tests/kelvin_voigt_bar.rs` (32 by 2 cells,
+/// The Kelvin-Voigt bar of `tests/kelvin_voigt_bar.rs` (32 by 2 cells,
 /// E 100 kPa, nu 0, eta 50 Pa s, no gravity, 2 ms frames), 100 frames.
 /// Gate: the damping ratio from the mechanical energy's mean decay (a
 /// least-squares line through `ln E`, `E ~ exp(-2 zeta omega t)`) over the
@@ -600,7 +601,7 @@ fn e5_kelvin_voigt() {
     frame_classes("E5 Kelvin-Voigt bar", &t);
 }
 
-/// E6: the J2 block of the splat test (E 1 MPa, nu 0.3, Y 20 kPa, 1700
+/// The J2 splat: the J2 block of the splat test (E 1 MPa, nu 0.3, Y 20 kPa, 1700
 /// kg/m^3) dropped 10 cells, 40 frames. Gate: the area's change over its
 /// derived bound `sqrt(2 A0 E_el / K) + n eps_f32 A0` (its test: at most 1).
 fn e6_splat() {
@@ -674,7 +675,7 @@ fn profile_e2_bounce() {
     });
 }
 
-/// E2 under the step tolerance's earlier scale, the start's total energy
+/// The bounce under the step tolerance's earlier scale, the start's total energy
 /// with gravity's potential from the grid's corner: the controller decides
 /// against `tol sqrt(E)`, so the same decisions come back exactly with the
 /// present scale and `tol sqrt(start_energy / tolerance_energy)`; no
@@ -696,7 +697,7 @@ fn profile_e2_bounce_at_the_earlier_scale() {
     });
 }
 
-/// E2 at a looser and a tighter step tolerance (a lever that changes the
+/// The bounce at a looser and a tighter step tolerance (a lever that changes the
 /// answer, so each row's gate stands beside its cost): how much of the
 /// impacts' steps the tolerance sets.
 #[test]
@@ -708,9 +709,9 @@ fn profile_e2_bounce_tolerances() {
     });
 }
 
-/// E2 with the clay's own damping at three viscosities and two step
-/// tolerances: a scene parameter (real clay is not undamped), measured for
-/// a decision, not a method change.
+/// The bounce with the clay's own damping at three viscosities and two step
+/// tolerances: a scene parameter (real clay is not undamped), measured as a
+/// deliberate choice, not a method change.
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
 fn profile_e2_bounce_damped() {
@@ -727,7 +728,7 @@ fn profile_e2_bounce_damped() {
     });
 }
 
-/// E1 with the modal rest (`with_modal_rest`) and E2 with the modal flight
+/// The resting block with the modal rest (`with_modal_rest`) and the bounce with the modal flight
 /// (`with_modal_flight`, at the tolerance of `impact_local`'s runs): the
 /// path's options for a resting and a flying body, each its own row.
 #[test]
@@ -783,7 +784,7 @@ fn profile_e6_splat() {
     });
 }
 
-/// E1 and E4 at 2 and 4 times the particles (the blocks twice as wide,
+/// The resting block and the collision at 2 and 4 times the particles (the blocks twice as wide,
 /// then twice as tall too; the domain as wide as needed).
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
@@ -796,7 +797,7 @@ fn profile_size_scaling() {
     });
 }
 
-/// E1 and E4 on 1, 4 and 8 threads.
+/// The resting block and the collision on 1, 4 and 8 threads.
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
 fn profile_thread_scaling() {

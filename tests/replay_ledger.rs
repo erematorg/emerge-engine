@@ -1,4 +1,4 @@
-//! Replays with their energy ledger, for viewing: the E2 clay block and the
+//! Replays with their energy ledger, for viewing: the bounce's clay block and the
 //! Norton plasticine block dropped on the floor on the total Lagrangian
 //! path, every frame's positions, the energy's parts, the heat by origin,
 //! the walls' work, the balance against what the solves allow, and the wall

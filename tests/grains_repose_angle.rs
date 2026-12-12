@@ -366,9 +366,10 @@ fn column_collapse_sanity_short_horizon_no_explosion() {
 /// THE real question this whole test file exists for: does grain-grain
 /// rolling resistance hold a STABLE runout ratio over a long
 /// horizon, the same discipline (multiple checkpoints, not a single early
-/// snapshot) that caught Cosserat's own false positive (looked perfect at step 200, proved worse than baseline by step
+/// snapshot) that caught Cosserat's own false positive earlier
+/// (looked perfect at step 200, proved worse than baseline by step
 /// 1000+). A real answer either way is valuable: stabilization
-/// would be the first mechanism to actually do this; continued
+/// would be the first mechanism so far to actually do this; continued
 /// growth would mean even real grain-scale rolling resistance, at this
 /// calibration, isn't sufficient either -- both are honest findings,
 /// not something to bias the test toward.

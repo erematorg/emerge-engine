@@ -45,7 +45,7 @@
 //! 0.13 mm narrower), the yielded base flowing into the relief. The three
 //! cells are 2 cm (6 cells high, 3 patches), 1 cm and 0.5 cm.
 //!
-//! The step tolerance, 1e-4: route C's contact lets a point reach a wall by
+//! The step tolerance, 1e-4: the contact, held in velocity, lets a point reach a wall by
 //! `O(v dt)` before holding it, and on the side walls that lateral give is
 //! plastic flow kept for good. Measured at 2 cm (with the controller's
 //! earlier scale, the start's total energy): 1.204 of exact at tolerance

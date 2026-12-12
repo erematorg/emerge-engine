@@ -1981,7 +1981,7 @@ fn mean_substep_dt_splits_the_advanced_step_over_its_substeps() {
     );
 }
 
-// --- Host application integration API tests ---
+// --- Host-application integration API tests ---
 
 #[test]
 fn apply_impulse_shifts_velocity() {

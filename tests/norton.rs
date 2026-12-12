@@ -1,6 +1,6 @@
 //! Norton's power-law flow on the total Lagrangian path: Sapozhnikov and
-//! Ignatova's technical plasticine (`ViscoplasticRecord`) dropped as E2's
-//! block, its energy ledger closed every frame; Roma Plastilina's measured
+//! Ignatova's technical plasticine (`ViscoplasticRecord`) dropped as the
+//! bounce's block of `tests/realtime_profile.rs`, its energy ledger closed every frame; Roma Plastilina's measured
 //! law at a drop test's speed; and the paths that do not carry the law
 //! refusing it.
 
@@ -17,7 +17,7 @@ use glam::{IVec2, Vec2};
 /// (Crandall et al. 1970's, `ViscoelasticRecord`'s 119 lb/ft^3), declared.
 const RHO_STAND_IN: f64 = 119.0 * 0.453_592_37 / (0.3048 * 0.3048 * 0.3048);
 
-/// E2's block (8 x 4 cm, its bottom 10 cells above the floor, 1 cm cells,
+/// The bounce's block (8 x 4 cm, its bottom 10 cells above the floor, 1 cm cells,
 /// 1/60 s frames) of the record at Young's modulus `e_pa`, step tolerance
 /// 1e-2.
 fn drop(e_pa: f64) -> Simulation {

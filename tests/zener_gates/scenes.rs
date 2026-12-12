@@ -5,7 +5,7 @@ use super::*;
 
 /// The cost of the branches (report only, criteria none): Newton
 /// iterations, GMRES products and wall time per frame, with and without
-/// Plasticine's spectrum, on E2's drop (the clay block dropped 10 cells,
+/// Plasticine's spectrum, on the bounce's drop (the clay block dropped 10 cells,
 /// 45 frames) and on the settled slab's scene (30 frames). The spectrum on
 /// these scenes' moduli is a cost measurement, not a material: the record's
 /// relaxed moduli are not set (its declared gap). Wall times mean something
@@ -113,7 +113,7 @@ fn probe_relaxation_cost() {
 
 /// The Plasticine block: a scene built from one record whole
 /// (`ViscoelasticRecord::plasticine_crandall_1970_fresh`: its relaxed
-/// moduli, Poisson's ratio, density and spectrum), the E2 drop's geometry
+/// moduli, Poisson's ratio, density and spectrum), the bounce drop's geometry
 /// (8 by 4 cm, 10 cells above the floor, 1 cm cells, 1/60 s frames).
 /// Report only: its impact strains are far beyond the record's linear limit
 /// (counted, `relaxation_beyond`), and no plastic law is paired with the
@@ -128,7 +128,7 @@ fn probe_plasticine_block_drop() {
         "Plasticine block ({}): E_r {:.3e} Pa, nu {}, rho {} kg/m^3",
         record.state, record.relaxed.e_pa, record.relaxed.nu, record.relaxed.rho_kg_m3
     );
-    // The step tolerance the E2 drop runs at, then tighter: whether the
+    // The step tolerance the bounce drop runs at, then tighter: whether the
     // hopping at the frame rate after the first impacts, with almost no heat,
     // is the long steps' (an artefact of the time step) or the scene's.
     // Measured: at 1e-1 the block hops (0.147 m/s at frames 31-45, 14 of

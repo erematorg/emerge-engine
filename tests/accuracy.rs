@@ -3470,8 +3470,8 @@ fn earth_gravity_freefall_velocity_matches_gt() {
 /// **Hydrostatic pressure profile** -- a column of water at rest under gravity must
 /// develop pressure p(depth) = ρ·g·depth (Pascal's law), the most basic fluid benchmark.
 ///
-/// Water via `Fluid` (the host application's property-struct path): ρ=1000 kg/m³, η=0.001 Pa·s,
-/// weakly-compressible EOS (bulk_modulus_pa=2.25e5, the host application's `WATER_PROPS` choice, after
+/// Water via `Fluid` (the property-struct path): ρ=1000 kg/m³, η=0.001 Pa·s,
+/// weakly-compressible EOS (bulk_modulus_pa=2.25e5, a common choice for water, after
 /// Becker & Teschner 2007's weakly compressible practice). Settles under
 /// `SimConfig::earth`'s g=9.81 until the EOS pressure reaches quasi-equilibrium (a
 /// fluid's pressure responds to local density directly and fast, unlike sand's
@@ -3506,8 +3506,7 @@ fn hydrostatic_pressure_matches_rho_g_h() {
         ..SimConfig::earth(GRID_RES, dx_m, dt_s)
     };
 
-    // Weakly compressible water, the host application's `WATER_PROPS` choice (see the host application's
-    // world::materials doc).
+    // Weakly compressible water (bulk modulus 2.25e5 Pa, as in the doc comment above).
     let water = emerge::Fluid {
         rho_kg_m3: 1000.0,
         eta_pa_s: 0.001,

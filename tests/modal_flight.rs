@@ -1,6 +1,6 @@
 //! A lone body's flights between contacts carried by its modes
 //! (`TotalLagrangianConfig::with_modal_flight`): the clay block of
-//! `tests/realtime_profile.rs`'s E2 dropped on the floor, every contact
+//! `tests/realtime_profile.rs`'s bounce dropped on the floor, every contact
 //! stepped, every flight frame flown with no step.
 
 extern crate emerge_engine as emerge;
