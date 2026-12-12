@@ -2,7 +2,7 @@ extern crate emerge_engine as emerge;
 
 /// Headless simulation -- no rendering, no Bevy, no feature flags.
 ///
-/// Demonstrates the full emerge integration API:
+/// Demonstrates the full emerge integration API for a host application:
 ///   SimConfig / SpawnRegion / material registration / step_n()
 ///   phase rules / particles_near / apply_impulse / material_state / diagnostics
 ///
@@ -157,7 +157,7 @@ fn main() {
     .material(&config);
 
     // Phase rule: jelly particles moving fast under compression become sand-like.
-    // The host application uses this pattern for matter-state transitions (water->ice, rock->gravel).
+    // Callers use this pattern for matter-state transitions (water->ice, rock->gravel).
     let mut solver = Simulation::new(config, jelly_spawn)
         .with_default_material(jelly)
         .with_material(SAND_ID, sand)
@@ -209,7 +209,7 @@ fn main() {
     }
 
     // Sensor demo: count how many sand particles are near the jelly centroid.
-    // Used by creatures to sense local material composition.
+    // A creature controller can use this to sense local material composition.
     let jelly_state = solver.material_state(JELLY_ID);
     let center = jelly_state.centroid;
     let sand_nearby = solver.count_near(center, 8.0, SAND_ID);

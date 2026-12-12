@@ -23,7 +23,7 @@ use glam::{IVec2, Vec2};
 /// for the headless proof.
 ///
 /// Driven by an `Lnn` (Liquid Time-constant Network) continuous-time CPG, not a
-/// hand-coded sine wave -- the same controller the host application's creatures use. A bilateral
+/// hand-coded sine wave -- the same controller a creature can use. A bilateral
 /// (two-ring, mutually-inhibiting) CPG: left/right steer by biasing one ring
 /// harder than the other. NOTE: this body is a straight, non-bending column, so
 /// "steering" here shifts which half drives harder but cannot produce a real

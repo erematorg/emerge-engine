@@ -2,7 +2,7 @@
 //!
 //! Groups:
 //!   step_scaling          -- full solver.step() at varying particle counts (regression guard)
-//!   mixed_materials       -- step() with sand + fluid + jelly simultaneously (game workload)
+//!   mixed_materials       -- step() with sand + fluid + jelly simultaneously (host-application workload)
 //!   material_count_scaling -- step() at fixed particle count, varying distinct material count
 //!   force_field_scaling   -- step() at fixed particle count, varying active force field count
 //!   grid_resolution_scaling -- step() at fixed particle count, varying grid resolution
@@ -298,7 +298,7 @@ fn bench_grid_update(c: &mut Criterion) {
 
 // â”€â”€ mixed_materials â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 //
-// Game workload: sand terrain + Newtonian water + viscoelastic creature bodies active in the same
+// Host-application workload: sand terrain + Newtonian water + viscoelastic creature bodies active in the same
 // substep. Material dispatch branches across all three plasticity paths simultaneously.
 
 const SAND_ID: u32 = 1;
@@ -372,7 +372,7 @@ fn bench_mixed_materials(c: &mut Criterion) {
 //
 // Fixed-size regions, varying number of distinct active materials (1..MAX_MATERIAL_SLOTS).
 // Stresses per-particle material dispatch (registry lookup + kirchhoff_stress vtable call) as
-// material diversity grows -- the axis the host application pushes as it adds more constitutive models to one scene.
+// material diversity grows -- the axis a host application pushes as it adds more constitutive models to one scene.
 
 fn build_material_count_sim(k: usize) -> Simulation {
     let config = base_config();
@@ -460,7 +460,7 @@ fn bench_force_field_scaling(c: &mut Criterion) {
 // (HashMap keyed by touched cell index, src/grid/mod.rs) -- this should stay flat as
 // grid_res grows, confirming cost tracks particle count, not domain size. The GPU grid is
 // dense (grid_res² buffer, src/gpu/buffers.rs) and does NOT have this property -- this bench
-// is the CPU-side baseline that motivates a sparse GPU grid for the host application's planetary scale (roadmap).
+// is the CPU-side baseline that motivates a sparse GPU grid for planetary scale (roadmap).
 
 fn build_grid_res_sim(grid_res: usize) -> Simulation {
     let config = SimConfig::standard(grid_res, 0.1, Vec2::new(0.0, -0.3));

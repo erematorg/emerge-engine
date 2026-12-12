@@ -41,7 +41,8 @@ fn make_sim() -> Simulation {
     // Smaller pile + coarser spacing -- ~760 particles instead of ~5500 (a
     // real ~7x cut: half the linear size, 2x the spacing = 4x fewer per
     // unit area), specifically so this stays interactive on CPU-only debug
-    // stepping. Same real scene/physics, just fewer particles -- the earlier work already confirmed the pile's qualitative
+    // stepping. Same real scene/physics, just fewer particles -- an
+    // earlier run already confirmed the pile's qualitative
     // behavior is resolution-independent (2x height + 2x density gave the
     // same result), so shrinking it doesn't change what's being shown.
     let height = 8.0f32;

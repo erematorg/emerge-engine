@@ -28,7 +28,7 @@ use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::window::{Window, WindowId};
 
-// 128 (matches the host application's own mpm::World::GRID_RES), small enough that the whole domain -- pour
+// 128 (a typical host-application grid resolution), small enough that the whole domain -- pour
 // point AND floor -- fits in frame at the default camera zoom. GRID=512 was technically safe
 // re: the grid_resolution_cost cliff (1024-2048) but made the floor invisible off-camera,
 // making it impossible to actually see whether sand was piling up.
@@ -200,7 +200,7 @@ impl State {
     }
 
     /// Reads back current particles, appends a new batch, and rebuilds the whole
-    /// GpuSimulation + Renderer. Times the stall explicitly -- this IS the cost of the host application's
+    /// GpuSimulation + Renderer. Times the stall explicitly -- this IS the cost of the
     /// missing "spawn at runtime" capability, made visible instead of averaged away.
     fn grow(&mut self) {
         let stall_start = std::time::Instant::now();
