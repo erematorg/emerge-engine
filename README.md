@@ -28,6 +28,8 @@ The method is the Material Point Method, specifically MLS-MPM (Hu et al.
 2018, [doi:10.1145/3197517.3201293](https://doi.org/10.1145/3197517.3201293)), the same family of solver used in visual effects and in computational
 geomechanics.
 
+The target solver is the precise path (total Lagrangian, f64, SI units, exact energy ledger), while the explicit MPM solver described here is deprecated and kept for maintenance only (bug fixes and documentation) because it still carries water, sand, snow, plants and the GPU path.
+
 ## Why it is built this way
 
 **The physics is meant to be real, not merely convincing.** Every material
@@ -56,7 +58,8 @@ in research, in a museum, in a classroom -- not only inside a game.
 
 Not a game engine. No entity system, no game loop, no asset pipeline, no
 renderer beyond a debug view. It advances particles and answers questions
-about regions of space; everything else belongs to the caller. It is usable
+about regions of space; everything else belongs to the caller. It was built
+as the physics engine of a host application and is usable
 standalone by anything needing the same solver.
 
 Pure Rust on the CPU path. An optional wgpu backend runs the entire pipeline

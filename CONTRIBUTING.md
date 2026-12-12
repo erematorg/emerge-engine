@@ -62,6 +62,8 @@ src/
                       diagnostics/ plugin system · health · per-material stats
 ```
 
+The target solver is the precise path (`spacetime/total_lagrangian`: total Lagrangian, f64, SI units, exact energy ledger), while the explicit MPM solver (`Simulation::step`) is deprecated and kept for maintenance only (bug fixes and documentation) because it still carries water, sand, snow, plants and the GPU path.
+
 Every domain root is a `mod.rs` inside its own folder (`energy/mod.rs`, not a
 sibling `energy.rs`) -- keeps `lib.rs` the only file at the true top level,
 each domain visually self-contained in its own directory rather than spread
