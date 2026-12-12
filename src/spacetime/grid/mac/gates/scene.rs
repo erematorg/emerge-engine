@@ -594,7 +594,7 @@ impl Scene {
     /// One implicit, energy-momentum conserving step of the solid: the
     /// total Lagrangian step (`total_lagrangian::step_total_lagrangian_contact`),
     /// its grid on the configuration of its first step, the tank's walls
-    /// held by the contact condition in velocity (route C), frictionless.
+    /// held by the contact condition in velocity, frictionless.
     pub(super) fn conserving_substep(
         &mut self,
         mu: f32,

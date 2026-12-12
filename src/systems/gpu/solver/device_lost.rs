@@ -18,7 +18,7 @@ impl GpuSimulation {
     /// device holds one lost-callback and one uncaptured-error handler
     /// (single-slot storage, wgpu-27.0.1's `ErrorSinkRaw`), so registering
     /// here could silently replace the caller's. Call this after
-    /// `with_device()` if you (like the host application) have no device-lost handling of your
+    /// `with_device()` if you have no device-lost handling of your
     /// own; if you have registered your own callback or handler, don't, since
     /// the second registration replaces the first (wgpu's behavior).
     ///

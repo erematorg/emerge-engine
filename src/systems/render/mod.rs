@@ -1080,7 +1080,7 @@ impl Renderer {
     }
 
     /// Light direction for `render_grid_volume`/surface-reconstruction
-    /// shading; host callers should pass `SimConfig::light_dir`, the value that
+    /// shading; callers should pass `SimConfig::light_dir`, the value that
     /// drives `rod::Phototropism`, not a separate one.
     /// Set the mass of one fully-occupied grid cell, so the grid-volume and
     /// surface density thresholds mean "fraction of a full cell" rather than

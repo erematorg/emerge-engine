@@ -10,7 +10,7 @@
 ///   CPU uploads GpuStepParams (dt, gravity, etc.) once per substep
 ///   GPU runs 4 compute passes on particle + grid buffers in VRAM
 ///   CPU downloads particles once per frame only if plasticity is needed
-///   Host renders: reads the particle buffer directly via shared wgpu Device
+///   A caller's renderer can read the particle buffer directly via the shared wgpu Device
 ///
 /// Physics constants: KERNEL_D_INVERSE=4.0 is a fixed B-spline constant; other params come from SimConfig.
 /// GPU-side constants (MAX_MATERIALS, workgroup sizes) are named here

@@ -88,7 +88,7 @@ pub struct GpuBuffers {
     /// Impulse descriptors for the apply_impulses pass -- UNIFORM | COPY_DST
     pub impulse_params: wgpu::Buffer,
     /// Force-sleep/force-wake-by-tag entries for the force_fields pass -- UNIFORM | COPY_DST.
-    /// Minimal hook for the host application's future chunk system -- see `GpuSleepWakeParams` doc comment.
+    /// Minimal hook for a caller's chunk system -- see `GpuSleepWakeParams` doc comment.
     pub sleep_wake_params: wgpu::Buffer,
     /// Sorted particle index permutation -- STORAGE.
     /// Written once per frame by the particle_sort count→scan→scatter pipeline (block-level

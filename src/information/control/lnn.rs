@@ -1,4 +1,4 @@
-// Lives in emerge, not the host application: a deliberate exception
+// Lives in emerge, not in a host application: a deliberate exception
 // that doesn't participate in the substep loop at all -- a standalone ODE
 // the caller integrates, writing its output into
 // `Particle::activation`/`activation_dir` between steps.
@@ -193,8 +193,8 @@ impl Lnn {
         //
         // The resulting period (~9.6 s for 4-per-ring at period=1.0) is slower
         // than a fast animal's gait but suits the earthworm/lamprey-style
-        // peristaltic crawl this controller drives (see `world::creature` in
-        // the host application): earthworm peristaltic waves are slow.
+        // peristaltic crawl this controller drives: earthworm peristaltic
+        // waves are slow.
         //
         // Connection structure, excite-next / inhibit-antiphase: Getting 1989,
         // "Emerging principles governing the operation of neural networks";
@@ -271,7 +271,7 @@ mod tests {
     /// oscillation survives 10,000 steps and is a coherent traveling wave
     /// (sequential phase lag between segments), not noise or synchronized
     /// flickering, on the bilateral 2-ring/4-per-ring configuration callers
-    /// use (`basic_creature` demo, the host application's creature).
+    /// use (`basic_creature` demo).
     #[test]
     fn coupled_traveling_wave_sustains_a_real_long_horizon_traveling_wave() {
         let dt = 0.1;
@@ -348,9 +348,9 @@ mod tests {
 
     #[test]
     fn traveling_wave_oscillates_at_realistic_gameplay_dt() {
-        // Gameplay runs at dt~=0.1 (the host application's physics substep scale). A short run
-        // only proves something moved initially; the long-horizon guarantee
-        // is `coupled_traveling_wave_sustains_a_real_long_horizon_traveling_wave`.
+        // Real-time use runs at dt~=0.1 (the host application's substep
+        // scale). A short run only proves something moved initially; the
+        // long-horizon guarantee is `coupled_traveling_wave_sustains_a_real_long_horizon_traveling_wave`.
         let mut lnn = Lnn::traveling_wave(4, 1.0);
         let first: Vec<f32> = lnn.activations().collect();
         for _ in 0..50 {

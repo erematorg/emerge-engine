@@ -188,7 +188,7 @@ fn physical_contract_drives_gpu_particle_beer_lambert_in_si() {
     }
 }
 
-/// End-to-end GPU path (the one the host application actually uses, `render_gpu`): real
+/// End-to-end GPU path (the one callers actually use, `render_gpu`): real
 /// particles on a `GpuSimulation`, real compute dispatch through
 /// `prep_instances.wgsl` with the extended `OpticalTable`, real render pass to
 /// an offscreen texture. Proves the whole pipeline survives, not just that

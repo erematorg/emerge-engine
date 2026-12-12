@@ -165,8 +165,8 @@ fn uncaptured_destroyed_buffer_error_sets_device_lost_not_a_panic() {
     );
 }
 
-/// The opt-in path, which the host application needs (`World::with_device`: the host application shares its
-/// device with a renderer and has no device-lost handling of its own).
+/// The opt-in path, which a caller needs when it shares its device with a
+/// renderer and has no device-lost handling of its own (`with_device`).
 /// `enable_device_lost_detection()` makes a `with_device()` instance report
 /// like a `new()`-constructed one. It does not show that `with_device()`
 /// never registers its own callback (telling "no callback" from "callback,

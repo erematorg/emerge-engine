@@ -4,10 +4,11 @@
 /// Max tags per frame for force-sleep/force-wake-by-tag.
 /// Must match `array<u32, 8>` in `force_fields.wgsl`.
 ///
-/// Minimal hook for the host application's future chunk system: a chunk leaving camera range force-sleeps its particles by `user_tag`
-/// regardless of velocity; a chunk re-entering range force-wakes them. The chunk
+/// Minimal hook for a caller's chunk system: a chunk leaving camera range
+/// force-sleeps its particles by `user_tag` regardless of velocity; a chunk
+/// re-entering range force-wakes them. The chunk
 /// system itself -- tagging particles by chunk, tracking camera distance -- is
-/// the host application's job, not emerge's. This is just the primitive it needs.
+/// the caller's job, not emerge's. This is just the primitive it needs.
 pub const MAX_SLEEP_WAKE_TAGS: usize = 8;
 
 /// Uniform data for force-sleep/force-wake-by-tag, checked once per substep in

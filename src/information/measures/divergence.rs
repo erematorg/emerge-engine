@@ -1,9 +1,9 @@
 /// Kullback-Leibler divergence and related measures.
 /// Core information-theoretic distance metrics for comparing probability distributions.
 ///
-/// Usage: measure evolutionary distance between species, compare creature behaviour
-/// distributions, quantify trait drift between populations. In multiplayer, these
-/// metrics let the simulation decide when two players' lineages count as separate species.
+/// Typical use: measure evolutionary distance between species, compare creature behaviour
+/// distributions, quantify trait drift between populations. These
+/// metrics can decide when two lineages count as separate species.
 pub struct KLDivergence;
 
 impl KLDivergence {

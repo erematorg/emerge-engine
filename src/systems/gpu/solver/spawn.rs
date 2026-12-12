@@ -28,10 +28,10 @@ impl GpuSimulation {
     /// rebuild. Only the rarer call that exceeds capacity pays the full
     /// reallocate + reupload-everything + rebuild-bind-groups cost, and it grows
     /// capacity generously (`max(new total, capacity * 2)`) so subsequent spawns
-    /// stay on the fast path (issue #6: the host application spawns per creature and terrain chunk).
+    /// stay on the fast path (issue #6: a caller spawns per body and terrain chunk).
     ///
     /// Returns the index range the new particles occupy in the internal mirror.
-    /// The host application uses this as `creature_id → particle_range` for ownership tracking.
+    /// A caller can use this as `body_id → particle_range` for ownership tracking.
     ///
     /// Call before `step_frame` -- mid-frame spawning is not supported.
     pub fn spawn_region(
@@ -73,7 +73,7 @@ impl GpuSimulation {
                 .upload_particles_at(&self.queue, start, &self.particles[start..n]);
         } else {
             // Slow path: grow capacity with Vec-style amortized doubling so future
-            // spawns (the common usage pattern -- many creatures/chunks over a session)
+            // spawns (the common pattern -- many bodies/chunks over a session)
             // land on the fast path above instead of paying this every time.
             let new_capacity = n.max(self.particle_capacity.max(1) * 2);
             self.buffers.particles = self.device.create_buffer(&wgpu::BufferDescriptor {
@@ -123,7 +123,7 @@ impl GpuSimulation {
     /// in queries.rs) firing first. O(N), same real cost class as the linear scans it
     /// replaces for QUERIES, but paid once per mutation instead of once per query -- a
     /// real win whenever more than one query happens against the same particle state
-    /// (e.g. the host application's ecology calling `sense_local`/`centroid`/`phenotype` per creature per
+    /// (e.g. an ecology layer calling `sense_local`/`centroid`/`phenotype` per body per
     /// frame). Readback completion in `step.rs` does NOT call this directly anymore --
     /// it just marks `spatial_hash_dirty`, deferring the rebuild to the first query that
     /// actually needs it (see `spatial_hash`'s doc in `mod.rs` for why).

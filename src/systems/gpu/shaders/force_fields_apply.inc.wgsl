@@ -31,7 +31,7 @@ struct ForceFieldsParams {
 }
 
 // 80 bytes -- matches GpuSleepWakeParams in src/gpu/mod.rs.
-// Minimal hook for the host application's future chunk system: force-sleep/force-wake by user_tag,
+// Minimal hook for a caller's chunk system: force-sleep/force-wake by user_tag,
 // independent of velocity. See sleep_tag/wake_tag doc comments on GpuSimulation.
 // Tags packed 4-per-vec4<u32> (8 tags = 2 vec4s) -- a flat array<u32,8> would need
 // 16-byte-strided elements in uniform address space and waste 3x the space.

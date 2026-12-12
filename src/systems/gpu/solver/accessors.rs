@@ -1,5 +1,5 @@
 //! Trivial public accessors/setters on `GpuSimulation`: GPU handle sharing
-//! (device/queue/buffers, for the host application's renderer), CPU-mirror access, material
+//! (device/queue/buffers, for a caller's renderer), CPU-mirror access, material
 //! registry management, and frame/timing state.
 //!
 //! Split out of `gpu/solver/mod.rs` -- distinct from construction (`new`/
@@ -79,17 +79,17 @@ impl GpuSimulation {
         &mut self.registry
     }
 
-    /// The wgpu Device -- share with the host application render system to read the particle buffer directly.
+    /// The wgpu Device -- share with a render system to read the particle buffer directly.
     pub fn device(&self) -> &Arc<wgpu::Device> {
         &self.device
     }
 
-    /// The wgpu Queue -- share with the host application render system for command submission.
+    /// The wgpu Queue -- share with a render system for command submission.
     pub fn queue(&self) -> &Arc<wgpu::Queue> {
         &self.queue
     }
 
-    /// The GPU particle storage buffer -- bind this in the host application's custom render shader.
+    /// The GPU particle storage buffer -- bind this in a custom render shader.
     /// Layout: `array<Particle>`, each Particle is 128 bytes, repr(C).
     /// Stays in VRAM between frames; read-only from the render side.
     pub fn particle_buffer(&self) -> &wgpu::Buffer {
@@ -178,7 +178,7 @@ impl GpuSimulation {
 
     /// The live GPU grid buffer (STORAGE | COPY_SRC).
     /// Layout: `array<Cell>` where Cell = { momentum: vec2, mass: f32, _pad: f32 } (16 bytes).
-    /// Consumers (e.g. the host application's metaball renderer) can bind this read-only in their own compute pass.
+    /// Consumers (e.g. a metaball renderer) can bind this read-only in their own compute pass.
     pub fn grid_buffer(&self) -> &wgpu::Buffer {
         &self.buffers.grid
     }

@@ -108,7 +108,7 @@ pub struct GpuSimulation {
     /// avoiding the stale-CPU-mirror artifacts from the old upload approach.
     pending_impulses: Vec<GpuImpulseEntry>,
     /// Pending force-sleep/force-wake-by-tag for the next step_frame, applied once in
-    /// force_fields.wgsl then cleared. Minimal hook for the host application's future chunk system -- see
+    /// force_fields.wgsl then cleared. Minimal hook for a caller's chunk system -- see
     /// `sleep_tag`/`wake_tag` doc comments and the `GpuSleepWakeParams` layout.
     pending_sleep_tags: Vec<u32>,
     pending_wake_tags: Vec<u32>,
@@ -192,7 +192,7 @@ pub struct GpuSimulation {
     /// call after new data lands, instead of paying it unconditionally on every
     /// readback -- see `ensure_spatial_hash_fresh` in `queries.rs`. Matches the
     /// discipline the CPU `Simulation` follows for the same queries: hash rebuilt
-    /// once per external `step()`, since the host application's queries happen between frames, never
+    /// once per external `step()`, since queries happen between frames, never
     /// mid-substep. Zero staleness change: a query after a dirty
     /// readback still sees the exact same freshly-landed positions, just computed on
     /// demand.
@@ -349,8 +349,8 @@ impl GpuSimulation {
 
         let mut pipelines = SimPipelines::new(&device, config.grid_res);
         pipelines.specialize_g2p_update(&device, registry.model_mask());
-        // A zero-sized particle buffer (no initial particles -- e.g. the host application constructs
-        // empty, then adds terrain/water/creature via spawn_region) fails bind group
+        // A zero-sized particle buffer (no initial particles -- e.g. a caller constructs
+        // empty, then adds terrain/water/bodies via spawn_region) fails bind group
         // creation outright ("binding size is zero"). spawn_region already rebuilds
         // this pool once real particles exist; skip the doomed eager build until then.
         let bind_group_pool = if particle_count > 0 {
