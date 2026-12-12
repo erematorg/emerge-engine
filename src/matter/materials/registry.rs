@@ -16,7 +16,7 @@ pub const MAX_MATERIAL_SLOTS: usize = 64;
 /// A by-value copy of a registered material's concrete type, matched via
 /// `MaterialModel::as_any` downcasting at registration time -- see that
 /// method's doc for why this exists. `Unknown` covers every wrapper
-/// (`WithMixturePhase` etc.) and any external (e.g. host-side) material: those
+/// (`WithMixturePhase` etc.) and any external (caller-defined) material: those
 /// keep using the `Box<dyn MaterialModel>` vtable exactly as before, so this
 /// enum can only ever add a fast path, never remove correctness.
 #[derive(Debug, Clone, Copy)]

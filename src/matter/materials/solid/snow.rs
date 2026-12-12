@@ -194,7 +194,7 @@ impl MaterialModel for StomakhinMaterial {
 
         let jp_new = *ctx.plastic_volume_ratio * (sigma.x * sigma.y) / (sigma_c.x * sigma_c.y);
         // Known: Jp drifts slowly over thousands of substeps due to cumulative SVD rounding.
-        // Clamp prevents blow-up but doesn't eliminate drift. Acceptable for game timescales.
+        // Clamp prevents blow-up but doesn't eliminate drift. Acceptable at the timescales the engine is used for.
         *ctx.plastic_volume_ratio =
             jp_new.clamp(self.min_plastic_jacobian, self.max_plastic_jacobian);
 

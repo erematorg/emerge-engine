@@ -71,7 +71,7 @@ mod tests {
 
     #[test]
     fn scene_cell_size_is_barely_valid_for_a_20cm_or_larger_sand_feature() {
-        // lo = 0.3mm * 30 = 9mm; the host application's 10mm cell clears it, but only just.
+        // lo = 0.3mm * 30 = 9mm; the 10mm cell clears it, but only just.
         let (lo, hi) = granular_dx_window(SAND_GRAIN_M, 0.20).unwrap();
         assert!(lo <= SCENE_CELL_M, "lo={lo} should be <= {SCENE_CELL_M}");
         assert!(hi >= SCENE_CELL_M, "hi={hi} should be >= {SCENE_CELL_M}");

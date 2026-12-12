@@ -482,7 +482,7 @@ impl Particles {
 
     /// Apply `f` to every particle, writing all changes back.
     ///
-    /// Convenience for examples / game code that need to mutate particles in a loop.
+    /// Convenience for examples and host-application code that need to mutate particles in a loop.
     /// For hot inner loops, prefer direct field access (`particles.v[i] += delta`).
     pub fn for_each_mut<F: FnMut(&mut Particle)>(&mut self, mut f: F) {
         for i in 0..self.len() {

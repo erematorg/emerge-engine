@@ -34,7 +34,7 @@
 //! Bending modes only (no axial modes; no torsion, 2D rods have no twist).
 //! Uniform beam (constant `EI` and `μ`); a strongly non-uniform rod violates
 //! it. Frequencies and damping only: exciting the modes and synthesising
-//! audio are left to the caller (the host application).
+//! audio are left to the caller.
 
 use crate::rod::Rod;
 

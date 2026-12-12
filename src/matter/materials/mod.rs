@@ -180,8 +180,8 @@ impl MixturePhase {
 /// time is measured cost at scale. The registry downcasts each
 /// registered material to one of the engine's known concrete types ONCE (at
 /// `insert`/`set_default` time) and caches a match-dispatched copy;
-/// unrecognised types (a wrapper like `WithMixturePhase`, or an host-side
-/// custom material) simply fail every downcast and keep using the trait
+/// unrecognised types (a wrapper like `WithMixturePhase`, or a custom
+/// material defined by a caller) simply fail every downcast and keep using the trait
 /// object as before -- zero behavior change, only unlocks a fast path for
 /// materials the engine already knows about.
 ///
@@ -191,7 +191,7 @@ impl MixturePhase {
 /// (the unsized coercion needs a concrete, Sized `Self`) -- the standard fix
 /// (used by e.g. the `downcast-rs` crate) is a supertrait with a blanket
 /// `impl<T: Any> AsAny for T`, which every `Sized` material -- including any
-/// external/host-defined one -- gets automatically, no per-material code needed.
+/// external, caller-defined one -- gets automatically, no per-material code needed.
 pub trait AsAny: core::any::Any {
     fn as_any(&self) -> &dyn core::any::Any;
 }

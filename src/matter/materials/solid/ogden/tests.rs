@@ -201,7 +201,7 @@ fn the_law_is_frame_indifferent() {
 }
 
 /// Meunier et al. 2008's pure-shear points (Fig. 10b), read off the page
-/// image by eye by (stretch and nominal stress, MPa: an
+/// image by eye (stretch and nominal stress, MPa: an
 /// uncertainty of about 0.01 in both, declared; the paper prints no table),
 /// against the 3-term Ogden set fitted by the authors on all five tests,
 /// through this law with the thickness free (`tau_2 = 0`, Newton on the

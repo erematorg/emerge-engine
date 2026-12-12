@@ -339,7 +339,8 @@ fn ngf_long_horizon_hold_arrests_creep_vs_baseline() {
             // collapse) can sit at an outlier position for a long time
             // even once bulk velocity has died down, dragging a raw
             // min/max metric far from the pile's real bulk shape --
-            // same outlier-vs-bulk confound already solved once (see `sand_collapse_with_phase_gated_relaxation_
+            // same outlier-vs-bulk confound already solved once
+            // before (see `sand_collapse_with_phase_gated_relaxation_
             // after_dynamics`'s own percentile check).
             fn p99(mut v: Vec<f32>) -> f32 {
                 v.sort_by(|a, b| a.partial_cmp(b).unwrap());

@@ -334,7 +334,7 @@ pub trait ParticleMass {
     fn particle_mass(&self, spacing: f32, config: &SimConfig) -> f32;
 }
 
-// ── Internal bridging structs (pub(super) -- not part of the host application API) ──────────────
+// ── Internal bridging structs (pub(super) -- not part of the public API) ──────────────
 //
 // These carry the exact parameters that each material impl's `from_physical` needs.
 // They are constructed inside `.material()` dispatch -- callers never see them.

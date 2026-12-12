@@ -524,7 +524,7 @@ impl DruckerPragerMaterial {
     /// For a loose cohesionless pile the theoretical angle of repose equals
     /// the internal friction angle (Coulomb 1776; Lambe & Whitman, *Soil
     /// Mechanics*, 1969), so this returns `friction_angle` in degrees, for a
-    /// demo panel, a test or the host application's material authoring. Exact only for the pure
+    /// demo panel, a test or a material editor. Exact only for the pure
     /// cohesionless case: a nonzero `cohesion` or `dilatancy_angle` moves a
     /// pile's angle away from it.
     pub const fn predicted_repose_angle_deg(&self) -> f32 {

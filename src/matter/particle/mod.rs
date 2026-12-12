@@ -38,10 +38,10 @@ pub struct Particle {
     /// Drucker-Prager cumulative log volumetric plastic strain εᵥ.
     pub log_volume_strain: f32,
     /// Particle temperature in simulation units (K when grid_cell_size is set to SI scale).
-    /// Used by the host application's rendering emission pass (blackbody glow) and future heat-transfer systems.
+    /// Used by the rendering emission pass (blackbody glow) and future heat-transfer systems.
     /// Initialize to 0.0; set per-particle for thermal simulations.
     pub temperature: f32,
-    /// Caller-defined tag. The host application uses this as creature_id for ownership tracking.
+    /// Caller-defined tag, for example a body id used for ownership tracking.
     /// Any u32 the consumer wants -- zero means untagged.
     pub user_tag: u32,
     /// Consumer-defined actuation scalar in [0, 1].
@@ -57,11 +57,11 @@ pub struct Particle {
     /// τ_active = F · (activation × coeff × n₀⊗n₀) · Fᵀ -- contracting along this
     /// direction and following the body's deformation.
     /// Zero vector = isotropic fallback (same as old behaviour).
-    /// The host application sets this per muscle region at spawn time.
+    /// A caller sets this per muscle region at spawn time.
     pub activation_dir: Vec2,
     /// Index into the controller's muscle group array.
     ///
-    /// The host application writes one activation scalar per group each AI tick; the solver looks up
+    /// A caller writes one activation scalar per group each controller tick; the solver looks up
     /// p.activation = controller_output[p.muscle_group_id].
     /// 0 = unassigned / passive.
     pub muscle_group_id: u32,
