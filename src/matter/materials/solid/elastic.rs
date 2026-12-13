@@ -104,7 +104,9 @@ impl NeoHookeanMaterial {
     /// the deformation gradient F -- the first real building block toward
     /// differentiable stepping (offline gradient-based controller training,
     /// same real technique ChainQueen/DiffTaichi/SoftZoo use, applied here as
-    /// a from-scratch hand derivation rather than a compiler-generated one -- no Rust autodiff crate fits this problem shape).
+    /// a from-scratch hand derivation rather than a compiler-generated one,
+    /// which keeps the dependency list short; whether a Rust autodiff crate
+    /// could replace it is an open question, not measured here).
     ///
     /// Given `d_loss_d_tau` = ∂L/∂τ (the gradient flowing backward from
     /// wherever this particle's stress feeds into a scalar loss), returns

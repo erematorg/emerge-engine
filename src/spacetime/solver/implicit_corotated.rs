@@ -465,10 +465,11 @@ impl ImplicitProblem {
     /// `wall_frozen`, so a free-only `d` still gives a nonzero `hd` at a
     /// frozen node sharing a particle with a moving neighbour, which would
     /// leak through `r_next`, the preconditioner and `beta` into `d` from the
-    /// second iteration on. Projecting every iteration is standard Dirichlet
-    /// practice (ziran2020's preconditioned CG, `ref_ziran_implicit_
-    /// mpm.md`). The leak was real (`hd_frozen_norm` up to ~465) but not the
-    /// cause of the stall.
+    /// second iteration on. Projecting every iteration is the usual treatment
+    /// of Dirichlet-constrained nodes in a conjugate-gradient solve; no
+    /// published source is cited for it here (open gap: cite one, or drop
+    /// the claim once the leak above is covered by a test). The leak was real
+    /// (`hd_frozen_norm` up to ~465) but not the cause of the stall.
     fn steihaug_cg(&self, v: &[Vec2], g: &[Vec2], radius: f32, tol: f32) -> Vec<Vec2> {
         let n = self.node_pos.len();
         let diag = self.jacobi_diagonal();

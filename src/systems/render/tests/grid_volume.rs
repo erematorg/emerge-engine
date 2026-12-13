@@ -511,8 +511,8 @@ fn column_scene_centre_pixel(
 
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut r = Renderer::new(device, 1, fmt);
-    // A water-like sigma_a (Pope & Fry 1997): with a
-    // near-zero absorption depth would barely matter.
+    // A water-like sigma_a (Pope & Fry 1997): with a near-zero one,
+    // absorption depth would barely matter.
     r.set_optical_params(queue, 0, [0.35, 0.033, 0.011]);
     if shape_holding {
         // Declares no optics, so the sigma_a above stays.
