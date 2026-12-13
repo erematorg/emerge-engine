@@ -4,7 +4,7 @@
 //!
 //! The scene is the drop of `tests/total_lagrangian_path.rs`
 //! (`a_dropped_block_bounces_with_its_energy_kept`, the 10-cell lift) and of
-//! `tests/realtime_profile.rs` (`e2_bounce`): an 8 by 4 cell block of medium
+//! `tests/realtime_profile.rs` (`bouncing_block`): an 8 by 4 cell block of medium
 //! clay (E 11.25 MPa, nu 0.3, 1700 kg/m^3) on a 40-cell grid of 1 cm cells,
 //! 1/60 s frames, the step tolerance 1e-1, 45 frames. Every default below is
 //! that scene's value; every one is an argument (`--help`).
@@ -82,7 +82,7 @@ impl Default for Args {
 
 const USAGE: &str = "tl_live: the total Lagrangian path's drop scene, live at the frame rate.
 Defaults: the 10-cell drop of tests/total_lagrangian_path.rs
-(a_dropped_block_bounces_with_its_energy_kept) and tests/realtime_profile.rs (e2_bounce).
+(a_dropped_block_bounces_with_its_energy_kept) and tests/realtime_profile.rs (bouncing_block).
   --res N          grid cells per side            [40]
   --cell-m M       cell size, m                   [0.01]
   --frame-hz F     frame rate; frame = 1/F s       [60]

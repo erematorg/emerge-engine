@@ -736,7 +736,7 @@ fn block_slide_run(per_frame: usize) -> String {
                     "controlled, tol {} (Klapproth, Schiela, Deuflhard 2011, mean-velocity estimator)",
                     c.tolerance
                 ),
-                None => format!("fixed, {per_frame} per frame (route C)"),
+                None => format!("fixed, {per_frame} per frame"),
             }
         );
         let text = format!(

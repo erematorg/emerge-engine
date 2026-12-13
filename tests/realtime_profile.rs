@@ -349,13 +349,13 @@ fn on_threads(threads: usize, run: impl FnOnce() + Send) {
 
 /// The resting block: an 8 by 4 block (times `scale`) at rest on the floor, 30 frames.
 /// Gate: the worst balance over the weight scale (its test: below 1e-6).
-fn e1_rest(scale: (i32, i32)) {
+fn resting_block(scale: (i32, i32)) {
     let config = config(RES * scale.0 as usize, 1e-1);
-    e1_rest_with(config, scale, &format!("E1 rest x{}", scale.0 * scale.1));
+    resting_block_with(config, scale, &format!("rest x{}", scale.0 * scale.1));
 }
 
 /// The resting block under `config` (the path's options), its row labelled `label`.
-fn e1_rest_with(config: SimConfig, scale: (i32, i32), label: &str) {
+fn resting_block_with(config: SimConfig, scale: (i32, i32), label: &str) {
     let mut sim = Simulation::empty(config);
     let id = sim
         .register_material(Box::new(CorotatedMaterial::from_physical(&clay(), &config)))
@@ -375,8 +375,8 @@ fn e1_rest_with(config: SimConfig, scale: (i32, i32), label: &str) {
 /// The bounce: the 8 by 4 block dropped 10 cells, 45 frames, the step tolerance
 /// `tolerance`. Gate: the deepest sink below the floor over the declared
 /// penetration `v dt` (its test: at most 1).
-fn e2_bounce(tolerance: f64, label: &str) {
-    e2_bounce_damped(tolerance, 0.0, label);
+fn bouncing_block(tolerance: f64, label: &str) {
+    bouncing_block_damped(tolerance, 0.0, label);
 }
 
 /// The bounce with the generic Newtonian dashpot in the clay (shear viscosity
@@ -385,12 +385,12 @@ fn e2_bounce(tolerance: f64, label: &str) {
 /// scale: the block's first mode `omega = pi c / L` (c = sqrt(E / rho), L
 /// its 8 cm) is critically damped at `eta = E / omega`, about 3.5e3 Pa s;
 /// the cell's modes, ten times faster, at a tenth of it.
-fn e2_bounce_damped(tolerance: f64, eta_pa_s: f32, label: &str) {
-    e2_bounce_with(config(RES, tolerance), eta_pa_s, label);
+fn bouncing_block_damped(tolerance: f64, eta_pa_s: f32, label: &str) {
+    bouncing_block_with(config(RES, tolerance), eta_pa_s, label);
 }
 
 /// The bounce under `config` (the path's options), the clay's viscosity `eta`.
-fn e2_bounce_with(config: SimConfig, eta_pa_s: f32, label: &str) {
+fn bouncing_block_with(config: SimConfig, eta_pa_s: f32, label: &str) {
     let mut sim = Simulation::empty(config);
     let mut material = CorotatedMaterial::from_physical(&clay(), &config);
     material.elastic_viscosity = config.visc_from_si(eta_pa_s);
@@ -415,7 +415,7 @@ fn e2_bounce_with(config: SimConfig, eta_pa_s: f32, label: &str) {
 
 /// The slide: the block sliding at 1 m/s on a Coulomb floor, mu 0.3, 30 frames.
 /// Gate: the travel over the exact stop distance `v0^2 / (2 mu g)`.
-fn e3_slide() {
+fn sliding_block() {
     let config = config(RES, 1e-1);
     let mut sim = Simulation::empty(config);
     let id = sim
@@ -443,13 +443,13 @@ fn e3_slide() {
     let t = profile(&mut sim, 30, |_| {});
     let travel = (centre(&sim) - start) * f64::from(CELL_M);
     let exact = 1.0 / (2.0 * 0.3 * 9.81);
-    row("E3 slide", &sim, &t, ("travel / exact", travel / exact));
-    frame_classes("E3 slide", &t);
+    row("slide", &sim, &t, ("travel / exact", travel / exact));
+    frame_classes("slide", &t);
 }
 
 /// The collision: two 6 by 4 blocks (times `scale`) closing at 0.25 m/s, 30 frames.
 /// Gate: the horizontal momentum's drift (its test: below 1e-5).
-fn e4_collision(scale: (i32, i32)) {
+fn colliding_blocks(scale: (i32, i32)) {
     let config = config(RES * scale.0 as usize, 1e-1);
     let mut sim = Simulation::empty(config);
     let id = sim
@@ -482,7 +482,7 @@ fn e4_collision(scale: (i32, i32)) {
     let start = momentum(&sim);
     let t = profile(&mut sim, 30, |_| {});
     let drift = (momentum(&sim) - start).abs() / start.abs();
-    let label = format!("E4 collision x{}", scale.0 * scale.1);
+    let label = format!("collision x{}", scale.0 * scale.1);
     row(&label, &sim, &t, ("momentum drift", drift));
     frame_classes(&label, &t);
 }
@@ -492,7 +492,7 @@ fn e4_collision(scale: (i32, i32)) {
 /// density and `nu`, as `tests/total_lagrangian_path.rs`'s stiff slide)
 /// resting on the floor, 45 frames. Gate: the clay's lowest particle above
 /// the stiff block's highest at the end, cells (positive: no crossing).
-fn e7_two_materials() {
+fn clay_on_stiff_block() {
     let config = config(RES, 1e-1);
     let mut sim = Simulation::empty(config);
     let stiff = Elastic {
@@ -525,7 +525,7 @@ fn e7_two_materials() {
             lowest = lowest.min(x.y);
         }
     }
-    let label = "E7 clay on a stiff block";
+    let label = "clay on a stiff block";
     row(
         label,
         &sim,
@@ -540,7 +540,7 @@ fn e7_two_materials() {
 /// Gate: the damping ratio from the mechanical energy's mean decay (a
 /// least-squares line through `ln E`, `E ~ exp(-2 zeta omega t)`) over the
 /// exact `eta omega / E`, `omega = pi c / L`.
-fn e5_kelvin_voigt() {
+fn kelvin_voigt_bar() {
     let (e_pa, rho, eta, length) = (1.0e5f32, 1000.0f32, 50.0f32, 32);
     let props = Elastic {
         e_pa,
@@ -593,18 +593,18 @@ fn e5_kelvin_voigt() {
     let exact = f64::from(eta) * omega / f64::from(e_pa);
     let measured = -slope / (2.0 * omega);
     row(
-        "E5 Kelvin-Voigt bar",
+        "Kelvin-Voigt bar",
         &sim,
         &t,
         ("zeta / exact", measured / exact),
     );
-    frame_classes("E5 Kelvin-Voigt bar", &t);
+    frame_classes("Kelvin-Voigt bar", &t);
 }
 
 /// The J2 splat: the J2 block of the splat test (E 1 MPa, nu 0.3, Y 20 kPa, 1700
 /// kg/m^3) dropped 10 cells, 40 frames. Gate: the area's change over its
 /// derived bound `sqrt(2 A0 E_el / K) + n eps_f32 A0` (its test: at most 1).
-fn e6_splat() {
+fn j2_splat() {
     let config = config(RES, 1e-1);
     let props = DuctileProps {
         elastic: Elastic {
@@ -651,27 +651,27 @@ fn e6_splat() {
     let bound = (2.0 * a0 * f.parts[1] / bulk).sqrt()
         + sim.particles().len() as f64 * f64::from(f32::EPSILON) * a0;
     row(
-        "E6 J2 splat",
+        "J2 splat",
         &sim,
         &t,
         ("area change / bound", (area - a0).abs() / bound),
     );
-    frame_classes("E6 J2 splat", &t);
+    frame_classes("J2 splat", &t);
 }
 
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e1_rest() {
-    cap::capped("profile_e1_rest", 3600, || {
-        e1_rest((1, 1));
+fn profile_resting_block() {
+    cap::capped("profile_resting_block", 3600, || {
+        resting_block((1, 1));
     });
 }
 
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e2_bounce() {
-    cap::capped("profile_e2_bounce", 3600, || {
-        e2_bounce(1e-1, "E2 bounce, tol 1e-1");
+fn profile_bouncing_block() {
+    cap::capped("profile_bouncing_block", 3600, || {
+        bouncing_block(1e-1, "bounce, tol 1e-1");
     });
 }
 
@@ -682,8 +682,8 @@ fn profile_e2_bounce() {
 /// earlier code is kept. The cost of the scale's correction, as its own row.
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e2_bounce_at_the_earlier_scale() {
-    cap::capped("profile_e2_bounce_at_the_earlier_scale", 3600, || {
+fn profile_bouncing_block_at_the_earlier_scale() {
+    cap::capped("profile_bouncing_block_at_the_earlier_scale", 3600, || {
         let config = config(RES, 1e-1);
         let mut sim = Simulation::empty(config);
         let id = sim
@@ -693,7 +693,7 @@ fn profile_e2_bounce_at_the_earlier_scale() {
         sim.step();
         let f = sim.total_lagrangian_frame().expect("the path is on");
         let factor = (f.start_energy.abs() / f.tolerance_energy).sqrt();
-        e2_bounce(1e-1 * factor, "E2 bounce, earlier scale");
+        bouncing_block(1e-1 * factor, "bounce, earlier scale");
     });
 }
 
@@ -702,10 +702,10 @@ fn profile_e2_bounce_at_the_earlier_scale() {
 /// impacts' steps the tolerance sets.
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e2_bounce_tolerances() {
-    cap::capped("profile_e2_bounce_tolerances", 3600, || {
-        e2_bounce(3e-1, "E2 bounce, tol 3e-1");
-        e2_bounce(1e-2, "E2 bounce, tol 1e-2");
+fn profile_bouncing_block_tolerances() {
+    cap::capped("profile_bouncing_block_tolerances", 3600, || {
+        bouncing_block(3e-1, "bounce, tol 3e-1");
+        bouncing_block(1e-2, "bounce, tol 1e-2");
     });
 }
 
@@ -714,14 +714,14 @@ fn profile_e2_bounce_tolerances() {
 /// deliberate choice, not a method change.
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e2_bounce_damped() {
-    cap::capped("profile_e2_bounce_damped", 3600, || {
+fn profile_bouncing_block_damped() {
+    cap::capped("profile_bouncing_block_damped", 3600, || {
         for tolerance in [1e-1, 1e-2] {
             for eta in [10.0f32, 300.0, 1.0e4] {
-                e2_bounce_damped(
+                bouncing_block_damped(
                     tolerance,
                     eta,
-                    &format!("E2 bounce, eta {eta} Pa s, tol {tolerance:e}"),
+                    &format!("bounce, eta {eta} Pa s, tol {tolerance:e}"),
                 );
             }
         }
@@ -737,50 +737,50 @@ fn profile_modal_options() {
     cap::capped("profile_modal_options", 3600, || {
         let mut rest = config(RES, 1e-1);
         rest.total_lagrangian = Some(TotalLagrangianConfig::new(1e-1).with_modal_rest());
-        e1_rest_with(rest, (1, 1), "E1 rest, modal rest");
+        resting_block_with(rest, (1, 1), "rest, modal rest");
         let mut flight = config(RES, 1e-2);
         flight.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2).with_modal_flight());
-        e2_bounce_with(flight, 0.0, "E2 bounce, modal flight, tol 1e-2");
+        bouncing_block_with(flight, 0.0, "bounce, modal flight, tol 1e-2");
     });
 }
 
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e7_two_materials() {
-    cap::capped("profile_e7_two_materials", 3600, || {
-        e7_two_materials();
+fn profile_clay_on_stiff_block() {
+    cap::capped("profile_clay_on_stiff_block", 3600, || {
+        clay_on_stiff_block();
     });
 }
 
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e3_slide() {
-    cap::capped("profile_e3_slide", 3600, || {
-        e3_slide();
+fn profile_sliding_block() {
+    cap::capped("profile_sliding_block", 3600, || {
+        sliding_block();
     });
 }
 
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e4_collision() {
-    cap::capped("profile_e4_collision", 3600, || {
-        e4_collision((1, 1));
+fn profile_colliding_blocks() {
+    cap::capped("profile_colliding_blocks", 3600, || {
+        colliding_blocks((1, 1));
     });
 }
 
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e5_kelvin_voigt() {
-    cap::capped("profile_e5_kelvin_voigt", 3600, || {
-        e5_kelvin_voigt();
+fn profile_kelvin_voigt_bar() {
+    cap::capped("profile_kelvin_voigt_bar", 3600, || {
+        kelvin_voigt_bar();
     });
 }
 
 #[test]
 #[ignore = "real-time profile: a quiet machine only, one scene at a time"]
-fn profile_e6_splat() {
-    cap::capped("profile_e6_splat", 3600, || {
-        e6_splat();
+fn profile_j2_splat() {
+    cap::capped("profile_j2_splat", 3600, || {
+        j2_splat();
     });
 }
 
@@ -791,8 +791,8 @@ fn profile_e6_splat() {
 fn profile_size_scaling() {
     cap::capped("profile_size_scaling", 3600, || {
         for scale in [(2, 1), (2, 2)] {
-            e1_rest(scale);
-            e4_collision(scale);
+            resting_block(scale);
+            colliding_blocks(scale);
         }
     });
 }
@@ -804,8 +804,8 @@ fn profile_thread_scaling() {
     cap::capped("profile_thread_scaling", 3600, || {
         for threads in [1, 4, 8] {
             on_threads(threads, || {
-                e1_rest((1, 1));
-                e4_collision((1, 1));
+                resting_block((1, 1));
+                colliding_blocks((1, 1));
             });
         }
     });

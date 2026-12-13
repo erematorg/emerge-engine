@@ -390,7 +390,7 @@ fn probe_spinning_flight() {
     });
 }
 
-/// E1's block on the floor (`tests/realtime_profile.rs`), its rest carried
+/// The resting block of `tests/realtime_profile.rs` on the floor, its rest carried
 /// by its constrained modes or stepped.
 fn resting(modal: bool) -> Simulation {
     let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);

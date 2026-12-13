@@ -67,9 +67,9 @@ fn probe_relaxation_cost() {
         );
         measure(
             if relaxed {
-                "E2 drop, Plasticine spectrum"
+                "drop, Plasticine spectrum"
             } else {
-                "E2 drop"
+                "drop"
             },
             sim,
             45,
