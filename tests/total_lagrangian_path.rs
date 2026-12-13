@@ -800,6 +800,43 @@ fn a_falling_block_gains_g_t_in_si() {
     );
 }
 
+/// The neighbour queries read the particles' current positions, not the
+/// positions they had when the body was spawned: a block that has fallen
+/// 14 cells (more than three times its own height) is found where it is,
+/// and the start region is empty.
+#[test]
+fn neighbour_queries_follow_the_particles_on_the_precise_path() {
+    let config = config(1e-1);
+    let mut sim = scene(config, 15.0);
+    let start = sim.region_state(Vec2::new(RES as f32 * 0.5, 19.0), 6.0);
+    assert_eq!(start.count, sim.particles().len(), "the block starts there");
+    for _ in 0..10 {
+        sim.step();
+    }
+    let p = sim.particles();
+    let last = p.len() - 1;
+    let (position, total) = (p.x[last], p.len());
+    assert!(
+        position.y < 19.0 - 6.0,
+        "the block fell clear of its start region, at y {}",
+        position.y
+    );
+    assert!(
+        sim.particles_near(position, 0.5).contains(&last),
+        "particle {last} at {position} is not found by `particles_near`"
+    );
+    let centre = p.x.iter().copied().sum::<Vec2>() / p.len() as f32;
+    let found = sim.region_state(centre, 8.0).count;
+    assert_eq!(
+        found, total,
+        "`region_state` over the fallen body counts {found} of {total} particles"
+    );
+    let start_count = sim
+        .region_state(Vec2::new(RES as f32 * 0.5, 19.0), 6.0)
+        .count;
+    assert_eq!(start_count, 0, "the start region still reports the block");
+}
+
 /// A block sliding on a Coulomb floor stops after `v0^2 / (2 mu g)`, in
 /// metres (rigid-body Coulomb, the block's centre of mass): within 1
 /// percent, the heat criterion's own tolerance, stated before measuring.

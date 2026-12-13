@@ -105,6 +105,8 @@ impl Simulation {
     pub fn step(&mut self) {
         if let Some(path) = self.config.total_lagrangian {
             self.step_total_lagrangian_solids(path);
+            // The particles moved: the spatial hash holds their old positions.
+            self.spatial_hash_dirty.set(true);
             return;
         }
         assert!(
