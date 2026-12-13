@@ -411,7 +411,7 @@ impl Simulation {
 
         // Reserved sentinel, not `Particle::user_tag` -- same real
         // justification `grain_absorb_particles`'s own precedent
-        // established: that field is caller-defined (the host application uses it for
+        // established: that field is caller-defined (a host application may use it for
         // creature ownership), stomping it even transiently is a real
         // correctness risk. `material_id` is safe here: set and the
         // particle removed within this single synchronous call, no
@@ -707,7 +707,7 @@ impl Simulation {
 
     /// Attach a scalar diffusion field (pheromone, nutrients, morphogen).
     ///
-    /// Attached fields are applied automatically every substep -- the host application does not need
+    /// Attached fields are applied automatically every substep -- callers do not need
     /// to call `field.apply()` manually.
     ///
     /// ```rust,no_run

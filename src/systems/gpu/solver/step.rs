@@ -67,7 +67,7 @@ impl GpuSimulation {
         // provides spatial locality via a separate index buffer (`sorted_particle_ids`)
         // that never touches actual particle storage order. Resorting the backing array
         // would invalidate `spawn_region`'s promised stable `Range<usize>` particle
-        // identity (the host application uses this as creature_id -> particle_range).
+        // identity (callers use this as creature_id -> particle_range).
         let needs_upload = self.layout_dirty || any_cpu;
         if needs_upload {
             self.buffers.upload_particles(&self.queue, &self.particles);
@@ -358,7 +358,7 @@ impl GpuSimulation {
         self.buffers
             .upload_material_mass_params(&self.queue, &self.material_mass_params);
 
-        // Force-sleep/force-wake-by-tag -- minimal hook for the host application's future chunk system.
+        // Force-sleep/force-wake-by-tag -- minimal hook for a host application's chunk system.
         // Uploaded every frame (zeroed when nothing's pending, same as ff_params above)
         // and read once per substep in force_fields.wgsl; cleared after upload since
         // each call is a one-shot edge-trigger, not a persistent state (a tag that's
@@ -404,7 +404,7 @@ impl GpuSimulation {
         // frame (adaptive dt), so this write can't be cached. The bind group pointing at
         // that slot, however, only depends on buffer IDENTITY, not contents, so it's built
         // once in `bind_group_pool` (see that field's doc comment) instead of recreated
-        // here every substep every frame -- doing so at the host application's ~5-6k-substep-per-frame scale
+        // here every substep every frame -- doing so at a ~5-6k-substep-per-frame scale
         // exhausted the GPU's descriptor allocator within seconds.
         {
             // Every encoded substep gets the same params: `dt`/`vel_limit` are no longer

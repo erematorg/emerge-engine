@@ -795,8 +795,8 @@ mod gpu_tests {
                 p.muscle_group_id, local_i as u32,
                 "particle at creature_range local index {local_i} has muscle_group_id \
                  {} (expected {local_i}) -- particle identity was NOT stable across \
-                 repeated dirty uploads; this is exactly the host-application regression \
-                 (a spatial resort silently reordering the backing array)",
+                 repeated dirty uploads; this is the regression where \
+                 a spatial resort silently reordered the backing array",
                 p.muscle_group_id
             );
         }
@@ -3236,7 +3236,7 @@ mod gpu_tests {
              (single buffer), max_grid_res={max_grid_res_by_binding} (single buffer)"
         );
         println!(
-            "gpu_runtime_limits_report: target of 500,000 particles uses {:.1}% of the particle \
+            "gpu_runtime_limits_report: the 500,000-particle target uses {:.1}% of the particle \
              buffer ceiling",
             500_000.0 / max_particles_by_binding as f64 * 100.0
         );
@@ -3246,7 +3246,7 @@ mod gpu_tests {
         // regardless of compute speed, on any hardware reporting limits this low.
         assert!(
             max_particles_by_binding >= 500_000,
-            "the 500k particle target exceeds this device's storage-binding ceiling \
+            "The 500k particle target exceeds this device's storage-binding ceiling \
              ({max_particles_by_binding}) -- raise required_limits or shard across buffers"
         );
     }

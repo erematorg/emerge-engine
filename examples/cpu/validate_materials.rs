@@ -389,7 +389,7 @@ fn run_perf() {
     }
 
     println!("\n  Note: debug build. Release will be ~10-30x faster.");
-    println!("  target: 2000-5000 particles for a creature-scale scene at 60fps release.");
+    println!("  Target: 2000-5000 particles for a creature-scale scene at 60fps release.");
 }
 
 // --------------------------------------------------------------------------------

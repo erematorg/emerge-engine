@@ -205,8 +205,8 @@ pub struct Simulation {
     /// Lazily rebuilt: `step()` only marks it dirty (`spatial_hash_dirty`).
     /// Rebuilding every step measured at 16.4% of a step's time even in
     /// scenes that never query it; `GpuSimulation` rebuilds lazily the same
-    /// way. `RefCell` because the four queries take `&self` (public API the host application
-    /// uses) but may trigger a rebuild: a read-only, lazily computed cache.
+    /// way. `RefCell` because the four queries take `&self` (public API
+    /// callers use) but may trigger a rebuild: a read-only, lazily computed cache.
     /// Mutations outside `step()` that change particle count or positions
     /// (`add_body`, `remove_where`, `split_particles`, construction) rebuild
     /// eagerly and clear the flag, so a query between two `step()` calls
