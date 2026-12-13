@@ -19,10 +19,14 @@ impl GpuSimulation {
     /// `attach_thermal_gpu` has been called, debits `temperature` by
     /// `latent_heat / heat_capacity` for every transitioned particle -- real energy
     /// conservation (an endothermic transition cools the particle, exothermic
-    /// warms it), not a free material swap. Exact GPU parity with CPU's
+    /// warms it), not a free material swap. The latent-heat debit matches CPU's
     /// `Simulation::phase_transition` -- see `MaterialModel::latent_heat` for the sign
     /// convention. `None` heat capacity (no thermal model attached) skips the debit,
-    /// matching CPU's identical `self.thermal.is_none()` gate.
+    /// matching CPU's identical `self.thermal.is_none()` gate. The rest is NOT at
+    /// parity: this path only changes `material_id` and the temperature, while the
+    /// CPU's `apply_phase_transition` also resets the deformation gradient to the
+    /// identity, rebases `initial_volume` and `density`, and calls
+    /// `MaterialModel::init_particle_from_transition`.
     ///
     /// Calls `sync_particles_blocking` first: a predicate driven by live GPU state
     /// (temperature from the diffusion PDE, position, velocity) needs the

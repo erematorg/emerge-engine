@@ -154,7 +154,10 @@ pub struct StepTiming {
     pub thermal_us: u64,
     /// CFL timestep selection (choose_substep_dt) -- iterates all particles once per substep.
     pub cfl_us: u64,
-    /// Spatial hash rebuild (O(N) per substep) -- powers particles_near / count_near queries.
+    /// Time to mark the spatial hash stale at the end of a step: a flag write,
+    /// so almost always 0. The hash is rebuilt lazily by the first
+    /// particles_near / count_near query after the step, and that rebuild is
+    /// not counted here.
     pub spatial_hash_us: u64,
     /// Phase rule evaluation + sleep scoring (O(N) per substep).
     pub phase_sleep_us: u64,

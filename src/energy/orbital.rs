@@ -37,8 +37,9 @@ pub const EARTH_YEAR_DAYS: f32 = 365.25;
 /// `delta = tilt * sin(360/365 * (284 + n))`, `n` = day of year (1-based,
 /// n=1 is Jan 1). Real seasonal cause: this is what actually varies as Earth
 /// orbits the sun with a fixed axial tilt, not an arbitrary sine wave -- the
-/// 284-day phase offset and 365-day period are Cooper's real fit constants,
-/// not tuned for this engine.
+/// 284-day phase offset is Cooper's real fit constant, not tuned for this
+/// engine. Adaptation: Cooper's period is 365 days; here it is
+/// `EARTH_YEAR_DAYS` (365.25, the Julian year), a 0.07% difference.
 pub fn solar_declination_deg(day_of_year: f32) -> f32 {
     let n = day_of_year.rem_euclid(EARTH_YEAR_DAYS);
     EARTH_AXIAL_TILT_DEG * ((360.0 / EARTH_YEAR_DAYS) * (284.0 + n)).to_radians().sin()

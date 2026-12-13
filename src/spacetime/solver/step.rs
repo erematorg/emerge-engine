@@ -440,10 +440,6 @@ impl Simulation {
                 self.config.max_substeps_per_step, self.last_sim_time_dropped, self.config.dt
             );
         }
-        // Lazy: only mark the spatial hash stale here (rebuilding it every
-        // step measured 16.4% of a step); the first query after the step
-        // (`particles_near`/`count_near`/`particles_knn`/`region_state`)
-        // rebuilds it through `ensure_spatial_hash_fresh`.
         // Diffusion operators, applied ONCE for all the time this step
         // advanced -- see `do_substep`'s own note for the stability
         // derivation. Runs after the substep loop so temperature/scalar
@@ -470,6 +466,10 @@ impl Simulation {
         }
         self.last_timing.thermal_us += t_diff.elapsed().as_micros() as u64;
 
+        // Lazy: only mark the spatial hash stale here (rebuilding it every
+        // step measured 16.4% of a step); the first query after the step
+        // (`particles_near`/`count_near`/`particles_knn`/`region_state`)
+        // rebuilds it through `ensure_spatial_hash_fresh`.
         let t_hash = std::time::Instant::now();
         self.spatial_hash_dirty.set(true);
         self.last_timing.spatial_hash_us = t_hash.elapsed().as_micros() as u64;

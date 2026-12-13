@@ -1,6 +1,6 @@
 # boundary
 
-**Level:** law. **Status:** two forms, one per path.
+**Level:** law. **Status:** three definitions of a wall (grid-node label, contact plane, signed distance).
 
 What a wall does.
 - `signorini_coulomb.rs`: the contact law (push but never pull, Coulomb friction). The
