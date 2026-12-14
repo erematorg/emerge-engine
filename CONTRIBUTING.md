@@ -298,7 +298,7 @@ ch. 5.2).
   stops the next person repeating it.
 - Short bullets over prose paragraphs.
 
-Avoid restating the diff, self-justification, filler adjectives ("robust",
+Avoid restating the diff, self-justification and filler adjectives ("robust",
 "comprehensive").
 
 **Splitting** -- one commit per logical unit, including under deadline
