@@ -33,7 +33,7 @@ that turn strain into stress.
 
 - 2D only, throughout.
 - Kinematics lives in `kinematics/`, constitutive laws in `materials/`: each material's `update_particle` calls the shared kinematic update, then applies its own law.
-- `grain_contact_law` and `cosserat` are portable/self-contained (no dependency on solver-side state) -- that's why they live here rather than in `spacetime`, unlike e.g. `RodMaterial`, which reaches directly into `spacetime::rod`'s own `RodPoints` and stays there.
+- `grain_contact_law` and `cosserat` are portable/self-contained (no dependency on solver-side state) -- that's why they live here rather than in `spacetime`. `RodMaterial` also lives here (`materials/rod_material.rs`); `spacetime::rod` re-exports it.
 
 ## Status
 

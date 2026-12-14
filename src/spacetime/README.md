@@ -42,7 +42,7 @@ The explicit MPM solver described below (`solver::Simulation`, P2G -> grid updat
 - `solver::cfl` -- the Courant-Friedrichs-Lewy time-step bounds, including the elastic wave bound `elastic_wave_dt`.
 - `solver::config` -- also holds the conversions from SI units to grid units (`lame_from_si`, `gravity_to_grid`, `stress_from_si`, ...): they depend on the cell size, so they belong to the discretization.
 - `diff` -- a separate forward+reverse MLS-MPM implementation for gradient-based offline controller training; hand-derived adjoints, cross-checked against finite differences.
-- `rod` -- 1D discrete elastic rod sub-solver (Cosserat-rod family, Bergou et al. 2008) for slender bodies, coupled through the same shared `Grid` ordinary particles use. `RodMaterial` (EA/EI stiffness) stays here rather than in `matter` -- its own modal-damping methods reach directly into `RodPoints`, a genuine solver-side coupling, not a portable constitutive law.
+- `rod` -- 1D discrete elastic rod sub-solver (Cosserat-rod family, Bergou et al. 2008) for slender bodies, coupled through the same shared `Grid` ordinary particles use. `RodMaterial` (EA/EI stiffness) lives in `matter/materials/rod_material.rs`; `spacetime::rod` re-exports it.
 - `grains` -- discrete-element grain **dynamics**: `population` (`GrainPopulation` container + its own semi-implicit-Euler step), `coupling` (grid scatter/gather, mirrors `rod::coupling`), `oracle` (packing-fraction signal, Yue/Smith/Chen/Kamrin/Grinspun 2018 "Hybrid Grains"). `Grain` (state) and the contact force law live in `matter` -- this directory only holds how grains move and couple, not what a grain is.
 
 ## Scope & Limits
