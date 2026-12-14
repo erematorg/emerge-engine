@@ -127,7 +127,7 @@ fn probe_impact_anatomy() {
     let radius = 0.015 / sim.config().dx_meters;
     let mut brushed: Option<Vec2> = None;
     let mut impact_tries = 0u32;
-    // Count R1: the responses' time over the impact, every try's and the
+    // The responses' time over the impact, every try's and the
     // kept tries' (`hooks::count_responses`), and the frames' wall time.
     let (mut responses_all, mut responses_kept, mut impact_wall) = (0.0, 0.0, 0.0);
     let last: usize = std::env::var("EMERGE_PROBE_LAST_FRAME")
@@ -198,7 +198,7 @@ fn probe_impact_anatomy() {
                 1e3 * kept,
                 1e3 * wall
             );
-            // Count the band factors' size and cost, Newton's and
+            // The band factors' size and cost, Newton's and
             // GMRES's iterations, and the frame's time by part (`Timing`),
             // every try's.
             let b = hooks::take_band_builds();
@@ -281,7 +281,7 @@ fn probe_impact_anatomy() {
                 );
             }
             println!(
-                "R1: responses over frames 92-110 {:.1} ms, {:.1} ms in kept tries ({:.0} % in tries no kept one carries), frames {:.1} ms",
+                "responses over frames 92-110 {:.1} ms, {:.1} ms in kept tries ({:.0} % in tries no kept one carries), frames {:.1} ms",
                 1e3 * responses_all,
                 1e3 * responses_kept,
                 100.0 * (1.0 - responses_kept / responses_all.max(f64::MIN_POSITIVE)),

@@ -939,7 +939,7 @@ impl Simulation {
         // A count, test builds only (`EMERGE_PROBE_SHARED_UNKNOWNS`): the grid
         // unknowns reached by particles of two bodies (two `user_tag`s) in the
         // reference configuration. Such bodies are one system there, glued
-        // through those unknowns, however far apart in space (answer 79).
+        // through those unknowns, however far apart in space.
         #[cfg(all(test, feature = "experimental"))]
         if std::env::var_os("EMERGE_PROBE_SHARED_UNKNOWNS").is_some() {
             let grid = contact_grid(
@@ -948,12 +948,12 @@ impl Simulation {
                 (&state.mass, &state.v0),
                 settings,
             );
-            let mut owner: Vec<Option<u32>> = vec![None; grid.len];
+            let mut first_body: Vec<Option<u32>> = vec![None; grid.len];
             let mut shared = std::collections::BTreeSet::new();
             for (p, &tag) in self.particles.user_tag.iter().enumerate().take(n) {
                 for a in 0..2 {
-                    grid.visit(p, a, |k, _, _| match owner[k] {
-                        None => owner[k] = Some(tag),
+                    grid.visit(p, a, |k, _, _| match first_body[k] {
+                        None => first_body[k] = Some(tag),
                         Some(t) if t != tag => {
                             shared.insert(k);
                         }
@@ -1044,7 +1044,7 @@ impl Simulation {
         let layout = self.total_lagrangian_layout();
         // A diagnostic, test builds only: the longest step set by
         // `EMERGE_PROBE_LARGEST` (s), for fixed-step runs at a tolerance no
-        // try exceeds (count D7). Elsewhere the frame.
+        // try exceeds. Elsewhere the frame.
         #[cfg(all(test, feature = "experimental"))]
         let largest = std::env::var("EMERGE_PROBE_LARGEST")
             .ok()
@@ -2051,7 +2051,7 @@ fn flown_energy_kept(
     budget: f64,
 ) -> bool {
     let residual = solids_energy(state, gravity) + heat.iter().sum::<f64>() - before;
-    // The count of answer 204's comparison: the derived first-order bound,
+    // A count, test builds only: the derived first-order bound,
     // `2 rho tol sqrt(E E0) + (rho tol)^2 E0` with `rho tol sqrt(E0) =
     // sqrt(budget)`, beside the committed one.
     #[cfg(all(test, feature = "experimental"))]

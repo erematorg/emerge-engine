@@ -1452,7 +1452,7 @@ pub(crate) fn take_exact_gaps() -> (u64, u64, f64) {
 /// The multipliers' responses' time, summed over every try a controlled
 /// step ran and over the tries it kept (`step_control`): their difference
 /// is the time of responses no kept try carries, the floor of what solving
-/// them only when used would save (count R1).
+/// them only when used would save.
 static RESPONSES: std::sync::Mutex<(f64, f64)> = std::sync::Mutex::new((0.0, 0.0));
 
 pub(super) fn count_responses(all: f64, kept: f64) {

@@ -34,11 +34,11 @@
 //! With the nonnegative partition of unity the bounds give irreversibility
 //! and `d <= 1` at every point (the convex hull), an inner approximation of
 //! the continuum's admissible set whose bias is a resolution effect
-//! (measured in the step-3 review: 2.5e-3 of the crack energy at `h =
+//! (measured: 2.5e-3 of the crack energy at `h =
 //! l0/2`, 6.9e-4 at `l0/4`, -6e-5 at `l0/8`). A node already broken (`d0_I =
 //! 1`) is fixed.
 //!
-//! The solver (derivation reviewed before code): from `d0`, each iteration
+//! The solver: from `d0`, each iteration
 //! builds the convex model `m(s) = g^T s + 1/2 s^T G s` with `g` the exact
 //! gradient and `G = sum_p V_p G_p N_p N_p^T + 2 b eps^2 L`, `G_p` the
 //! particle's exact curvature `h_p'' = 2 a_p - 2 (1 - x_p) c_p` where it is
