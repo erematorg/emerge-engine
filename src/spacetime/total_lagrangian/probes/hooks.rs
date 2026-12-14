@@ -1531,7 +1531,10 @@ pub(crate) fn take_end_admissions() -> u64 {
     END_ADMISSIONS.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Newton backtrackings that ended with no admissible trial (`t < 1e-12`).
+/// Newton descent searches that failed (no trial accepted) with a descent slope
+/// and whose shortest step, `u + 1e-12 * delta`, leaves the admissible set. Larger trials
+/// may have been admissible and refused by the sufficient-decrease test; the shortest step
+/// is not the last trial tested.
 static INADMISSIBLE_EXITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn add_inadmissible_exit() {
@@ -1542,8 +1545,9 @@ pub(crate) fn take_inadmissible_exits() -> u64 {
     INADMISSIBLE_EXITS.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// The last Newton exit's refusing point (`add_inadmissible_exit`):
-/// (index, det F at the iterate, det F at the smallest trial, v0).
+/// The last counted exit's refusing point (`add_inadmissible_exit`): the first point of
+/// positive reference volume that refuses the shortest step
+/// (index, det F at the iterate, det F at the shortest step, v0).
 static INADMISSIBLE_POINT: std::sync::Mutex<Option<(usize, f64, f64, f64)>> =
     std::sync::Mutex::new(None);
 

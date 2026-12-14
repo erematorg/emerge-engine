@@ -2094,8 +2094,8 @@ pub(crate) fn solve(
         if !accepted {
             #[cfg(all(test, feature = "experimental"))]
             if slope < 0.0 {
-                // The tested points that refuse the smallest trial: their
-                // index, det F at the current iterate and at the trial, and
+                // The tested points that refuse the shortest step: their
+                // index, det F at the current iterate and at that step, and
                 // their reference volume.
                 let tiny: Vec<f64> = u
                     .iter()
