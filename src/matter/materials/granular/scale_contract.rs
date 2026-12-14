@@ -67,15 +67,25 @@ mod tests {
     // `DruckerPragerMaterial::GRAIN_DIAMETER_M`) against emerge's own
     // universal `cell_m = 0.01` convention (every CPU example uses this).
     const SAND_GRAIN_M: f32 = 0.3e-3;
-    const SCENE_CELL_M: f32 = 0.01;
+    const STANDARD_CELL_M: f32 = 0.01;
 
     #[test]
-    fn scene_cell_size_is_barely_valid_for_a_20cm_or_larger_sand_feature() {
+    fn standard_cell_size_is_barely_valid_for_a_20cm_or_larger_sand_feature() {
         // lo = 0.3mm * 30 = 9mm; the 10mm cell clears it, but only just.
         let (lo, hi) = granular_dx_window(SAND_GRAIN_M, 0.20).unwrap();
-        assert!(lo <= SCENE_CELL_M, "lo={lo} should be <= {SCENE_CELL_M}");
-        assert!(hi >= SCENE_CELL_M, "hi={hi} should be >= {SCENE_CELL_M}");
-        assert!(dx_in_valid_granular_range(SCENE_CELL_M, SAND_GRAIN_M, 0.20));
+        assert!(
+            lo <= STANDARD_CELL_M,
+            "lo={lo} should be <= {STANDARD_CELL_M}"
+        );
+        assert!(
+            hi >= STANDARD_CELL_M,
+            "hi={hi} should be >= {STANDARD_CELL_M}"
+        );
+        assert!(dx_in_valid_granular_range(
+            STANDARD_CELL_M,
+            SAND_GRAIN_M,
+            0.20
+        ));
     }
 
     #[test]
@@ -84,7 +94,7 @@ mod tests {
         // >= 9mm (REV) and <= 0.5mm (1cm / 20 cells) -- impossible.
         assert!(granular_dx_window(SAND_GRAIN_M, 0.01).is_none());
         assert!(!dx_in_valid_granular_range(
-            SCENE_CELL_M,
+            STANDARD_CELL_M,
             SAND_GRAIN_M,
             0.01
         ));

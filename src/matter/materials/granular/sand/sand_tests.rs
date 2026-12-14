@@ -257,7 +257,7 @@ mod scale_contract_integration {
     };
 
     #[test]
-    fn scene_cell_size_validity_for_real_sand_scene_scales() {
+    fn standard_cell_size_validity_for_real_sand_scene_scales() {
         const CELL_M: f32 = 0.01;
 
         // A 1m macro feature (real terrain scale) must have a genuine,
