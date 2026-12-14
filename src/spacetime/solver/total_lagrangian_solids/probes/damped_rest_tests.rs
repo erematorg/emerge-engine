@@ -1,6 +1,6 @@
 //! Damped modal rest (`rest`, with relaxation branches): the Plasticine
-//! record on a block small enough to rest inside its linear limit, the E1
-//! block, which rests beyond it (the record's range is reported, the gate is
+//! record on a block small enough to rest inside its linear limit, the ordinary
+//! 8 by 4 cell block, which rests beyond it (the record's range is reported, the gate is
 //! the linear model's error), and a slab set down by the step, whose ringing
 //! the rest turns into heat once its modes have decayed
 //! (`TotalLagrangianConfig::rest_dissipation`).
@@ -405,7 +405,7 @@ fn a_kicked_damped_block_rests_against_the_frame_rate_step() {
     );
 }
 
-/// E1's Plasticine block (8 by 4 cells of 1 cm on the floor), resting
+/// The ordinary Plasticine block (8 by 4 cells of 1 cm on the floor), resting
 /// under its own weight, is beyond the record's measured linear range: the
 /// rest carries it (the linear model's error is within the tolerance,
 /// `Rest::linearisation_error`), every rest frame counted as beyond the
@@ -440,7 +440,7 @@ fn an_ordinary_plasticine_block_rests_and_its_record_range_is_reported() {
     }
     let f = sim.total_lagrangian_frame().expect("on the path");
     println!(
-        "E1 Plasticine block at rest ({start:?}): {} rest frames, {} refused, {} beyond the record, balance {:e}",
+        "Plasticine block at rest ({start:?}): {} rest frames, {} refused, {} beyond the record, balance {:e}",
         f.modal_rest_frames, f.modal_rest_refused, f.rest_beyond_record, f.balance
     );
     assert_eq!(f.modal_rest_frames, 8, "every frame rested");

@@ -1,4 +1,4 @@
-//! Several bodies on one shared step: 1, 4 and 16 of E2's blocks far apart, each
+//! Several bodies on one shared step: 1, 4 and 16 of the bounce scene's blocks far apart, each
 //! flying, resting or impacting, 30 frames; per frame the step's counts,
 //! wall and ledger, per body its energy and largest velocity change. A
 //! probe: measurement, nothing held.
@@ -109,7 +109,7 @@ fn energies(sim: &Simulation, owner: &[usize], bodies: usize) -> Vec<(f64, f64)>
         .collect()
 }
 
-/// E4 of `tests/realtime_profile.rs`: two 6 by 4 blocks on the floor
+/// The collision of `tests/realtime_profile.rs`: two 6 by 4 blocks on the floor
 /// (centres 8 and 18 cells), the left one closing at 0.25 m/s, tolerance
 /// 1e-1, grid 40; the profile's own scene, for its per-frame trace.
 fn e4_scene() -> (Simulation, Vec<u32>) {
@@ -414,9 +414,10 @@ fn probe_multi_body() {
             }
             run(label, &roles);
         }
-        // E4's scene, traced, only when asked by name.
-        if only == "E4" {
-            run_scene("E4", e4_scene(), &[Role::Impacting, Role::Resting]);
+        // The collision scene, traced, only when asked by name
+        // (`EMERGE_PROBE_MULTI=collision`).
+        if only == "collision" {
+            run_scene("collision", e4_scene(), &[Role::Impacting, Role::Resting]);
         }
     });
 }

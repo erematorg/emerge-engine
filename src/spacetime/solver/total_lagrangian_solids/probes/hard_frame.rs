@@ -12,13 +12,13 @@ use crate::materials::physical_props::Elastic as ElasticProps;
 use crate::{CorotatedMaterial, FromSI, SimConfig};
 use glam::IVec2;
 
-/// `tests/realtime_profile.rs`'s E2: the 8 x 4 cm block dropped 10
+/// `tests/realtime_profile.rs`'s bounce: the 8 x 4 cm block dropped 10
 /// cells, frame 1/60 s, step tolerance 1e-1.
 pub(super) fn e2() -> Simulation {
     e2_lifted(0.0)
 }
 
-/// E2 with its lift raised by `offset` cells.
+/// The bounce scene with its lift raised by `offset` cells.
 fn e2_lifted(offset: f32) -> Simulation {
     let props = ElasticProps::ILLUSTRATIVE;
     let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);

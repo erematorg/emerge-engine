@@ -1,4 +1,4 @@
-//! Fine steps only where the impact is: E2's block drop run three ways and
+//! Fine steps only where the impact is: the bounce scene's block drop run three ways and
 //! compared at the 1/60 s frames over the ring-down. A probe: measurement,
 //! nothing held.
 //! - A: fixed steps of about `h/(4c)` (frames of `1/60/315` s with an

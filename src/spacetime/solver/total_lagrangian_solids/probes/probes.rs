@@ -332,7 +332,7 @@ fn probe_flown_frames_against_the_step() {
 
 /// The condition numbers of the step's Newton Jacobian and of its consistent
 /// mass (`hooks::watch_condition`, infinity norm), per Newton iteration, on
-/// E2's drop (the block of `tests/modal_flight.rs` dropped 10 cells,
+/// the bounce scene's drop (the block of `tests/modal_flight.rs` dropped 10 cells,
 /// tolerance 1e-1, 45 frames) and on the settled slab of
 /// `tests/settled_slab.rs` (1 cm cells, 30 frames): their least, median and
 /// largest, and the iterations sampled. Whether an inner solve in f32 is
@@ -391,7 +391,7 @@ fn probe_tangent_condition_numbers() {
             );
             (sim, 30)
         };
-        for (name, (mut sim, frames)) in [("E2 drop", e2()), ("settled slab", slab())] {
+        for (name, (mut sim, frames)) in [("bounce drop", e2()), ("settled slab", slab())] {
             crate::spacetime::total_lagrangian::hooks::watch_condition(400);
             for _ in 0..frames {
                 sim.step();
@@ -725,7 +725,7 @@ fn probe_factor_reuse_replay() {
 /// their own (`solve`'s reuse, measured by `probe_factor_reuse_replay`):
 /// `kappa_inf(P(c)^-1 A)` against `kappa_inf(P(c/4)^-1 A)` on the dense
 /// matrices, per Newton iteration, on the Norton block's impact and flight
-/// frames and on E2's block drop. Report only.
+/// frames and on the bounce scene's block drop. Report only.
 #[test]
 #[ignore = "diagnostic probe: run with --ignored --nocapture"]
 fn probe_preconditioned_condition() {
@@ -771,7 +771,7 @@ fn probe_preconditioned_condition() {
             );
             sim
         };
-        for (name, norton) in [("Norton block", true), ("E2 block", false)] {
+        for (name, norton) in [("Norton block", true), ("bounce block", false)] {
             let mut sim = block(norton);
             for _ in 0..9 {
                 sim.step();

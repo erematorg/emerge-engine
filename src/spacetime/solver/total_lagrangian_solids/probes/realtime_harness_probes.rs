@@ -794,7 +794,7 @@ fn k_frame_line(sim: &Simulation, frame: usize) -> (u32, String) {
 /// with one try or fewer are not printed.
 #[test]
 #[ignore = "diagnostic probe: run with --ignored --nocapture"]
-fn probe_k3_k5_tries_by_branch() {
+fn probe_tries_by_branch() {
     use glam::DVec2;
     crate::spacetime::total_lagrangian::hooks::take_try_classes();
     let mut config = SimConfig::earth(40, 0.01, 1.0 / 60.0);

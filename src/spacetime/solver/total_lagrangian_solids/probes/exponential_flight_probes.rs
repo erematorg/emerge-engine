@@ -313,7 +313,7 @@ fn distance(
     sum.sqrt()
 }
 
-/// E2's block in free space (no gravity, far from every wall), spun at
+/// The bounce scene's block in free space (no gravity, far from every wall), spun at
 /// `spin` rad/s about its centre and stretched along its long axis at 1/s.
 fn spun(frame_s: f64, path: TotalLagrangianConfig, spin: f64) -> Simulation {
     let mut config = SimConfig::earth(40, 0.01, frame_s as f32);
