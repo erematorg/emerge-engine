@@ -37,4 +37,4 @@ that turn strain into stress.
 
 ## Status
 
-Production-stable core. Every material model above appears in at least one test (see `matter/materials/*_tests.rs`, `tests/accuracy.rs` and the rest of `tests/`). `GranularFluidMaterial::consolidated_clay` preset has a documented, unresolved residual instability (5-10x improved, not fully settled) -- unused in shipped scenes.
+The solver status is in the root `README.md`: the precise path is the target, the explicit solver is in maintenance. Every material model above appears in at least one test (see `matter/materials/*_tests.rs`, `tests/accuracy.rs` and the rest of `tests/`). `GranularFluidMaterial::consolidated_clay` preset has a documented, unresolved residual instability (5-10x improved, not fully settled).

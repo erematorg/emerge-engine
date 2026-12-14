@@ -22,4 +22,4 @@ Frame-pacing only -- no physics content. Does not decide *how much* physics to r
 
 ## Status
 
-Production-stable, unchanged since rollout across all 9 GPU demos.
+The accumulator is covered by the unit tests in `fixed_step.rs`.

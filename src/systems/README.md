@@ -25,4 +25,4 @@ Engineering plumbing only. A `FrameLogger` is categorically the same kind of thi
 
 ## Status
 
-Production-stable. GPU path covers the full P2G→grid update→G2P cycle plus force fields and muscle activation; CPU remains the correctness reference (CPU correctness first, GPU port second, per standing project rule).
+The GPU path covers the full P2G→grid update→G2P cycle plus force fields and muscle activation; CPU remains the correctness reference (CPU correctness first, GPU port second). The solver status is in the root `README.md`.
