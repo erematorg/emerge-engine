@@ -21,6 +21,7 @@ Missing:
 - The precise path has no fluids (other than liquid water), sand, snow, rods or GPU path yet. Those are still on the explicit solver.
 - Seven materials have no GPU law and `GpuSimulation` refuses them: `NaccMaterial`, `NoCompressionMaterial`, `IdealGasMaterial`, `LiquidWaterMaterial`, `CavitatingFluidMaterial`, `IsothermalCavitatingFluidMaterial` and `BoilingMixtureMaterial`. A few others are refused in some configurations (see `gpu_unsupported_reason` in `src/matter/materials/`).
 - Known gaps and open questions, each with its source, are in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+- What the engine is checked against, test by test, is in [VALIDATION.md](VALIDATION.md).
 
 ## Run an example
 
