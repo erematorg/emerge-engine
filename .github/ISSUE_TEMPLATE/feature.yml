@@ -1,0 +1,57 @@
+name: Feature
+description: A capability that is not a missing piece of physics (API, tooling, diagnostics, performance work)
+title: "[feature]: "
+labels: ["kind/feature", "status/needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        If this adds a physical law or material, use "Physics gap" instead: it needs a source.
+  - type: textarea
+    id: problem
+    attributes:
+      label: What problem does this solve
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: Include the public API you imagine, if any.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: dropdown
+    id: area
+    attributes:
+      label: Domain
+      options:
+        - matter
+        - forces
+        - energy
+        - spacetime
+        - infrastructure (gpu, render, diagnostics, build)
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: impact
+    attributes:
+      label: Does it change existing public API
+      options:
+        - No, it only adds
+        - Yes, it breaks something
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: help
+    attributes:
+      label: Would you open the pull request
+      options:
+        - Yes
+        - Yes, with guidance
+        - No

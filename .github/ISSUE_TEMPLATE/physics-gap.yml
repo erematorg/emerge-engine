@@ -1,0 +1,78 @@
+name: Physics gap
+description: A physical behaviour that emerge gets wrong or lacks, with a published source
+title: "[physics]: "
+labels: ["kind/physics-gap", "status/needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        emerge adds a law only from a source that was read in full.
+        A request with no source is labelled `status/needs-source` until one is given.
+  - type: textarea
+    id: phenomenon
+    attributes:
+      label: What physical behaviour is missing or wrong
+      description: Say what a laboratory measures, with units and a scale.
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Source
+      description: >-
+        Authors, title, venue, year, and the equation, table or section numbers
+        you want implemented. A link alone is not enough.
+    validations:
+      required: true
+  - type: checkboxes
+    id: read
+    attributes:
+      label: Reading
+      options:
+        - label: I read the source itself, not only a summary or abstract.
+          required: true
+  - type: textarea
+    id: now
+    attributes:
+      label: What emerge does today
+      description: The closest material or law, and where it falls short. Link the file if you know it.
+    validations:
+      required: true
+  - type: textarea
+    id: check
+    attributes:
+      label: How we would know it is fixed
+      description: >-
+        A known limit case, a conservation law, or a measured value with its
+        tolerance. This becomes the test.
+    validations:
+      required: true
+  - type: dropdown
+    id: area
+    attributes:
+      label: Domain
+      options:
+        - matter (constitutive law, particle state)
+        - forces (body force, wall, contact)
+        - energy (heat, radiation, light, sound)
+        - spacetime (grid, transfer, time step)
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: solver
+    attributes:
+      label: Solver path
+      options:
+        - Total-Lagrangian implicit step
+        - Explicit MPM step
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: differences
+    attributes:
+      label: Known differences between the source and emerge
+      description: >-
+        Dimension (emerge is 2D), units, scale, assumptions. Anything that
+        will not match the paper exactly must be named here.

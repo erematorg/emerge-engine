@@ -1,0 +1,100 @@
+name: Bug report
+description: Wrong physics, a quantity that should be conserved and is not, a panic or a NaN
+title: "[bug]: "
+labels: ["kind/bug", "status/needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        One issue per bug. Search open and closed issues first.
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened, and what did you expect
+      description: One short paragraph.
+    validations:
+      required: true
+  - type: textarea
+    id: scene
+    attributes:
+      label: Smallest scene that shows it
+      description: >-
+        Rust code or a failing test. Give the config (grid_res, dt, gravity),
+        the materials, the particle count and the number of steps.
+      render: rust
+    validations:
+      required: true
+  - type: dropdown
+    id: invariant
+    attributes:
+      label: Quantity that should be conserved or bounded
+      description: Pick every one that applies. A bug with no invariant is fine, choose "None".
+      multiple: true
+      options:
+        - None
+        - Total energy
+        - Linear momentum
+        - Angular momentum
+        - Mass
+        - Volume or density bound
+        - Penetration (gap must stay non-negative)
+        - Other (explain below)
+    validations:
+      required: true
+  - type: textarea
+    id: numbers
+    attributes:
+      label: Expected value, observed value, tolerance
+      description: >-
+        Numbers with units, at which step. Example: total energy 1.000 J at
+        step 0, 0.93 J at step 4000, expected change under 1e-6 relative.
+    validations:
+      required: true
+  - type: dropdown
+    id: solver
+    attributes:
+      label: Solver path
+      options:
+        - Total-Lagrangian implicit step
+        - Explicit MPM step
+        - Not sure
+    validations:
+      required: true
+  - type: dropdown
+    id: features
+    attributes:
+      label: Cargo features
+      multiple: true
+      options:
+        - none
+        - gpu
+        - render
+        - experimental
+        - research-diagnostics
+  - type: input
+    id: version
+    attributes:
+      label: emerge version or commit
+      placeholder: "0.1.0, or a commit hash"
+    validations:
+      required: true
+  - type: dropdown
+    id: regression
+    attributes:
+      label: Did it work in an earlier version?
+      options:
+        - Yes (give the version below)
+        - No, always wrong
+        - Not tested
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Rust version, OS, CPU, and GPU if used
+      placeholder: "rustc 1.xx, Windows 11, 8 cores, no GPU"
+  - type: textarea
+    id: extra
+    attributes:
+      label: Anything else
+      description: Logs, the earlier working version, what you already tried.
