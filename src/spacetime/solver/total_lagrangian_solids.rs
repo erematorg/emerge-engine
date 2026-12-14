@@ -1260,7 +1260,7 @@ impl Simulation {
             return false;
         };
         let start = (state.x.clone(), state.v.clone(), state.f.clone());
-        let (before, solids) = (flown_energy(state, gravity), state.solids.clone());
+        let (before, solids) = (solids_energy(state, gravity), state.solids.clone());
         if !flight.rebuild(&modes, gravity, t1, state) {
             state.modes = Some(Some(modes));
             state.modal_check_failed += 1;
@@ -1544,17 +1544,6 @@ use flight::Flight;
 mod rest;
 use rest::Rest;
 
-/// The mechanical energy of the path's particles: kinetic and stored, less
-/// gravity's potential (`frame::particle_energy`).
-fn flown_energy(state: &TotalLagrangianState, gravity: DVec2) -> f64 {
-    (0..state.particles)
-        .map(|p| {
-            let (kinetic, stored, potential) = frame::particle_energy(state, gravity, p);
-            kinetic + stored - potential
-        })
-        .sum()
-}
-
 /// Whether a flown span kept the energy within the step's own allowance:
 /// the rebuilt state's energy plus the heat the span's branches made, less
 /// the span's start, is the linear modes' residual (the law's nonlinearity,
@@ -1570,7 +1559,7 @@ fn flown_energy_kept(
     (before, heat): (f64, &[f64]),
     budget: f64,
 ) -> bool {
-    let residual = flown_energy(state, gravity) + heat.iter().sum::<f64>() - before;
+    let residual = solids_energy(state, gravity) + heat.iter().sum::<f64>() - before;
     residual.abs() <= budget
 }
 
