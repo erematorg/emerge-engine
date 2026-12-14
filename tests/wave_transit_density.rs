@@ -3,10 +3,14 @@
 //! its stiffness and its mass in the same units on both paths, the
 //! explicit one and the total Lagrangian one.
 //!
-//! The scene: a bar 2 cells thick, its lateral faces free, whose left half
-//! starts at +V and right half at rest (a Riemann problem); the
-//! compressive front reaches a probe 10 cells right of the middle at
+//! The scene: a bar 2 cm thick (4 cells), its lateral faces free, whose left
+//! half starts at +V and right half at rest (a Riemann problem); the
+//! compressive front reaches a probe 10 cm right of the middle at
 //! `0.1 m / c`, timed where the probe's mean velocity crosses V/4.
+//!
+//! The bar's cell is 5 mm because the explicit path's error is a grid error:
+//! its ratio to the reference read 0.950, 0.963 and 0.979 at 10, 5 and
+//! 2.5 mm cells (1000 kg/m^3, nu 0.3).
 //!
 //! The reference speed, derived before measuring: a plane-strain bar with
 //! free lateral faces (`sigma_yy = 0`, `eps_zz = 0`) carries a long
@@ -42,6 +46,10 @@ use glam::{IVec2, Vec2};
 const DX_M: f32 = 0.01;
 const FRAME_S: f32 = 2.5e-5;
 const PROBE_CELLS: f32 = 10.0;
+/// The solid bar's cell, half the fluid's (module doc), and its probe, the
+/// same 0.1 m from the middle.
+const BAR_DX_M: f32 = 0.005;
+const BAR_PROBE_CELLS: f32 = 20.0;
 
 fn solid(rho: f32, nu: f32) -> Elastic {
     Elastic {
@@ -64,7 +72,7 @@ fn bar_speed(props: &Elastic) -> f64 {
 
 /// The front's arrival time at the probe, s.
 fn arrival(total_lagrangian: bool, props: &Elastic) -> f64 {
-    let mut config = SimConfig::earth(64, DX_M, FRAME_S);
+    let mut config = SimConfig::earth(128, BAR_DX_M, FRAME_S);
     config.gravity = Vec2::ZERO;
     config.min_dt = config.min_dt.min(1e-7);
     if total_lagrangian {
@@ -74,24 +82,24 @@ fn arrival(total_lagrangian: bool, props: &Elastic) -> f64 {
     let id = sim
         .register_material(Box::new(CorotatedMaterial::from_physical(props, &config)))
         .0;
-    let middle = 32.0f32;
+    let middle = 64.0f32;
     let _bar = sim.add_body(
         SpawnRegion::for_sim(&config)
-            .box_of(IVec2::new(48, 2))
-            .at(Vec2::new(middle, 32.0))
+            .box_of(IVec2::new(96, 4))
+            .at(Vec2::new(middle, 64.0))
             .spacing(0.5)
             .material(id)
             .mass_from(props, &config),
     );
     // 1 cm/s, in cells/s.
-    let speed = 0.01 / DX_M;
+    let speed = 0.01 / BAR_DX_M;
     let positions = sim.particles().x.clone();
     for (v, x) in sim.particles_mut().v.iter_mut().zip(positions) {
         if x.x < middle {
             *v = Vec2::new(speed, 0.0);
         }
     }
-    let probe = middle + PROBE_CELLS;
+    let probe = middle + BAR_PROBE_CELLS;
     let probe_speed = |sim: &Simulation| -> f64 {
         let p = sim.particles();
         let (mut sum, mut count) = (0.0f64, 0.0f64);
@@ -129,7 +137,8 @@ fn check(total_lagrangian: bool) {
         let mut reference = None;
         for rho in [1000.0f32, 1700.0, 2700.0] {
             let props = solid(rho, nu);
-            let measured = f64::from(PROBE_CELLS * DX_M) / arrival(total_lagrangian, &props);
+            let measured =
+                f64::from(BAR_PROBE_CELLS * BAR_DX_M) / arrival(total_lagrangian, &props);
             let ratio = measured / bar_speed(&props);
             let at_1000 = *reference.get_or_insert(measured);
             let scaling = measured / (at_1000 * (1000.0 / f64::from(rho)).sqrt());
