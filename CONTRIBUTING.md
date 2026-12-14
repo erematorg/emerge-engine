@@ -23,79 +23,14 @@ cargo run --example headless       # smoke test, no feature flags needed
 
 ## Architecture
 
-Domain-taxonomy layout: each top-level directory mirrors one universe-scale domain,
-not an implementation layer:
-
-```
-src/
-  matter/            particle/ (Particle, repr(C) 128 B GPU-uploadable · Grain ·
-                     RodPoints · Particles SoA)
-    kinematics/       deformation gradient · volume ratio · polar decomposition ·
-                      Hencky strain (shared by every material)
-    materials/        MaterialModel trait · registry · SI conversions ·
-                      optical data · heat capacities · one folder per state of
-                      matter: solid/ · liquid/ · gas/ · granular/ · mixture/
-  spacetime/          how the laws are discretised and solved
-    total_lagrangian/  the precise path, the target: the conserving implicit
-                       step (f64, SI units)
-    solver/            Simulation · SimConfig · SpawnRegion · spatial hash ·
-                       body_state; total_lagrangian_solids/ runs the precise
-                       path frame by frame, the rest is the shared host and
-                       the explicit solver
-    grid/              Grid · Cell · kernel · contact (multi-field, Bardenhagen) ·
-                       friction · pressure · mixture/ ·
-                       mac/ [feature=experimental] staggered grid
-    transfer/          P2G scatter + G2P gather (MLS-APIC), friction-heat transfer
-    return_mapping.rs  integration of plasticity laws (Simo & Hughes)
-    artificial_viscosity.rs  von Neumann & Richtmyer shock term (numerical)
-    integration.rs     time integration shared by rods and grains
-    diff.rs, diff/     differentiable/gradient-trainable stepping
-    rod/               Rod · RodMaterial · build_straight_rod ·
-                       coupling.rs (scatter/gather to the shared Grid)
-    grains/            DEM grain dynamics: population/coupling/oracle
-                       (state lives in matter::particle::Grain)
-  forces/             boundary/ (Slip / StaticBox / Heightmap / KinematicCircle /
-                      Signorini-Coulomb wall law /
-                      friction/ [Friction / RatchetFriction / directional contact]) ·
-                      fields/ (NBody / GravityWell / Coulomb / uniform E / gyroscopic
-                      [magnetic, Coriolis] / buoyancy / drag) ·
-                      interphase.rs (momentum exchange between mixture phases) ·
-                      electromagnetics.rs [feature=experimental]
-  energy/             thermodynamics/ (ThermalDiffusion · ScalarDiffusionField ·
-                      enthalpy · frictional heating) ·
-                      radiation/ (blackbody · Beer-Lambert · Fresnel · spectra) ·
-                      acoustics/, electromagnetics/, orbital.rs [feature=experimental]
-  information/        control/ (Lnn neural locomotion controller · ChemotaxisSensor) ·
-                      measures/ [feature=experimental]
-  runtime/            FixedStepController
-  tensor_algebra/     SVD · Frobenius product · symmetric eigenvalues (pure math)
-  systems/            gpu/ [feature=gpu] GpuSimulation + WGSL shaders ·
-                      render/ [feature=render] instanced particle renderer ·
-                      diagnostics/ plugin system · health · per-material stats
-```
-
-Each top-level folder under `src/` has a `README.md` saying what it owns. Read it before adding code there.
-
-The target solver is the precise path (`spacetime/total_lagrangian`, run frame by
-frame by `spacetime/solver/total_lagrangian_solids`): a conserving implicit step in
-SI units and double precision, with exact energy accounting. The explicit MPM solver
-(`Simulation::step`, P2G, grid update, G2P) is in maintenance: bug fixes and
-documentation, no new features and no new materials. It still carries fluids, sand,
-snow, rods and the GPU path, which the precise path does not have yet. The details
-are in [`src/spacetime/README.md`](src/spacetime/README.md).
-
-Every domain root is a `mod.rs` inside its own folder (`energy/mod.rs`, not a
-sibling `energy.rs`). This keeps `lib.rs` the only file at the top level
-and each domain self-contained in its own directory.
-
-Feature flags: `gpu` | `render` (requires `gpu`) | `experimental`
+The source layout, the two solver paths and the rule for where new code goes are in [ARCHITECTURE.md](ARCHITECTURE.md). Each folder under `src/` also has a `README.md` saying what it owns. Read it before adding code there.
 
 ---
 
 ## Adding a material model
 
 New materials are written for the precise path (`src/spacetime/total_lagrangian`),
-not for the explicit solver, which is in maintenance (see Architecture above).
+not for the explicit solver, which is in maintenance (see [ARCHITECTURE.md](ARCHITECTURE.md)).
 Read [`src/spacetime/total_lagrangian/README.md`](src/spacetime/total_lagrangian/README.md)
 first. A material on that path needs:
 

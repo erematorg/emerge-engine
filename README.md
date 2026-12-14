@@ -126,11 +126,7 @@ can read any one of them without knowing the others; each has its own README.
 | [`runtime/`](src/runtime) | Fixed-timestep stepping |
 | [`tensor_algebra/`](src/tensor_algebra) | The mathematics the physics is written in: matrix decompositions and products, no physical law |
 
-The rule the tree follows: a piece of code lives where its *concept* belongs,
-never where it happens to be used. Beer-Lambert absorption is a law of energy
-transport, so it sits in `energy/` even though only the renderer calls it.
-Water's absorption spectrum is a property of water, so it sits in `matter/`.
-`systems/` consumes physics and never owns any.
+The full layout, the two solver paths and the rule for where new code goes are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```toml
 [dependencies]
