@@ -50,8 +50,7 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
 
   # Documentation examples, which `--lib` and `--test` skip, and the wave speed
-  # checks. The explicit solver's elastic case is skipped: it is off its bound
-  # (KNOWN_LIMITATIONS.md) and still runs by hand.
+  # checks.
   docs-and-waves:
     name: docs and waves
     runs-on: ubuntu-latest
@@ -61,9 +60,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --all-features -j 2 --doc
-      - run: >-
-          cargo test --all-features -j 2 --test wave_transit_density
-          -- --skip elastic_waves_travel_at_their_speed_on_the_explicit_path
+      - run: cargo test --all-features -j 2 --test wave_transit_density
 
   # Slow long-horizon tests are ignored here and run on demand by
   # slow-tests.yml.

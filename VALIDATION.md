@@ -36,6 +36,8 @@ solver's own tolerances allow.
 
 | Claim | Reference | Test | Bound asserted |
 |---|---|---|---|
+| Elastic waves travel at their speed at any density | Plane-strain bar speed, derived in the test | `tests/wave_transit_density.rs`, `elastic_waves_travel_at_their_speed_on_the_explicit_path` | Speed within 5 %; density scaling within 2 % |
+| A declared density fixes each particle's volume on every spawn path | V0 = m / rho0 | `tests/spawn_contract.rs`, `a_declared_density_fixes_the_initial_volume_on_every_path` | 1e-6 |
 | Sound travels at sqrt(K / rho) in a fluid | Analytic sound speed | `tests/wave_transit_density.rs`, `sound_travels_at_its_speed_in_a_fluid` | Speed within 5 %; density scaling within 2 % |
 | A column sags by rho g h / 2E at any spacing and density | Analytic strain | `tests/physics_correctness.rs`, `self_weight_strain_is_spacing_independent` | Ratio 0.6 to 1.4; spread across the sweep < 1.3 |
 | A settled column carries its own weight | Vertical stress rho g h | `tests/spawn_contract.rs`, `a_settled_column_carries_its_own_weight` | Within 35 % (coarse grid) |
@@ -122,10 +124,6 @@ test's `ignore` attribute.
 
 ## Not validated
 
-- **Elastic wave speed on the explicit solver fails.** The front is 0.13 of
-  the bar speed away from theory; 5 % is allowed. This is the one failing test:
-  `elastic_waves_travel_at_their_speed_on_the_explicit_path`. See
-  [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
 - **Whole scenes against laboratory experiments.** No test in the regular run
   does this. The RP-1 row checks a material law against a published fit, not a
   filmed or instrumented scene.
