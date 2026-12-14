@@ -13,6 +13,7 @@
 //! a pure-DEM sand mode is the fix for scenes that need pouring and repose, and bounding
 //! the grain count (Hybrid Grains' cost question) is the remaining engineering problem.
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::grains::population::GrainPopulation;
 use emerge::materials::granular::grain_contact_law::{ContactLawConfig, critical_timestep};
 use emerge::particle::Grain;
@@ -101,7 +102,7 @@ fn pour_to_repose_angle_seeded(
     let dt_crit = critical_timestep(m_eff, &cfg);
     let dt = dt_crit * 0.003;
 
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let drop_gap = 2.0 * radius_m;
     let spacing = 2.6 * radius_m;
 

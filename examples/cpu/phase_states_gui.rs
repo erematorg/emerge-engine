@@ -170,7 +170,7 @@ const ICE_YOUNG_MODULUS_SCALED_PA: f32 = 2.971e7;
 // where it gives 9.0e9*1.1e-4 = 0.99 MPa, inside Petrovic 2003's 0.7-3.1 MPa. Strength
 // and stiffness are independent properties; scaling E for CFL must not scale strength.
 // With the scaled E the ratio gives 3,268 Pa, 13.8x below the self-weight stress at
-// the column base (rho*g*h = 917*9.81*5 = 44,979 Pa), so the column would fracture
+// the column base (rho*g*h = 917*9.80665*5 = 44,964 Pa), so the column would fracture
 // under its own weight. Overridden by struct update (the pattern this preset's doc
 // prescribes for `elastic_viscosity`): 990,000 Pa, a 22x margin over self-weight.
 const ICE_TENSILE_STRENGTH_REAL_PA: f32 = 9.0e9 * 1.1e-4;
@@ -202,7 +202,7 @@ const AMBIENT_AIR_RHO_KG_M3: f32 = STEAM_RHO_KG_M3 * 2.0;
 // `NewtonianFluidMaterial::weakly_compressible`'s doc): `c_ref = 10 * v_max`, keeping
 // density variation near 1%. `v_max` from Torricelli for this geometry (free fall from
 // the ice column's top, `box_center.y + box_size.y*spacing*0.5` = 14.08+2.5 = 16.58 m
-// above the floor at y=0): v_max = sqrt(2*9.81*16.58) = 18.0 m/s, c_ref = 180 m/s.
+// above the floor at y=0): v_max = sqrt(2*9.80665*16.58) = 18.0 m/s, c_ref = 180 m/s.
 const WATER_C_REF_M_S: f32 = 180.0;
 
 // Model choice: the mixture band's own effective acoustic
@@ -1757,7 +1757,7 @@ impl State {
                     // before 600 K: cost, not a crash.
                     ui.add(egui::Slider::new(&mut target_temperature, 150.0..=600.0));
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s²):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s²):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=1.0));
                     ui.separator();
                     ui.label("Push/pull strength:");

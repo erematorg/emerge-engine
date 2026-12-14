@@ -20,6 +20,7 @@
 //! checks directly whether that drift is real and how large it is here,
 //! rather than assuming coarse-graining is free.
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::grains::population::GrainPopulation;
 use emerge::materials::granular::grain_contact_law::{ContactLawConfig, critical_timestep};
 use emerge::particle::Grain;
@@ -122,7 +123,7 @@ fn run_to_repose_angle_seeded(
     let dt = dt_crit * 0.003;
 
     let mut pop = GrainPopulation::new(grains, cfg);
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     for _ in 0..steps {
         pop.step(gravity, dt);
         pop.grains[floor_idx].x = floor_anchor;
@@ -227,7 +228,7 @@ fn coarse_graining_alpha_2_real_wallclock_speedup() {
         let dt_crit = critical_timestep(m_eff, &cfg);
         let dt = dt_crit * 0.003;
         let mut pop = GrainPopulation::new(grains, cfg);
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         // Warm up (settle a bit) before timing steady-state cost.
         for _ in 0..2000 {
             pop.step(gravity, dt);

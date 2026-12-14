@@ -397,6 +397,7 @@ pub fn step_rod_implicit(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::EARTH_GRAVITY_M_S2;
     use crate::rod::build_straight_rod;
 
     /// Perf diagnostic (not correctness) -- measures `step_rod_implicit`'s
@@ -450,7 +451,7 @@ mod tests {
                     &mut points.clone(),
                     &material,
                     RodImplicitStepParams {
-                        gravity: Vec2::new(0.0, -9.81 / dx_meters),
+                        gravity: Vec2::new(0.0, -EARTH_GRAVITY_M_S2 / dx_meters),
                         wind_velocity: Vec2::ZERO,
                         wind_drag_coeff: 0.0,
                         push_center: None,

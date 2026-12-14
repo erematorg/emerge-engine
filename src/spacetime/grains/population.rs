@@ -747,6 +747,7 @@ impl GrainPopulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::EARTH_GRAVITY_M_S2;
 
     fn config() -> ContactLawConfig {
         ContactLawConfig {
@@ -764,7 +765,7 @@ mod tests {
     #[test]
     fn single_grain_free_falls_under_gravity_exactly() {
         let mut pop = GrainPopulation::new(vec![Grain::new(Vec2::ZERO, 0.5, 1.0)], config());
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         let dt = 0.001;
         for _ in 0..100 {
             pop.step(gravity, dt);
@@ -879,7 +880,7 @@ mod tests {
         // At equilibrium kn*overlap = m*g, so overlap = m*g/kn.
         let cfg = config();
         let m = 1.0;
-        let g = 9.8;
+        let g = EARTH_GRAVITY_M_S2;
         let expected_overlap = m * g / cfg.normal_stiffness;
         let floor_anchor = Vec2::new(0.0, -1.0);
         let mut pop = GrainPopulation::new(
@@ -922,7 +923,7 @@ mod tests {
     fn effective_friction_angle_reads_real_nonzero_data_after_real_settling_contact() {
         let cfg = config();
         let m = 1.0;
-        let g = 9.8;
+        let g = EARTH_GRAVITY_M_S2;
         let floor_anchor = Vec2::new(0.0, -1.0);
         let mut pop = GrainPopulation::new(
             vec![
@@ -977,7 +978,7 @@ mod tests {
         grains.push(floor);
 
         let mut pop = GrainPopulation::new(grains, config());
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         let dt = 0.0002;
         for _ in 0..5000 {
             pop.step(gravity, dt);
@@ -1255,7 +1256,7 @@ mod tests {
     fn a_disc_contract_grain_rests_at_the_line_contacts_overlap() {
         use crate::matter::materials::granular::disc_contact::{self, ContactSide};
         let (grain, config) = soft_disc_contract(0.1);
-        let g = 9810.0; // 9.81 m/s^2 at 1 mm cells
+        let g = EARTH_GRAVITY_M_S2 / 1.0e-3; // standard gravity at 1 mm cells
         let bottom = Grain {
             x: Vec2::new(0.0, -grain.radius),
             ..grain

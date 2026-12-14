@@ -438,7 +438,7 @@ impl State {
                 .show(ctx, |ui| {
                     ui.label(format!("fps={fps:.0}  particles={n}  mode={render_mode:?}"));
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s\u{b2}):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s\u{b2}):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=2.0));
                     ui.separator();
                     ui.label("LMB push  RMB pull  G cycle view  R reset  Q quit");

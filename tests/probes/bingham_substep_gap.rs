@@ -7,6 +7,7 @@
 
 #[cfg(feature = "gpu")]
 mod probe {
+    use emerge::fields::EARTH_GRAVITY_M_S2;
     use emerge::gpu::GpuSimulation;
     use emerge::{
         BinghamFluidMaterial, MaterialModel, MaterialRegistry, SimConfig, SlipBoundary,
@@ -20,7 +21,7 @@ mod probe {
     fn bingham_substep_gap() {
         let config = SimConfig {
             max_substeps_per_step: 64,
-            ..SimConfig::standard(32, 0.002, Vec2::new(0.0, -9.81))
+            ..SimConfig::standard(32, 0.002, Vec2::new(0.0, -EARTH_GRAVITY_M_S2))
         };
         let spawn = SpawnRegion {
             spacing: 0.5,

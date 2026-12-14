@@ -58,6 +58,7 @@
 #[path = "../../examples/cpu/bingham_slump_scene.rs"]
 mod bingham_slump_scene;
 use bingham_slump_scene::*;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 
 use emerge::{
     BinghamProps, BoundaryCondition, FrictionBoundary, MaterialModel, Simulation, SlipBoundary,
@@ -117,7 +118,7 @@ fn the_settled_deposits_state() {
         sim.step();
         for (slot, watch) in watches.iter_mut().enumerate() {
             if let Some((h_m, half_width_m, speed)) = deposit(&sim, slot as u32) {
-                watch.read(h_m, half_width_m, speed, 9.81);
+                watch.read(h_m, half_width_m, speed, EARTH_GRAVITY_M_S2);
             }
         }
     }
@@ -142,7 +143,7 @@ fn the_settled_deposits_state() {
             YIELD_STRESS_PA[slot as usize],
             h_m * 1000.0,
             half_width_m * 1000.0,
-            describe(&watches[slot as usize].read(h_m, half_width_m, speed, 9.81))
+            describe(&watches[slot as usize].read(h_m, half_width_m, speed, EARTH_GRAVITY_M_S2))
         );
 
         // 1. Volume and pressure by height band.
@@ -185,7 +186,7 @@ fn the_settled_deposits_state() {
                     .filter(|&&k| (p.x[k].x - p.x[i].x).abs() < 1.0)
                     .map(|&k| p.x[k].y)
                     .fold(p.x[i].y, f32::max);
-                weight += f64::from(-RHO_KG_M3 * 9.81 * (surface - p.x[i].y) * DX_M);
+                weight += f64::from(-RHO_KG_M3 * EARTH_GRAVITY_M_S2 * (surface - p.x[i].y) * DX_M);
             }
             println!(
                 "   {:>5.1} to {:>5.1}      {:>6}     {:>8.5}      {:>8.5}          {:>9.1}        {:>5.1} %         {:>9.1}        {:>9.1}",

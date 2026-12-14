@@ -13,6 +13,7 @@
 //! `do_substep_with_retry` takes the plain `self.do_substep(requested_dt)` branch for
 //! sand whatever `fluid_step_retry_enabled` says.
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::{DruckerPragerMaterial, SimConfig, Simulation, SlipBoundary, SpawnRegion};
 use glam::{IVec2, Vec2};
 
@@ -36,7 +37,7 @@ fn max_particle_speed(sim: &Simulation) -> f32 {
 fn sand_hard_impact_dt_overshoot_diagnostic() {
     const GRID: usize = 64;
     const FLOOR: f32 = 2.0;
-    let gravity = Vec2::new(0.0, -9.81);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let config = SimConfig {
         max_substeps_per_step: 2000,
         ..SimConfig::standard(GRID, 0.02, gravity)

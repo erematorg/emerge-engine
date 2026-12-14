@@ -12,6 +12,7 @@ use crate::emerge::{
     BinghamFluidMaterial, BinghamProps, FrictionBoundary, FromSI, SimConfig, Simulation,
     SpawnRegion,
 };
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use glam::{IVec2, Mat2, Vec2};
 
 /// 160 cells, 32 cm: wide enough that the three deposits never meet.
@@ -88,7 +89,7 @@ pub const FLOOR_CELLS: f32 = 2.0;
 /// bulk modulus is then the definition `K = rho c^2`.
 pub fn bulk_modulus_pa() -> f32 {
     let column_height_m = COLUMN_CELLS.y as f32 * DX_M;
-    let v_max = (2.0 * 9.81 * column_height_m).sqrt();
+    let v_max = (2.0 * EARTH_GRAVITY_M_S2 * column_height_m).sqrt();
     let c_ref = 10.0 * v_max;
     RHO_KG_M3 * c_ref * c_ref
 }

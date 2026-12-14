@@ -448,7 +448,7 @@ impl State {
                         "compression index {LAMBDA}  swelling index {KAPPA}  void ratio {VOID_RATIO}"
                     ));
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s2):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s2):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=1.0));
                     ui.label("Push strength:");
                     ui.add(egui::Slider::new(&mut push_strength, 0.0..=15.0));

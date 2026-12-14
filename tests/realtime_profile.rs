@@ -31,6 +31,7 @@ extern crate emerge_engine as emerge;
 mod cap;
 
 use emerge::boundary::FrictionBoundary;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::materials::physical_props::Elastic;
 use emerge::spacetime::solver::total_lagrangian_solids::TotalLagrangianConfig;
 use emerge::{
@@ -442,7 +443,7 @@ fn sliding_block() {
     let start = centre(&sim);
     let t = profile(&mut sim, 30, |_| {});
     let travel = (centre(&sim) - start) * f64::from(CELL_M);
-    let exact = 1.0 / (2.0 * 0.3 * 9.81);
+    let exact = 1.0 / (2.0 * 0.3 * f64::from(EARTH_GRAVITY_M_S2));
     row("slide", &sim, &t, ("travel / exact", travel / exact));
     frame_classes("slide", &t);
 }

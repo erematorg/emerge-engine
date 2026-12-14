@@ -11,6 +11,7 @@ extern crate emerge_engine as emerge;
 #[path = "common/mod.rs"]
 mod common;
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::materials::MaterialModel;
 use emerge::particle::{Particle, Particles};
 use emerge::thermodynamics::{ScalarDiffusionConfig, ScalarDiffusionField};
@@ -210,7 +211,7 @@ fn zero_velocity_spawn_has_near_zero_momentum() {
 /// With uniform gravity and no initial motion, momentum grows at rate mÂ·g â€” verify linearity.
 #[test]
 fn gravity_grows_momentum_linearly() {
-    let g = Vec2::new(0.0, -9.81);
+    let g = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let config = SimConfig {
         gravity: g,
         dt: 0.01,
@@ -246,7 +247,7 @@ fn gravity_grows_momentum_linearly() {
 /// Requires `project_invalid_state: true` (standard config) â€” the J floor that simulations use.
 #[test]
 fn j_stays_positive_neohookean() {
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver = Simulation::new(config, center_spawn(64, 8))
         .with_default_material(Box::new(NeoHookeanMaterial::new(10.0, 20.0)));
 
@@ -258,7 +259,7 @@ fn j_stays_positive_neohookean() {
 #[test]
 fn j_stays_positive_snow() {
     let snow = StomakhinMaterial::from_young_modulus(1.4e5, 0.2);
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver =
         Simulation::new(config, center_spawn(64, 8)).with_default_material(Box::new(snow));
 
@@ -270,7 +271,7 @@ fn j_stays_positive_snow() {
 #[test]
 fn j_stays_positive_sand() {
     let sand = DruckerPragerMaterial::cohesionless(5429.0, 0.357);
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver =
         Simulation::new(config, center_spawn(64, 8)).with_default_material(Box::new(sand));
 
@@ -287,7 +288,7 @@ fn j_stays_positive_granular_fluid() {
     // real cause -- see that test's comment.
     let config = SimConfig {
         max_substeps_per_step: 2000,
-        ..SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81))
+        ..SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2))
     };
     let mut solver =
         Simulation::new(config, center_spawn(64, 8)).with_default_material(Box::new(mud));
@@ -299,7 +300,7 @@ fn j_stays_positive_granular_fluid() {
 
 #[test]
 fn j_stays_positive_corotated() {
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver = Simulation::new(config, center_spawn(64, 8))
         .with_default_material(Box::new(CorotatedMaterial::new(10.0, 20.0)));
 
@@ -318,7 +319,7 @@ fn snow_jp_stays_within_bounds() {
     let max_jp = 20.0f32;
     let snow = StomakhinMaterial::new(38_889.0, 58_333.0, 10.0, 0.025, 0.0075, min_jp, max_jp);
 
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver =
         Simulation::new(config, center_spawn(64, 8)).with_default_material(Box::new(snow));
 
@@ -339,7 +340,7 @@ fn snow_jp_stays_within_bounds() {
 #[test]
 fn snow_hardening_scale_finite() {
     let snow = StomakhinMaterial::from_young_modulus(1.4e5, 0.2);
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver =
         Simulation::new(config, center_spawn(64, 8)).with_default_material(Box::new(snow));
 
@@ -389,7 +390,7 @@ fn sand_tension_cutoff_removes_tensile_stress() {
 #[test]
 fn sand_log_volume_strain_finite() {
     let sand = DruckerPragerMaterial::cohesionless(5429.0, 0.357);
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver =
         Simulation::new(config, center_spawn(64, 8)).with_default_material(Box::new(sand));
 
@@ -485,7 +486,7 @@ fn granular_fluid_stress_symmetric() {
 fn granular_fluid_survives_hard_impact() {
     const GRID: usize = 64;
     const FLOOR: f32 = 2.0;
-    let gravity = Vec2::new(0.0, -9.81);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     // Same real re-tuning as `mass_is_conserved_granular_fluid`'s own
     // comment -- the density-owning fix removed an accidental numerical
     // stabilizer, and a hard impact is the most demanding of the
@@ -938,7 +939,7 @@ fn large_initial_stretch_corotated_shows_real_elastic_recovery() {
 #[test]
 fn adaptive_substep_keeps_velocities_bounded() {
     let config = SimConfig {
-        gravity: Vec2::new(0.0, -9.81),
+        gravity: Vec2::new(0.0, -EARTH_GRAVITY_M_S2),
         dt: 0.1,
         adaptive_timestep: true,
         cfl_coefficient: 0.4,
@@ -1271,7 +1272,7 @@ fn von_mises_stress_bounded_by_yield() {
     let yield_stress = 100.0f32;
     let vm = VonMisesMaterial::new(1_000.0, 500.0, yield_stress);
 
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let spawn = SpawnRegion {
         initial_velocity_scale: 5.0,
         ..center_spawn(64, 6)
@@ -1444,7 +1445,7 @@ fn large_shear_von_mises_shows_real_permanent_plastic_set() {
 /// Two materials spawned in different regions must not interfere with each other's invariants.
 #[test]
 fn two_material_solver_both_j_positive() {
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
 
     let spawn0 = SpawnRegion {
         box_center: Vec2::new(20.0, 40.0),
@@ -1490,7 +1491,7 @@ fn sand_mui_friction_stays_in_range() {
     let mu_static = 20.9f32.to_radians().tan();
     let mu_dynamic = 32.8f32.to_radians().tan();
 
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver =
         Simulation::new(config, center_spawn(64, 8)).with_default_material(Box::new(mat));
 
@@ -1528,7 +1529,7 @@ fn si_bingham(
 ) -> (BinghamProps, BinghamFluidMaterial) {
     // Weakly-compressible sound-speed derating (Monaghan 1994), taken from
     // the scene's own fastest attainable speed rather than a tuned number.
-    let v_max = (2.0 * 9.81 * fall_height_m).sqrt();
+    let v_max = (2.0 * EARTH_GRAVITY_M_S2 * fall_height_m).sqrt();
     let props = BinghamProps {
         rho_kg_m3,
         eta_pa_s,
@@ -1643,7 +1644,7 @@ fn bingham_lava_stable() {
 fn bingham_lava_survives_hard_impact() {
     const GRID: usize = 64;
     const FLOOR: f32 = 2.0;
-    let gravity = Vec2::new(0.0, -9.81);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let config = SimConfig {
         max_substeps_per_step: 128,
         fluid_step_retry_enabled: true,
@@ -1704,7 +1705,7 @@ fn bingham_lava_survives_hard_impact() {
 /// Viscoelastic soft tissue: J > 0, no NaN, stable under gravity.
 #[test]
 fn viscoelastic_soft_tissue_stable() {
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver = Simulation::new(config, center_spawn(64, 8)).with_default_material(Box::new(
         ViscoelasticMaterial::near_incompressible(5.0e4, 10.0),
     ));
@@ -1719,7 +1720,7 @@ fn viscoelastic_soft_tissue_stable() {
 /// Viscoelastic cell body: very soft, stable.
 #[test]
 fn viscoelastic_cell_body_stable() {
-    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let mut solver = Simulation::new(config, center_spawn(64, 6)).with_default_material(Box::new(
         ViscoelasticMaterial::moderately_compressible(5.0e3, 0.05),
     ));
@@ -1854,7 +1855,7 @@ fn higher_viscosity_damps_oscillation_faster_real_kelvin_voigt_dissipation() {
 fn fluid_impact_shows_real_free_surface_splash_separation() {
     const GRID: usize = 64;
     const FLOOR: f32 = 2.0;
-    let gravity = Vec2::new(0.0, -9.81);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     // Without retry this impact reaches J into the 50s, which `check_j_range`
     // reports for strict fluids (as in `fluid_spreads_more_than_elastic_under_gravity`,
     // tests/accuracy.rs).
@@ -2238,7 +2239,7 @@ fn hydrostatic_test_scene_unprestressed_full(
     // clamp, so a "linear-EOS control" would mostly measure clamp corruption
     // of its own initial state.
     let eos_stiffness = reference_c0_squared * rest_density / eos_power;
-    let gravity_magnitude = 9.81f32;
+    let gravity_magnitude = EARTH_GRAVITY_M_S2;
 
     // 500 substeps: headroom for `hydrostatic_test_scene_unprestressed_full`'s
     // demo-representative stiffness (`c0^2~=32400` against this scene's 350,
@@ -2253,7 +2254,7 @@ fn hydrostatic_test_scene_unprestressed_full(
     // half-spacing inset), and `SlipBoundary::apply_to_grid_velocity`
     // constrains only grid nodes `y < thickness`: a bottom row at y=4.0 with
     // thickness=2 has stencil nodes {4,5,6}, none constrained, so the column
-    // would free-fall 2 cells (`t=sqrt(2*2/9.81)~=0.64 s`) before contact and
+    // would free-fall 2 cells (`t=sqrt(2*2/9.80665)~=0.64 s`) before contact and
     // any "settled drift" would mix fall, impact and relaxation.
     //
     // `SpawnRegion::validate_for_sim` requires `min.y >= boundary_thickness`
@@ -2349,7 +2350,7 @@ fn confined_hydrostatic_test_scene_unprestressed() -> (Simulation, f32, f32, f32
     const REST_DENSITY: f32 = 4.0;
     const EOS_POWER: f32 = 7.0;
     const C0_SQUARED: f32 = 180.0 * 180.0;
-    const GRAVITY: f32 = 9.81;
+    const GRAVITY: f32 = EARTH_GRAVITY_M_S2;
     const SPAWN_BOTTOM_Y: f32 = 2.0;
     const BOTTOM_CONTACT_Y: f32 = 1.5;
     let eos_stiffness = C0_SQUARED * REST_DENSITY / EOS_POWER;
@@ -2915,7 +2916,7 @@ fn fluid_geostatic_prestress_demo_representative_stiffness_control() {
 
 /// Isothermal A/B: `NewtonianFluidMaterial` (Tait + the `pressure_floor` ratchet) vs
 /// `IsothermalCavitatingFluidMaterial` at a fixed 300 K (via `cavitating_water_material`,
-/// so no `p_sat(T_particle)` needed), same `g=9.81`, `H=12m` (`dx_meters=1.0`),
+/// so no `p_sat(T_particle)` needed), same `g=9.80665`, `H=12m` (`dx_meters=1.0`),
 /// `c_l=180` and floor contact (bottom row translated into the valid contact window).
 /// Does the cavitating closure remove the old material's unilateral-floor ratchet here?
 #[test]
@@ -2924,7 +2925,7 @@ fn fluid_geostatic_prestress_demo_representative_stiffness_control() {
             hydrostatic profile, plus center-of-mass velocity) at matched real g/H/c_l. See \
             this test's own doc for the real numbers."]
 fn fluid_geostatic_prestress_isothermal_cavitating_vs_newtonian_ab() {
-    const G_SI: f32 = 9.81;
+    const G_SI: f32 = EARTH_GRAVITY_M_S2;
     const COLUMN_HEIGHT_CELLS: f32 = 12.0;
     const DX_METERS: f32 = 1.0;
 
@@ -3738,7 +3739,7 @@ fn pressure_trends_upward_with_depth<M: MaterialModel + Clone + 'static>(materia
     // uses (materials here are cheap Copy/Clone structs, no drift risk).
     let measure_mat = material.clone();
 
-    let config = SimConfig::standard(64, 0.02, Vec2::new(0.0, -9.81));
+    let config = SimConfig::standard(64, 0.02, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
     let spawn = SpawnRegion {
         spacing: 0.5,
         box_size: IVec2::new(20, 12),
@@ -3893,7 +3894,7 @@ fn nacc_preconsolidates_more_under_deeper_self_weight() {
     // it); an SI migration of this scene is not done.
     let config = SimConfig {
         grid_density: 4.0,
-        ..SimConfig::standard(128, 0.02, Vec2::new(0.0, -9.81))
+        ..SimConfig::standard(128, 0.02, Vec2::new(0.0, -EARTH_GRAVITY_M_S2))
     };
     let spawn = SpawnRegion {
         spacing: 0.5,
@@ -3977,7 +3978,7 @@ fn snow_compacts_and_hardens_under_self_weight_and_cohesion_resists_compaction()
         // it); an SI migration of this scene is not done.
         let config = SimConfig {
             grid_density: 4.0,
-            ..SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81))
+            ..SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2))
         };
         let mut solver =
             Simulation::new(config, center_spawn(64, 8)).with_default_material(Box::new(mat));
@@ -5822,7 +5823,7 @@ fn no_compression_settles_more_compactly_than_ordinary_elastic_under_self_weight
     let mu = 800.0f32;
 
     let run_and_measure_thickness = |mat: Box<dyn MaterialModel>| -> (f32, f32) {
-        let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -9.81));
+        let config = SimConfig::standard(64, 0.05, Vec2::new(0.0, -EARTH_GRAVITY_M_S2));
         let mut solver = Simulation::new(config, center_spawn(64, 8)).with_default_material(mat);
         solver.step_n(150);
         let particles = solver.particles();
@@ -5894,7 +5895,7 @@ fn diag_wcsph_unit_consistency_sweep_under_full_real_gravity() {
     // 1481 m/s (that is the entire point of *weakly* compressible: c_s is chosen,
     // not physical). v_max from free-fall over this column's own real depth.
     let depth_m = DEPTH_CELLS * DX;
-    let v_max = (2.0 * 9.81 * depth_m).sqrt();
+    let v_max = (2.0 * EARTH_GRAVITY_M_S2 * depth_m).sqrt();
     let c_s = 10.0 * v_max;
     const GAMMA: f32 = 7.0;
 
@@ -5937,7 +5938,7 @@ fn diag_wcsph_unit_consistency_sweep_under_full_real_gravity() {
     let _ = particles;
 
     // Analytic prediction from Tait inverted at the column base: p = rho*g*h.
-    let p_hydro = rho_grid * (9.81 / DX) * DEPTH_CELLS;
+    let p_hydro = rho_grid * (EARTH_GRAVITY_M_S2 / DX) * DEPTH_CELLS;
     let predicted_ratio = (1.0 + p_hydro / b_grid).powf(1.0 / GAMMA);
 
     let mut max_ratio = 0.0f32;
@@ -6034,7 +6035,7 @@ fn self_weight_strain_is_spacing_independent() {
         };
         let h0 = height(&sim);
         // Self-weight stress is triangular, so the mean is rho*g*h/2.
-        let analytic = rho * 9.81 * (h0 * config.dx_meters) / (2.0 * E_PA);
+        let analytic = rho * EARTH_GRAVITY_M_S2 * (h0 * config.dx_meters) / (2.0 * E_PA);
 
         for _ in 0..400 {
             sim.step();
@@ -7306,7 +7307,7 @@ fn diag_phase_transition_under_load_causes_stress_discontinuity() {
     fn build_settled_column() -> Simulation {
         let config = SimConfig {
             max_substeps_per_step: 64,
-            ..SimConfig::standard(LOCAL_GRID, 0.01, Vec2::new(0.0, -9.81))
+            ..SimConfig::standard(LOCAL_GRID, 0.01, Vec2::new(0.0, -EARTH_GRAVITY_M_S2))
         };
         let column = SpawnRegion {
             spacing: 0.5,
@@ -7425,7 +7426,7 @@ fn diag_repeated_phase_transitions_do_not_cause_cumulative_instability() {
 
     let config = SimConfig {
         max_substeps_per_step: 64,
-        ..SimConfig::standard(LOCAL_GRID, 0.01, Vec2::new(0.0, -9.81))
+        ..SimConfig::standard(LOCAL_GRID, 0.01, Vec2::new(0.0, -EARTH_GRAVITY_M_S2))
     };
     let column = SpawnRegion {
         spacing: 0.5,
@@ -7495,8 +7496,8 @@ fn diag_repeated_phase_transitions_do_not_cause_cumulative_instability() {
     println!("peak max_speed across all cycles: {peak:.4}, final cycle: {last:.4}");
 
     // Physically-motivated sanity bound, not a tuned-to-pass number:
-    // this column's own real free-fall speed under g=9.81 over its own
-    // ~12-unit height is sqrt(2*9.81*12) ~ 15.3 -- a unstable
+    // this column's own real free-fall speed under g=9.80665 over its own
+    // ~12-unit height is sqrt(2*9.80665*12) ~ 15.3 -- a unstable
     // cumulative blow-up would produce speeds far past that, not a value
     // near it. 50.0 gives real headroom above any physically plausible
     // single-column dynamics while still catching an actual runaway.
@@ -7638,7 +7639,7 @@ fn cavitating_fluid_at_rest_against_a_wall_shows_no_spontaneous_self_excitation(
 fn cavitating_fluid_survives_hard_impact() {
     const GRID: usize = 32;
     const FLOOR: f32 = 2.0;
-    let gravity = Vec2::new(0.0, -9.81);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let config = SimConfig {
         max_substeps_per_step: 64,
         boundary_thickness: 2,
@@ -7912,7 +7913,7 @@ fn cavitating_fluid_avoids_the_flat_floor_materials_hard_clamp_spike_under_the_s
 // ODE `dp/dy=-rho*g` integrates exactly to an exponential profile:
 //   rho(y) = rho0 * exp(g*(H-y)/c_l^2),  J(y) = rho0/rho(y)
 // (from c_l^2*(drho/dy)=-rho*g -> drho/rho=-(g/c_l^2)dy, with the free surface at y=H
-// as the rho=rho0 reference). With g=9.81, H=10m, c_l=180m/s: g*H/c_l^2=0.003028,
+// as the rho=rho0 reference). With g=9.80665, H=10m, c_l=180m/s: g*H/c_l^2=0.003027,
 // rho_bottom/rho_top=1.00303 (~0.3% density variation), inside the ~1% WCSPH sizing
 // rule.
 
@@ -8066,7 +8067,7 @@ struct HydrostaticRunConfig {
 }
 
 fn run_cavitating_hydrostatic(cfg: &HydrostaticRunConfig) -> HydrostaticErrors {
-    const REAL_GRAVITY_SI: f32 = 9.81;
+    const REAL_GRAVITY_SI: f32 = EARTH_GRAVITY_M_S2;
 
     let sim_config = SimConfig {
         boundary_thickness: 2,
@@ -8422,7 +8423,7 @@ fn boiling_mixture_volume_tracking_error_is_gravity_sensitive() {
         let config = SimConfig {
             boundary_thickness: 2,
             gravity: if use_gravity {
-                Vec2::new(0.0, -9.81)
+                Vec2::new(0.0, -EARTH_GRAVITY_M_S2)
             } else {
                 Vec2::ZERO
             },
@@ -8636,7 +8637,7 @@ fn measure_boiling_hydrostatic_errors(
 /// Method:
 /// 1. The solver's `gravity` uses the same `REAL_GRAVITY_SI` as the analytical formulas,
 ///    through `gravity_to_grid` (as `SimConfig::earth` does internally); `SimConfig::earth`
-///    alone bakes in 9.81.
+///    alone bakes in 9.80665.
 /// 2. It compares the average `J` in two interior bands, away from both the free surface
 ///    and the boundary, for the required trend (deeper is more compressed), rather than
 ///    the single max-`J` particle in a bottom band against the `SlipBoundary` zone, which
@@ -8655,7 +8656,7 @@ fn measure_boiling_hydrostatic_errors(
 /// a pressure error large next to this scene's modest analytical pressure scale.
 #[test]
 fn boiling_mixture_column_shows_real_hydrostatic_compression_by_depth() {
-    const REAL_GRAVITY_SI: f32 = 9.81 * 20.0;
+    const REAL_GRAVITY_SI: f32 = EARTH_GRAVITY_M_S2 * 20.0;
     const X: f32 = 0.5;
     const BOTTOM_Y: f32 = 2.0;
     const COLUMN_HEIGHT: f32 = 16.0;
@@ -8927,7 +8928,7 @@ fn boiling_mixture_confined_column_errors(
 /// absolute terms, not only show the right trend.
 #[test]
 fn boiling_mixture_confined_column_matches_analytical_profile_at_earth_gravity() {
-    let e = boiling_mixture_confined_column_errors(9.81, 1500);
+    let e = boiling_mixture_confined_column_errors(EARTH_GRAVITY_M_S2, 1500);
     println!(
         "[boiling-confined-1g] final e_rho={:.6} e_p={:.6} e_v={:.6}",
         e.e_rho, e.e_p, e.e_v
@@ -8976,7 +8977,7 @@ fn boiling_mixture_confined_column_matches_analytical_profile_at_earth_gravity()
 /// section's top doc for why `20x` alone is not the decisive check).
 #[test]
 fn boiling_mixture_confined_column_stress_test_at_20x_gravity() {
-    let e = boiling_mixture_confined_column_errors(9.81 * 20.0, 2000);
+    let e = boiling_mixture_confined_column_errors(EARTH_GRAVITY_M_S2 * 20.0, 2000);
     println!(
         "[boiling-confined-20g] final e_rho={:.6} e_p={:.6} e_v={:.6}",
         e.e_rho, e.e_p, e.e_v
@@ -9114,7 +9115,7 @@ fn boiling_mixture_confined_column_errors_at_resolution(
 #[test]
 #[ignore = "real but expensive (mid/fine levels can run 30+ min); run explicitly, not part of the normal suite"]
 fn boiling_mixture_confined_column_spatial_convergence() {
-    const REAL_GRAVITY_SI: f32 = 9.81;
+    const REAL_GRAVITY_SI: f32 = EARTH_GRAVITY_M_S2;
     // Identical total simulated time at every level: 1500*0.01 =
     // 3000*0.005 = 4500*0.0033... = 15.0s, so refinement error is isolated
     // from settling-transient error (see this section's own top doc).
@@ -9202,7 +9203,7 @@ fn yield_stress_columns_slump_in_order_of_their_yield_stress() {
 
     // Weakly-compressible derating (Monaghan 1994) from the scene's own
     // fastest attainable speed, not a tuned constant.
-    let v_max = (2.0 * 9.81 * COLUMN.y as f32 * DX_M).sqrt();
+    let v_max = (2.0 * EARTH_GRAVITY_M_S2 * COLUMN.y as f32 * DX_M).sqrt();
     let bulk_modulus = RHO * (10.0 * v_max).powi(2);
 
     let mut heights = Vec::new();
@@ -9248,8 +9249,8 @@ fn yield_stress_columns_slump_in_order_of_their_yield_stress() {
         let half_width_mm = (hi - lo) * 0.5 * DX_M * 1000.0;
         // Roussel & Coussot's inversion: read the yield stress back out of
         // the pile it produced.
-        let tau_measured =
-            RHO * 9.81 * (height_mm * 1.0e-3).powi(2) / (2.0 * (half_width_mm * 1.0e-3).max(1e-9));
+        let tau_measured = RHO * EARTH_GRAVITY_M_S2 * (height_mm * 1.0e-3).powi(2)
+            / (2.0 * (half_width_mm * 1.0e-3).max(1e-9));
         let finite = sim.particles().iter().all(|p| p.x.is_finite());
         assert!(finite, "tau_0={tau0} Pa produced non-finite positions");
         println!(

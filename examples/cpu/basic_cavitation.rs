@@ -103,6 +103,7 @@ mod render_mode;
 ///   LMB push  RMB pull  P grip and pull  V pressure view  G render mode
 ///   R reset  Q quit
 ///   cargo run --release --example basic_cavitation --features render
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::render::{ColorMode, CpuRenderBridge, Renderer};
 use emerge::{
     CavitatingEosTable, CavitatingFluidMaterial, SimConfig, Simulation, SlipBoundary, SpawnRegion,
@@ -403,7 +404,7 @@ impl State {
             self.cursor_force.apply(
                 self.sim.particles_mut(),
                 cursor,
-                g.max(9.81),
+                g.max(EARTH_GRAVITY_M_S2),
                 self.step_seconds,
                 false,
             );
@@ -412,7 +413,7 @@ impl State {
             self.cursor_force.apply(
                 self.sim.particles_mut(),
                 cursor,
-                g.max(9.81),
+                g.max(EARTH_GRAVITY_M_S2),
                 self.step_seconds,
                 true,
             );
@@ -566,7 +567,7 @@ impl State {
                     ui.label(format!(
                         "liquid {RHO_L_KG_M3:.0} kg/m3   c_l {C_L_M_S:.0} m/s   vapour {RHO_V_KG_M3:.1} kg/m3"
                     ));
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s2):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s2):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=1.0));
                     ui.label("Push strength:");
                     ui.add(egui::Slider::new(&mut push_strength, 0.0..=15.0));

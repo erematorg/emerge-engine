@@ -58,6 +58,7 @@ extern crate emerge_engine as emerge;
 #[path = "common/cap.rs"]
 mod cap;
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::materials::physical_props::Elastic;
 use emerge::spacetime::solver::total_lagrangian_solids::TotalLagrangianConfig;
 use emerge::{DuctileProps, FromSI, SimConfig, Simulation, SpawnRegion, VonMisesMaterial};
@@ -73,7 +74,7 @@ const YIELD_PA: f64 = 300.0;
 /// The slab, m: 0.12 high, filling the domain's width between its walls.
 const HEIGHT_M: f64 = 0.12;
 const DOMAIN_M: f64 = 0.48;
-const G: f64 = 9.81;
+const G: f64 = EARTH_GRAVITY_M_S2 as f64;
 
 /// The moduli of `E_PA`, `NU`: shear and bulk.
 fn moduli() -> (f64, f64) {

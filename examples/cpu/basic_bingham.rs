@@ -151,6 +151,7 @@ mod render_mode;
 #[path = "bingham_slump_scene.rs"]
 mod bingham_slump_scene;
 use bingham_slump_scene::*;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::render::{ColorMode, CpuRenderBridge, Renderer};
 use emerge::{BinghamFluidMaterial, MaterialModel, Simulation};
 use glam::Vec2;
@@ -447,7 +448,7 @@ impl State {
 
         self.sim.step();
 
-        let g = 9.81 * self.gravity_fraction;
+        let g = EARTH_GRAVITY_M_S2 * self.gravity_fraction;
         let readings = read_deposits(&self.sim, &mut self.watches, self.yield_scale, g);
         if self.frame.is_multiple_of(100) {
             println!("SLUMP t={:.2}s  {}", self.elapsed_s, readings.join("  "));
@@ -606,7 +607,7 @@ impl State {
                         reset = true;
                     }
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s2):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s2):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=1.0));
                     ui.label("Push P, the cursor's force over its diameter (shears ~P/2):");
                     ui.add(

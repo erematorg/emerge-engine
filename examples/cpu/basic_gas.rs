@@ -43,6 +43,7 @@ mod render_mode;
 ///
 ///   LMB push  RMB pull  V real-optics  G render mode  R reset  Q quit
 ///   cargo run --example basic_gas --features "render"
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::render::{ColorMode, CpuRenderBridge, Renderer};
 use emerge::{IdealGasMaterial, SimConfig, Simulation, SlipBoundary, SpawnRegion};
 use glam::Vec2;
@@ -119,7 +120,7 @@ fn make_sim(temperature_k: f32, density_spread: f32, gravity_fraction: f32) -> S
         // peak to peak, so the cap is raised as a safety margin, as in the
         // phase-transition demo's steam settings.
         max_substeps_per_step: 200,
-        gravity: Vec2::new(0.0, -9.81 * gravity_fraction),
+        gravity: Vec2::new(0.0, -EARTH_GRAVITY_M_S2 * gravity_fraction),
         ..SimConfig::earth(GRID, DX_METERS, DT) // dx=1.0m/cell -> SI numbers pass through unscaled
     };
     // Per-region mass: without it every particle gets the same default mass whatever
@@ -415,7 +416,7 @@ impl State {
                     {
                         reset = true;
                     }
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s2):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s2):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=1.0));
                     ui.label("Click impulse (fraction of adiabatic sound speed):");
                     ui.add(egui::Slider::new(&mut click_mach_fraction, 0.0..=1.5));

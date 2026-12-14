@@ -69,7 +69,7 @@ pub struct SimConfig {
     pub projection_min_volume: f32,
     pub projection_min_deformation_j: f32,
     /// Gravitational acceleration in grid-coordinate units/s².
-    /// Use `Vec2::new(x, y)` for angled or planetary gravity. Typical: `Vec2::new(0.0, -9.81)`.
+    /// Use `Vec2::new(x, y)` for angled or planetary gravity. Typical: `Vec2::new(0.0, -9.80665)`.
     pub gravity: Vec2,
     /// Direction light is sensed as coming FROM, for `rod::Phototropism`
     /// (see that struct's doc). A FIXED, externally-set vector, NOT a
@@ -708,8 +708,8 @@ pub use spawn::{SpawnRegion, SpawnShape};
 /// # extern crate emerge_engine as emerge;
 /// use emerge::gravity_to_grid;
 /// use glam::Vec2;
-/// let g = gravity_to_grid(Vec2::new(0.0, -9.81), 0.01);
-/// // g ≈ Vec2::new(0.0, -981.0) cells/s²
+/// let g = gravity_to_grid(Vec2::new(0.0, -9.80665), 0.01);
+/// // g ≈ Vec2::new(0.0, -980.665) cells/s²
 /// ```
 pub fn gravity_to_grid(g_si: glam::Vec2, dx_meters: f32) -> glam::Vec2 {
     g_si / dx_meters

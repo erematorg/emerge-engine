@@ -50,6 +50,7 @@
 //! BINGHAM_SLOPE_CELLS (10), BINGHAM_SLOPE_HOLD (s, 4),
 //! BINGHAM_SLOPE_FLOOR (`pinned`, or `friction` for the demos' floor).
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::{
     BinghamFluidMaterial, BinghamProps, FrictionBoundary, FromSI, MaterialModel, SimConfig,
     Simulation, SpawnRegion,
@@ -71,7 +72,7 @@ fn yield_stress_layer_holds_below_its_yield_thickness() {
     let hold = env("BINGHAM_SLOPE_HOLD", 4.0);
     let pinned_base = std::env::var("BINGHAM_SLOPE_FLOOR").as_deref() != Ok("friction");
     const RHO: f32 = 1000.0;
-    const G: f32 = 9.81;
+    const G: f32 = EARTH_GRAVITY_M_S2;
     const TAU0: f32 = 60.0;
     const RAMP_S: f32 = 2.0;
     const FRAME_S: f32 = 0.005;

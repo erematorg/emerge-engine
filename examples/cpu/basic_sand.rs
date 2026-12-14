@@ -7,7 +7,7 @@ mod gui_common;
 /// `material_sandbox_gpu`): push/pull as in the other sand examples (LMB push, RMB
 /// pull, `apply_radial_impulse`), pouring (holding P spawns a small trickle of sand at
 /// the cursor via `Simulation::add_body`), and a gravity slider (1.0 = Earth's
-/// 9.81 m/s², via `Simulation::set_gravity`).
+/// 9.80665 m/s², via `Simulation::set_gravity`).
 ///
 /// The renderer's instance buffer is sized with a fixed extra headroom (`POUR_BUDGET`)
 /// at startup (wgpu buffers do not resize live), so pouring stops once that budget is
@@ -73,7 +73,7 @@ fn make_sim() -> Simulation {
         // zero time dropped.
         max_substeps_per_step: 3000,
         // No gravity override here -- `earth()`'s own correctly-converted
-        // IRL gravity (9.81 m/s² / dx_meters) stands, exposed live via the
+        // IRL gravity (9.80665 m/s² / dx_meters) stands, exposed live via the
         // GUI's gravity slider below (see `State::real_gravity`/`gravity_fraction`).
         //
         // Same already-validated CFL margin as basic_sand.rs.
@@ -118,7 +118,7 @@ struct State {
     digging: bool,
     dig_strength: f32,
     last_cursor_grid: Vec2,
-    // Earth gravity (9.81 m/s², through `earth()`'s dx_meters-based conversion)
+    // Earth gravity (9.80665 m/s², through `earth()`'s dx_meters-based conversion)
     // captured at construction: the slider scales this value, so 1.0 always means
     // Earth gravity.
     real_gravity: Vec2,
@@ -350,7 +350,7 @@ impl State {
                 .show(ctx, |ui| {
                     ui.label(format!("fps={fps:.0}  particles={n_particles}"));
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s²):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s²):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=2.0));
                     ui.separator();
                     ui.label("Push/pull strength:");

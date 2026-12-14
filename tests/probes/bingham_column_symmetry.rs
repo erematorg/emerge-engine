@@ -24,6 +24,7 @@
 //!
 //!   RAYON_NUM_THREADS=1 cargo test --profile quick --all-features --test probes bingham_column_symmetry:: -- --ignored --nocapture
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::{
     BinghamFluidMaterial, BinghamProps, FromSI, SimConfig, Simulation, SlipBoundary, SpawnRegion,
 };
@@ -50,7 +51,7 @@ fn env(name: &str, default: f32) -> f32 {
 /// The demo's bulk modulus, from its own derivation: sound speed ten times
 /// the free-fall speed over the column's height, `K = rho c^2`.
 fn bulk_modulus_pa() -> f32 {
-    let v_max = (2.0 * 9.81 * COLUMN_CELLS.y as f32 * DX_M).sqrt();
+    let v_max = (2.0 * EARTH_GRAVITY_M_S2 * COLUMN_CELLS.y as f32 * DX_M).sqrt();
     RHO_KG_M3 * (10.0 * v_max).powi(2)
 }
 

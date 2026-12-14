@@ -606,7 +606,7 @@ impl State {
                     // Each frame advances DT of simulated time, whatever it costs.
                     ui.label(format!("simulated time runs at {:.3}x real time", fps * DT));
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s²):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s²):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=1.0));
                     ui.separator();
                     ui.label("Push strength:");

@@ -24,6 +24,7 @@ mod gui_common;
 /// wires.
 ///
 ///   cargo run --example grain_newtons_cradle --features render
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::grains::population::GrainPopulation;
 use emerge::materials::granular::disc_contact::{DiscContactConfig, DiscElastic};
 use emerge::particle::{Grain, Particle};
@@ -50,10 +51,10 @@ use winit::window::{Window, WindowId};
 /// A plain `Vec2`, as uniform gravity is throughout the engine (`SimConfig::gravity`;
 /// `Field`'s doc: "uniform body forces go into `SimConfig::gravity`"), not a
 /// `Field`/`GrainField`.
-const GRAVITY: Vec2 = Vec2::new(0.0, -9.81 / DX_M);
+const GRAVITY: Vec2 = Vec2::new(0.0, -EARTH_GRAVITY_M_S2 / DX_M);
 
 /// One cell is 1 cm: the balls' 1 cm radius is one cell and the geometry in
-/// cells is the demo's own. Gravity above is the real 9.81 m/s^2.
+/// cells is the demo's own. Gravity above is the real 9.80665 m/s^2.
 const DX_M: f32 = 0.01;
 
 /// Pure rendering-space coordinate convention (camera framing, cursor-to-

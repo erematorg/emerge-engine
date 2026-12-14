@@ -13,6 +13,7 @@
 //! `rod_cfl_dt` does for rods, is not done).
 
 extern crate emerge_engine as emerge;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::grains::population::GrainPopulation;
 use emerge::materials::granular::grain_contact_law::{ContactLawConfig, critical_timestep};
 use emerge::particle::Grain;
@@ -167,7 +168,7 @@ fn run_collapse_sized(steps: usize, r0_grains: usize, h0_grains: usize) -> (f32,
     let dt = dt_crit * 0.003;
 
     let mut pop = GrainPopulation::new(grains, cfg);
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     for _ in 0..steps {
         pop.step(gravity, dt);
         pop.grains[floor_idx].x = floor_anchor;
@@ -245,7 +246,7 @@ fn diag_max_speed_reached_during_collapse() {
     );
 
     let mut pop = GrainPopulation::new(grains, cfg);
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let mut max_speed_ever: f32 = 0.0;
     let mut max_spin_ever: f32 = 0.0;
     for step in 0..2000 {
@@ -273,7 +274,7 @@ fn diag_max_speed_reached_during_collapse() {
     println!(
         "max_speed_ever={max_speed_ever:.6} m/s (real gravity free-fall for {:.4}s would reach {:.4} m/s)",
         2000.0 * dt,
-        9.8 * 2000.0 * dt
+        EARTH_GRAVITY_M_S2 * 2000.0 * dt
     );
     println!("max_spin_ever={max_spin_ever:.4} rad/s");
 }
@@ -307,7 +308,7 @@ fn diag_minimal_two_grains_on_floor_long_horizon() {
     let dt = dt_crit * 0.03;
     println!("── MINIMAL 1-GRAIN-ON-FLOOR LONG-HORIZON DRIFT CHECK ── dt={dt:.6e}s");
 
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let energy = |pop: &GrainPopulation| -> f32 {
         pop.grains
             .iter()
@@ -486,7 +487,7 @@ fn diag_dt_margin_sensitivity() {
         let steps = (total_time / dt).round() as usize;
 
         let mut pop = GrainPopulation::new(grains, cfg);
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         for _ in 0..steps {
             pop.step(gravity, dt);
             pop.grains[floor_idx].x = floor_anchor;
@@ -551,7 +552,7 @@ fn diag_dt_convergence_study() {
         let steps = (total_time_s / dt).round() as usize;
 
         let mut pop = GrainPopulation::new(grains, cfg);
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         for _ in 0..steps {
             pop.step(gravity, dt);
             pop.grains[floor_idx].x = floor_anchor;
@@ -616,7 +617,7 @@ fn diag_rolling_friction_calibration_at_fine_dt() {
         let steps = (total_time_s / dt).round() as usize;
 
         let mut pop = GrainPopulation::new(grains, cfg);
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         for _ in 0..steps {
             pop.step(gravity, dt);
             pop.grains[floor_idx].x = floor_anchor;
@@ -677,7 +678,7 @@ fn diag_per_grain_contact_count_vs_energy() {
     let dt = dt_crit * 0.03;
 
     let mut pop = GrainPopulation::new(grains, cfg);
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     println!("── PER-GRAIN CONTACT-COUNT vs ENERGY (80-grain column) ──");
     for step in 0..40_001 {
         pop.step(gravity, dt);
@@ -748,7 +749,7 @@ fn diag_contact_churn() {
         let dt_crit = critical_timestep(m_eff, &cfg);
         let dt = dt_crit * 0.03;
         let mut pop = GrainPopulation::new(grains, cfg);
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         let mut prev_count = 0usize;
         let mut total_churn: u64 = 0;
         for step in 0..steps {
@@ -796,7 +797,7 @@ fn diag_trace_blowup_mechanism() {
     let dt = dt_crit * 0.03;
 
     let mut pop = GrainPopulation::new(grains, cfg);
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let mut flagged = false;
     let mut flag_step = 0usize;
     for step in 0..150_000 {
@@ -872,7 +873,7 @@ fn diag_trace_single_grain_spin_history() {
     let dt = dt_crit * 0.03;
 
     let mut pop = GrainPopulation::new(grains, cfg);
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let mut last_spin = 0.0f32;
     let mut max_step_delta_spin = 0.0f32;
     let mut max_step_delta_spin_step = 0usize;
@@ -944,7 +945,7 @@ fn diag_rolling_friction_calibration_sweep() {
         let dt = dt_crit * 0.03;
 
         let mut pop = GrainPopulation::new(grains, cfg);
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         for _ in 0..steps {
             pop.step(gravity, dt);
             pop.grains[floor_idx].x = floor_anchor;
@@ -1006,7 +1007,7 @@ fn diag_calibrated_rolling_friction_long_horizon_check() {
         let dt = dt_crit * 0.003;
 
         let mut pop = GrainPopulation::new(grains, cfg);
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         let mut cumulative = 0usize;
         for &target in checkpoints {
             for _ in 0..(target - cumulative) {
@@ -1085,7 +1086,7 @@ fn diag_portability_across_friction_angle() {
         let dt = dt_crit * 0.003;
 
         let mut pop = GrainPopulation::new(grains, cfg);
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         for _ in 0..steps {
             pop.step(gravity, dt);
             pop.grains[floor_idx].x = floor_anchor;
@@ -1174,7 +1175,7 @@ fn diag_live_demo_dt_convergence() {
         let steps = (total_time_s / dt).round() as usize;
 
         // Same real gravity magnitude this demo's own SimConfig uses
-        // (grid-coordinate-scaled, not real -9.8 m/s^2).
+        // (grid-coordinate-scaled, not real -9.80665 m/s^2).
         let gravity = Vec2::new(0.0, -0.3);
         let mut pop = GrainPopulation::new(grains, cfg);
         for _ in 0..steps {

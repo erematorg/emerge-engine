@@ -1,6 +1,7 @@
 extern crate emerge_engine as emerge;
 
 use egui_wgpu::ScreenDescriptor;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 /// The rod-based blade of grass (`examples/rod_blade_of_grass.rs`'s console
 /// version), rendered live and pushable with the cursor. The rod is NOT an
 /// MPM particle body -- `emerge::render::Renderer` only knows how to draw
@@ -115,7 +116,7 @@ const HARDENING_MULTIPLE_A: f32 = 2.0;
 /// scope here (deferred to a separate "mixed" demo); this scene proves the
 /// PLANT itself: blade + root + gravitropism + gated growth, nothing else
 /// touching the grid. Gravity uses `SimConfig::earth`'s own unmodified
-/// value (9.81/dx_meters) -- a -0.3 override elsewhere was specific to a
+/// value (9.80665/dx_meters) -- a -0.3 override elsewhere was specific to a
 /// DruckerPragerMaterial fix that doesn't apply with no sand present.
 fn make_sim() -> Simulation {
     let config = SimConfig {
@@ -207,7 +208,7 @@ fn make_sim() -> Simulation {
             // oscillation, across a 500x gain sweep). Plants answer structural
             // buckling with secondary growth (a thicker, stiffer stem), not
             // gravitropism; see `tests/rod_gravitropism_whole_organ.rs`.
-            if rod.buckling_warning(9.81).is_none() {
+            if rod.buckling_warning(EARTH_GRAVITY_M_S2).is_none() {
                 // A slow correction rate: gravitropic and phototropic
                 // reorientation takes hours in a plant, which no interactive
                 // demo can wait for, but a gradual drift back reads as growth
@@ -758,7 +759,7 @@ impl State {
         // the rod's own real state, nothing recomputed/faked for display.
         let rod_status = |rod: &Rod, label: &str| -> String {
             let weakest_ei = rod.points.ei.iter().cloned().fold(f32::INFINITY, f32::min);
-            let buckled = rod.buckling_warning(9.81).is_some();
+            let buckled = rod.buckling_warning(EARTH_GRAVITY_M_S2).is_some();
             let n = rod.points.x.len();
             let tip_edge = rod.points.x[n - 1] - rod.points.x[n - 2];
             let lean_deg = tip_edge

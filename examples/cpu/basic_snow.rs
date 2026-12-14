@@ -9,7 +9,7 @@ use egui_wgpu::ScreenDescriptor;
 /// Two snowballs colliding (Stomakhin 2013 snow plasticity; soft powder vs packed snow,
 /// packed snow fracturing into loose granular on a hard impact through a phase
 /// transition) with a live egui panel, the pattern of `basic_sand.rs`: gravity slider
-/// (1.0 = Earth's 9.81 m/s²) and push/pull strength.
+/// (1.0 = Earth's 9.80665 m/s²) and push/pull strength.
 ///
 /// Default gravity fraction 0.01: a headless sweep keeps every fraction from 0.001 to
 /// 1.0 finite, and 0.01 (the checkpoint used for sand and fluids) adds only ~12
@@ -419,7 +419,7 @@ impl State {
                         "soft={soft_n}  packed={packed_n}  shatter={shatter_n}"
                     ));
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s²):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s²):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=2.0));
                     ui.separator();
                     ui.label("Push/pull strength:");

@@ -6,6 +6,7 @@
 
 extern crate emerge_engine as emerge;
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use std::collections::HashMap;
 
 use emerge::fields::{CoulombField, GravityWellField, LinearDragField, SpatialDragField};
@@ -441,7 +442,7 @@ fn sand_stable_after_many_steps() {
 fn von_mises_yield_stays_finite() {
     let vm = VonMisesMaterial::new(500.0, 200.0, 50.0);
     let config = SimConfig {
-        gravity: Vec2::new(0.0, -9.81),
+        gravity: Vec2::new(0.0, -EARTH_GRAVITY_M_S2),
         ..small_solver_config()
     };
     let spawn = SpawnRegion {
@@ -468,7 +469,7 @@ fn von_mises_yield_stays_finite() {
 fn von_mises_stress_field_is_reachable_and_nonzero_under_real_load() {
     let vm = VonMisesMaterial::new(500.0, 200.0, 50.0);
     let config = SimConfig {
-        gravity: Vec2::new(0.0, -9.81),
+        gravity: Vec2::new(0.0, -EARTH_GRAVITY_M_S2),
         ..small_solver_config()
     };
     let spawn = SpawnRegion {
@@ -507,7 +508,7 @@ fn rankine_damage_stays_finite_and_j_positive() {
     // Rankine should project tensile stress and accumulate finite damage.
     let rock = RankineMaterial::stiff_brittle(2666.7, 0.333);
     let config = SimConfig {
-        gravity: Vec2::new(0.0, 9.81), // upward â€” stretches the block in tension
+        gravity: Vec2::new(0.0, EARTH_GRAVITY_M_S2), // upward â€” stretches the block in tension
         ..small_solver_config()
     };
     let spawn = SpawnRegion {

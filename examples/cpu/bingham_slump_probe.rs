@@ -21,6 +21,7 @@ extern crate emerge_engine as emerge;
 #[path = "bingham_slump_scene.rs"]
 mod bingham_slump_scene;
 use bingham_slump_scene::*;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 #[path = "../gui_common/cursor_traction.rs"]
 mod cursor_traction;
 
@@ -82,7 +83,7 @@ fn main() {
         // fastest moment, not just its last.
         for (slot, watch) in watches.iter_mut().enumerate() {
             if let Some((h_m, half_width_m, speed)) = deposit(&sim, slot as u32) {
-                watch.read(h_m, half_width_m, speed, 9.81);
+                watch.read(h_m, half_width_m, speed, EARTH_GRAVITY_M_S2);
             }
         }
         let s = sim.diagnostics_snapshot();
@@ -133,7 +134,7 @@ fn main() {
             half_width_m * 1000.0,
             h_m / half_width_m,
             standing_shear(&sim, &materials[slot as usize], slot),
-            describe(&watches[slot as usize].read(h_m, half_width_m, speed, 9.81))
+            describe(&watches[slot as usize].read(h_m, half_width_m, speed, EARTH_GRAVITY_M_S2))
         );
     }
 
@@ -160,7 +161,7 @@ fn main() {
 /// alone peaks at 0.762 on a slip floor and 0.662 on this one
 /// (`tests/probes/bingham_isolated_slump.rs`).
 fn peak_speeds(dt: f32, peak_natural: &[f32; 3]) {
-    let assumed = (2.0 * 9.81 * COLUMN_CELLS.y as f32 * DX_M).sqrt();
+    let assumed = (2.0 * EARTH_GRAVITY_M_S2 * COLUMN_CELLS.y as f32 * DX_M).sqrt();
     let sound = (bulk_modulus_pa() / RHO_KG_M3).sqrt();
     println!(
         "  peak speed: the stiffness assumes {assumed:.3} m/s, sound speed {sound:.2} m/s (Mach 0.1 at the assumed speed)"

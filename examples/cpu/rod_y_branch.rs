@@ -16,12 +16,13 @@
 //! Run: `cargo run --example rod_y_branch`
 
 extern crate emerge_engine as emerge;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::rod::{RodMaterial, YBranchSpec, build_y_branch, network_cfl_dt, step_network};
 use glam::Vec2;
 
 fn main() {
     let dx_meters = 0.01; // 1 grid cell = 1cm, same convention as rod_blade_of_grass.rs
-    let gravity = Vec2::new(0.0, -9.81 / dx_meters); // real g=9.81 m/s^2 in grid units (g_SI/dx_meters), same as SimConfig::earth -- same magnitude already proven safe for a rod alone (blade demos)
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2 / dx_meters); // real g=9.80665 m/s^2 in grid units (g_SI/dx_meters), same as SimConfig::earth -- same magnitude already proven safe for a rod alone (blade demos)
 
     // Plant-tissue stiffness (Niklas 1992 parenchyma range), the E of the blade; trunk
     // and branch share one material here (plants vary trunk and branch stiffness), to

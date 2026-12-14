@@ -110,6 +110,7 @@
 //! changed.
 extern crate emerge_engine as emerge;
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::materials::Elastic;
 use emerge::{
     FrameLogger, FromSI, NeoHookeanMaterial, SimConfig, Simulation, SlipBoundary, SpawnRegion,
@@ -265,7 +266,7 @@ fn run(
     // Free fall lasts sqrt(2 h / g); energy measured just before contact
     // checks the energy's own units and the integrator's drift, apart from
     // any impact.
-    let contact_frame = ((2.0 * drop_m / 9.81).sqrt() / FRAME_S) as usize;
+    let contact_frame = ((2.0 * drop_m / EARTH_GRAVITY_M_S2).sqrt() / FRAME_S) as usize;
     let mut free_fall_drift = 0.0f64;
 
     let frames = (SECONDS / FRAME_S).round() as usize;

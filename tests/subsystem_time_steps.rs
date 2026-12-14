@@ -146,6 +146,7 @@
 
 extern crate emerge_engine as emerge;
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::grains::population::GrainPopulation;
 use emerge::materials::granular::disc_contact::{DiscContactConfig, DiscElastic};
 use emerge::particle::Grain;
@@ -631,7 +632,7 @@ fn settled_tip_deflection(implicit: bool) -> (f32, usize) {
 #[test]
 #[ignore = "gate 3: long (81-point rods, 20 s each); run with --ignored --nocapture"]
 fn gate3_a_rod_bends_the_same_explicit_and_implicit() {
-    let q = LINEAR_DENSITY * 9.81;
+    let q = LINEAR_DENSITY * EARTH_GRAVITY_M_S2;
     let l0 = ROD_LENGTH_CELLS * CELL_M / (ROD_POINTS - 1) as f32;
     let beam = ROD_LENGTH_CELLS * CELL_M - l0;
     let analytic = q * beam.powi(4) / (8.0 * ROD_EI);
@@ -772,7 +773,7 @@ fn probe_cantilever_coupling_cut() {
 #[test]
 #[ignore = "diagnostic probe for gate 3: run with --ignored --nocapture"]
 fn probe_cantilever_settling_and_resolution() {
-    let analytic = |beam: f32| LINEAR_DENSITY * 9.81 * beam.powi(4) / (8.0 * ROD_EI);
+    let analytic = |beam: f32| LINEAR_DENSITY * EARTH_GRAVITY_M_S2 * beam.powi(4) / (8.0 * ROD_EI);
     let length = ROD_LENGTH_CELLS * CELL_M;
     for points_count in [21usize, 41, 81] {
         let config = SimConfig::earth(64, CELL_M, 1.0 / 60.0);
@@ -845,7 +846,7 @@ fn probe_cantilever_settling_and_resolution() {
 #[ignore = "diagnostic probe for gate 3: run with --ignored --nocapture"]
 fn probe_cantilever_time_average() {
     let length = ROD_LENGTH_CELLS * CELL_M;
-    let analytic = |beam: f32| LINEAR_DENSITY * 9.81 * beam.powi(4) / (8.0 * ROD_EI);
+    let analytic = |beam: f32| LINEAR_DENSITY * EARTH_GRAVITY_M_S2 * beam.powi(4) / (8.0 * ROD_EI);
     let summary = |samples: &[f32]| {
         let late = &samples[samples.len() / 2..];
         let mean = late.iter().sum::<f32>() / late.len() as f32;

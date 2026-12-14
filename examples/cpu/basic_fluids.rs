@@ -7,7 +7,7 @@ mod scripted;
 
 use egui_wgpu::ScreenDescriptor;
 /// Newtonian water dam-break with a live egui panel, the pattern of
-/// `basic_sand.rs`/`basic_snow.rs`: a gravity slider (1.0 = Earth's 9.81 m/s²),
+/// `basic_sand.rs`/`basic_snow.rs`: a gravity slider (1.0 = Earth's 9.80665 m/s²),
 /// push/pull, and directional-drag digging (the mechanism of `basic_sand.rs`: a
 /// per-particle velocity nudge along the cursor's movement, no second body, no
 /// contact_group tuning, mass-conserving by construction).
@@ -160,7 +160,7 @@ fn make_sim() -> Simulation {
     //
     // Stiffness derived from the load, not hardcoded. With B=1.0, the hydrostatic load
     // at this column's base
-    //     p = rho * g * h = 1000 kg/m^3 * (9.81 * 0.003) m/s^2 * 0.468 m = 13.77 Pa
+    //     p = rho * g * h = 1000 kg/m^3 * (9.80665 * 0.003) m/s^2 * 0.468 m = 13.77 Pa
     // solved through the Tait EOS for its equilibrium compression,
     //     p = B((rho/rho0)^gamma - 1),  gamma = 3
     //     B = 1.0  ->  r^3 = 14.77 -> r = 2.45 -> J = 0.408   (crushed)
@@ -907,7 +907,7 @@ impl State {
                     ));
                     ui.label(format!("water={water_n}  ice={ice_n}"));
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s², use --release above ~0.1):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s², use --release above ~0.1):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=2.0));
                     ui.separator();
                     ui.label("Push/pull strength:");

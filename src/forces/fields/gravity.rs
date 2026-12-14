@@ -16,13 +16,16 @@ use glam::Vec2;
 use crate::fields::Field;
 use crate::particle::Particles;
 
-/// Earth's surface gravitational acceleration in m/s², the value
-/// `SimConfig::earth` converts to grid units: standard gravity `g_n`,
-/// 9.80665 m/s² exactly (NIST CODATA, physics.nist.gov/cgi-bin/cuu/Value?gn),
-/// rounded to three significant figures, 0.035% high. Kept rounded because
-/// tests compare `earth()` scenes against analytic formulas written with
-/// 9.81; moving to the exact value means updating those together.
-pub const EARTH_GRAVITY_M_S2: f32 = 9.81;
+/// Standard acceleration due to gravity `g_n` in m/s², the value
+/// `SimConfig::earth` converts to grid units: exactly 9.80665 m/s²
+/// (980.665 cm/s²).
+///
+/// A conventional value adopted by declaration, not a measurement and not
+/// part of the SI definitions: NIST Special Publication 330 (2008 edition),
+/// Appendix 1, declaration on the unit of mass and on the definition of
+/// weight, p. 52, which gives 980.665 cm/s². It is the reference for the
+/// weight of a body of given mass, not the local `g` of any place.
+pub const EARTH_GRAVITY_M_S2: f32 = 9.80665;
 
 /// Gravitational acceleration from one or more point-mass sources.
 ///

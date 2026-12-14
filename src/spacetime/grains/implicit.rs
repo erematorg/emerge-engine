@@ -232,6 +232,7 @@ pub fn step_grains_implicit_normal_only(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::EARTH_GRAVITY_M_S2;
 
     /// An N-grain vertical stack on a fixed floor reaches the closed-form
     /// equilibrium overlap at every contact (`overlap_i =
@@ -241,7 +242,7 @@ mod tests {
     fn n_grain_stack_converges_to_closed_form_equilibrium_overlap() {
         let radius = 0.1_f32;
         let mass = 1.0_f32;
-        let gravity = Vec2::new(0.0, -9.81);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         let normal_stiffness = 1.0e5_f32;
         let normal_damping = 20.0_f32; // real, moderate dashpot -- helps reach equilibrium, not required for correctness
         let n_free = 5usize; // grains 1..=5 free, grain 0 is the fixed floor
@@ -304,6 +305,7 @@ mod tests {
 #[cfg(test)]
 mod perf_diagnostic {
     use super::*;
+    use crate::fields::EARTH_GRAVITY_M_S2;
     use crate::materials::granular::grain_contact_law::{ContactLawConfig, critical_timestep};
     use std::time::Instant;
 
@@ -363,7 +365,7 @@ mod perf_diagnostic {
         let e_pa = 1.0e7_f32;
         let density = 1600.0_f32;
         let mass = density * std::f32::consts::PI * radius * radius;
-        let gravity = Vec2::new(0.0, -9.81 / radius); // grid-unit gravity, same convention grains_repose_angle.rs uses
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2 / radius); // grid-unit gravity, same convention grains_repose_angle.rs uses
         let cfg = ContactLawConfig::dry_sand(e_pa, radius, mass * 0.5, 35.0, 0.20);
         let dt_explicit = critical_timestep(mass * 0.5, &cfg);
         let frame_dt = 1.0 / 60.0;

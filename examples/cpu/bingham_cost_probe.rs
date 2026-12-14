@@ -8,6 +8,7 @@
 extern crate emerge_engine as emerge;
 
 use emerge::Simulation;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::{
     BinghamFluidMaterial, BinghamProps, FrictionBoundary, FromSI, SimConfig, SpawnRegion,
 };
@@ -61,7 +62,7 @@ fn main() {
         max_substeps_per_step: 256,
         ..SimConfig::earth(grid(), DX_M, step_seconds())
     };
-    let v_max = (2.0 * 9.81 * COLUMN.y as f32 * DX_M).sqrt();
+    let v_max = (2.0 * EARTH_GRAVITY_M_S2 * COLUMN.y as f32 * DX_M).sqrt();
     let bulk_modulus = RHO * (10.0 * v_max).powi(2);
 
     let props = |tau0: f32| BinghamProps {

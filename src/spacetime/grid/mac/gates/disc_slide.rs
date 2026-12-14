@@ -1,4 +1,5 @@
 use super::*;
+use crate::fields::EARTH_GRAVITY_M_S2;
 
 /// Two identical elastic discs in a frictionless, off-centre collision,
 /// held by the contact condition in velocity against each other's outline
@@ -353,7 +354,7 @@ fn block_slide_run(per_frame: usize) -> String {
     );
     let friction = float("EMERGE_PROBE_SLIDE_MU", 0.3);
     let cell_m = 0.01;
-    let g = 9.81 / cell_m;
+    let g = f64::from(EARTH_GRAVITY_M_S2) / cell_m;
     let v0 = float("EMERGE_PROBE_SLIDE_V0", 1.0) / cell_m;
     // At 10 GMRES could not go below 1e-3 while the block stuck (the
     // penalty's stiffness over the inertia, measured at 1 GPa); 1 solves.

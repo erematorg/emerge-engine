@@ -24,6 +24,7 @@
 //! transient impact forces) -- a settled/quasi-static contact-force
 //! reading, not a noisy read across the whole collapse trajectory.
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::grains::population::GrainPopulation;
 use emerge::materials::granular::grain_contact_law::{ContactLawConfig, critical_timestep};
 use emerge::particle::Grain;
@@ -97,7 +98,7 @@ fn run_to_geometric_and_contact_phi_seeded(
     let dt = dt_crit * 0.003;
 
     let mut pop = GrainPopulation::new(grains, cfg);
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let settle_start = steps.saturating_sub(settle_steps);
     for step in 0..steps {
         if step == settle_start {
@@ -174,7 +175,7 @@ fn run_to_geometric_and_contact_phi_active_window_seeded(
     let dt = dt_crit * 0.003;
 
     let mut pop = GrainPopulation::new(grains, cfg);
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
 
     let mut peak_speed: f32 = 0.0;
     let mut in_active_window = false;
@@ -451,7 +452,7 @@ fn diag_raw_principal_stresses_reveal_clamp_artifact_or_real_degeneracy() {
     let dt = dt_crit * 0.003;
 
     let mut pop = GrainPopulation::new(grains, cfg);
-    let gravity = Vec2::new(0.0, -9.8);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
     let mut peak_speed: f32 = 0.0;
     let mut in_active_window = false;
 
@@ -548,7 +549,7 @@ fn hypothesis_1_rolling_friction_sweep_reveals_the_real_degeneracy_source() {
             let dt = dt_crit * 0.003;
 
             let mut pop = GrainPopulation::new(grains, cfg);
-            let gravity = Vec2::new(0.0, -9.8);
+            let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
             let mut peak_speed: f32 = 0.0;
             let mut in_active_window = false;
             let mut captured: Option<(f32, f32)> = None;

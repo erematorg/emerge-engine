@@ -120,7 +120,7 @@ const SAND_POROSITY_LOOSE: f32 = 0.4792;
 
 /// Built from REAL SI values through the dimensionally-correct conversion
 /// (`lame_from_si`), not raw grid numbers. That is what lets
-/// this scene run at genuine 9.81 m/s^2 with no `gravity_fraction` fudge:
+/// this scene run at genuine 9.80665 m/s^2 with no `gravity_fraction` fudge:
 /// stiffness and gravity land in one consistent unit system, so the ratio
 /// that actually decides whether a pile holds its shape (`rho*g*h/E`) comes
 /// out physically correct on its own instead of being hand-tuned.
@@ -324,7 +324,7 @@ struct State {
     pour_seed: u32,
     // No gravity fudge field. This scene's materials come from real SI
     // through the dimensionally-correct conversion, so gravity stays at the
-    // genuine 9.81 m/s^2 `SimConfig::earth` derives. Every OTHER interactive
+    // genuine 9.80665 m/s^2 `SimConfig::earth` derives. Every OTHER interactive
     // example still carries a hand-tuned `gravity_fraction` (0.001-0.01, a
     // 10x spread) precisely because its materials are raw grid numbers with
     // no defined relationship to gravity -- see `make_sand`.
@@ -558,7 +558,7 @@ impl State {
                 .show(ctx, |ui| {
                     ui.label(format!("fps={fps:.0}  particles={n_particles}"));
                     ui.separator();
-                    ui.label("Gravity: real 9.81 m/s² (no fudge factor)");
+                    ui.label("Gravity: real 9.80665 m/s² (no fudge factor)");
                     ui.separator();
                     ui.label("LMB push force (x particle weight, 1.0 = cancels gravity):");
                     ui.add(egui::Slider::new(&mut push_weights, 0.0..=10.0));

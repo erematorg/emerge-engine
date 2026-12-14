@@ -389,6 +389,7 @@ pub fn build_straight_rod(
 #[cfg(test)]
 mod root_cause_fixes_tests {
     use super::*;
+    use crate::fields::EARTH_GRAVITY_M_S2;
 
     /// `modal_critical_damping` gives a much larger bending value than the
     /// per-element `critical_damping` for a multi-point cantilever: two to
@@ -474,12 +475,12 @@ mod root_cause_fixes_tests {
         let blade_b = make_rod(5.0e6);
 
         assert!(
-            blade_a.buckling_warning(9.81).is_none(),
+            blade_a.buckling_warning(EARTH_GRAVITY_M_S2).is_none(),
             "blade A (E=1e7) should be safely below its own critical height -- got a warning: {:?}",
-            blade_a.buckling_warning(9.81)
+            blade_a.buckling_warning(EARTH_GRAVITY_M_S2)
         );
         assert!(
-            blade_b.buckling_warning(9.81).is_some(),
+            blade_b.buckling_warning(EARTH_GRAVITY_M_S2).is_some(),
             "blade B (E=5e6) is the real, confirmed buckling case -- should warn"
         );
     }
@@ -707,6 +708,7 @@ mod per_vertex_stiffness_tests {
 #[cfg(test)]
 mod secondary_growth_integration_tests {
     use super::*;
+    use crate::fields::EARTH_GRAVITY_M_S2;
 
     /// A rod built above its Greenhill critical height (`buckling_warning`
     /// reports the risk) under sustained self-weight bending (a tiny initial
@@ -742,7 +744,7 @@ mod secondary_growth_integration_tests {
         let rod = Rod::new(points, material);
 
         assert!(
-            rod.buckling_warning(9.81).is_some(),
+            rod.buckling_warning(EARTH_GRAVITY_M_S2).is_some(),
             "this rod must start genuinely over its own critical height"
         );
 
@@ -752,7 +754,7 @@ mod secondary_growth_integration_tests {
         let mut raised = false;
         for _ in 0..20_000 {
             apply_secondary_growth(&mut rod.points, &secondary_growth, dx_meters, dt);
-            if rod.buckling_warning(9.81).is_none() {
+            if rod.buckling_warning(EARTH_GRAVITY_M_S2).is_none() {
                 raised = true;
                 break;
             }

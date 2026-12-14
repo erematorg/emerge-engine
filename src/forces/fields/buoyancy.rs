@@ -71,6 +71,7 @@ impl Field for BuoyancyField {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::EARTH_GRAVITY_M_S2;
     use crate::particle::Particle;
 
     fn particle_with_density(rho: f32) -> Particles {
@@ -88,7 +89,7 @@ mod tests {
 
     #[test]
     fn lighter_than_fluid_floats_up() {
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         let field = BuoyancyField::new(1000.0, gravity); // water
         let net = net_with_gravity(&field, gravity, 600.0); // wood
         assert!(net.y > 0.0, "wood in water must net upward: {net:?}");
@@ -96,7 +97,7 @@ mod tests {
 
     #[test]
     fn denser_than_fluid_sinks_slower_than_free_fall() {
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         let field = BuoyancyField::new(1000.0, gravity); // water
         let net = net_with_gravity(&field, gravity, 7800.0); // steel
         assert!(
@@ -113,7 +114,7 @@ mod tests {
 
     #[test]
     fn matching_density_hovers() {
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         let field = BuoyancyField::new(1000.0, gravity);
         let net = net_with_gravity(&field, gravity, 1000.0);
         assert!(

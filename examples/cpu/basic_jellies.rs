@@ -44,7 +44,7 @@ struct Params {
     vis_lambda: f32,
     vis_mu: f32,
     vis_viscosity: f32,
-    // Gravity as a fraction of Earth's 9.81 m/s² (as basic_sand.rs/basic_snow.rs).
+    // Gravity as a fraction of Earth's 9.80665 m/s² (as basic_sand.rs/basic_snow.rs).
     gravity_fraction: f32,
 }
 

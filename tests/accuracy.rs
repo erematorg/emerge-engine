@@ -4,6 +4,7 @@
 //! Each test compares a settled simulation to an experimentally/analytically known number.
 
 extern crate emerge_engine as emerge;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::materials::MaterialModel;
 use emerge::particle::{Particle, Particles};
 use emerge::thermodynamics::{ScalarDiffusionConfig, ScalarDiffusionField};
@@ -3437,7 +3438,7 @@ fn earth_gravity_freefall_velocity_matches_gt() {
     solver.step_n(n_steps);
 
     let t_elapsed = n_steps as f32 * dt_s;
-    let g_si = 9.81_f32;
+    let g_si = EARTH_GRAVITY_M_S2;
 
     // Solver stores velocity in cells/s: v_grid = v_si (m/s) / dx_m (m/cell).
     // g_solver = g_si / dx_m [cells/s²], so after t seconds: v_expected_grid = g_si / dx_m * t.
@@ -3447,7 +3448,7 @@ fn earth_gravity_freefall_velocity_matches_gt() {
     let mean_vy: f32 = p.v.iter().map(|v| -v.y).sum::<f32>() / p.v.len() as f32;
 
     println!("── FREE-FALL IRL CALIBRATION ──");
-    println!("  g=9.81 m/s², dx={dx_m} m/cell, dt={dt_s} s/step");
+    println!("  g=9.80665 m/s², dx={dx_m} m/cell, dt={dt_s} s/step");
     println!("  t_elapsed = {t_elapsed:.3} s");
     println!(
         "  v_expected (IRL) = {:.4} m/s = {v_expected_grid:.4} cells/s",
@@ -3473,7 +3474,7 @@ fn earth_gravity_freefall_velocity_matches_gt() {
 /// Water via `Fluid` (the property-struct path): ρ=1000 kg/m³, η=0.001 Pa·s,
 /// weakly-compressible EOS (bulk_modulus_pa=2.25e5, a common choice for water, after
 /// Becker & Teschner 2007's weakly compressible practice). Settles under
-/// `SimConfig::earth`'s g=9.81 until the EOS pressure reaches quasi-equilibrium (a
+/// `SimConfig::earth`'s g=9.80665 until the EOS pressure reaches quasi-equilibrium (a
 /// fluid's pressure responds to local density directly and fast, unlike sand's
 /// history-dependent plastic ratchet).
 ///
@@ -3568,7 +3569,7 @@ fn hydrostatic_pressure_matches_rho_g_h() {
     // material's own kirchhoff_stress, -trace/2 in 2D isotropic stress) against
     // the analytical p = rho*g*depth, converted through the same
     // non-dimensionalization `NewtonianFluidMaterial::from_physical` used.
-    let g_si = 9.81_f32;
+    let g_si = EARTH_GRAVITY_M_S2;
     let mat = water.material(&config); // same deterministic construction as the sim used (SimConfig is Copy)
 
     let mut checked = 0;

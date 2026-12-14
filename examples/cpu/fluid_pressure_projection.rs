@@ -308,7 +308,7 @@ impl State {
                         snap.max_particle_speed, snap.non_finite_particle_values
                     ));
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s²):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s²):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=2.0));
                     ui.separator();
                     ui.label("Push/pull strength:");

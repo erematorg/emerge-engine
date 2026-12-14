@@ -14,6 +14,7 @@ extern crate emerge_engine as emerge;
 mod cap;
 
 use emerge::boundary::FrictionBoundary;
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::fields::LinearDragField;
 use emerge::materials::physical_props::Elastic;
 use emerge::spacetime::solver::total_lagrangian_solids::TotalLagrangianConfig;
@@ -792,7 +793,7 @@ fn a_falling_block_gains_g_t_in_si() {
             .sum::<f64>()
             / mass
             * f64::from(CELL_M);
-    let exact = -9.81 * f64::from(frames as f32 * config.dt);
+    let exact = -f64::from(EARTH_GRAVITY_M_S2) * f64::from(frames as f32 * config.dt);
     println!("free fall: mean vy {mean_vy:.6} m/s, exact -g t {exact:.6} m/s");
     assert!(
         (mean_vy / exact - 1.0).abs() < 1e-5,
@@ -870,7 +871,7 @@ fn a_sliding_block_stops_after_v0_squared_over_2_mu_g() {
         config.boundary_thickness,
         0.3,
     )));
-    let (v0, mu, g) = (1.0f64, 0.3f64, 9.81f64);
+    let (v0, mu, g) = (1.0f64, 0.3f64, f64::from(EARTH_GRAVITY_M_S2));
     let stopping = v0 * v0 / (2.0 * mu * g);
     assert_clear_of_side_walls(
         &config,
@@ -945,7 +946,7 @@ fn a_ductile_block_slides_v0_squared_over_2_mu_g() {
         config.boundary_thickness,
         0.3,
     )));
-    let (v0, mu, g) = (1.0f64, 0.3f64, 9.81f64);
+    let (v0, mu, g) = (1.0f64, 0.3f64, f64::from(EARTH_GRAVITY_M_S2));
     let stopping = v0 * v0 / (2.0 * mu * g);
     assert_clear_of_side_walls(
         &config,
@@ -1105,7 +1106,7 @@ fn a_flat_drop_does_not_turn_the_block() {
         let (spin, tilt, steps) = first_impact_spin(centre, 1, 1e-1);
         let bound = f64::from(steps) * tolerances + 16.0 * f64::EPSILON;
         // The tilt the bound's spin would give over the 15 frames.
-        let impact = (2.0 * 9.81f64 * 0.1).sqrt();
+        let impact = (2.0 * f64::from(EARTH_GRAVITY_M_S2) * 0.1).sqrt();
         let tilt_bound = (bound * impact / 0.04 * 0.25).to_degrees();
         assert!(
             spin <= bound,

@@ -11,7 +11,7 @@
 //! # Fixed setup
 //!
 //! - Gravity is the only thing that changes between runs of the column at
-//!   rest and the droplet in free fall: 0.38, 1 and 2.5 times 9.81 m/s^2.
+//!   rest and the droplet in free fall: 0.38, 1 and 2.5 times 9.80665 m/s^2.
 //!   The dam break and the drop into a pool run at 1.
 //! - Cells of 1 cm unless stated. No equation of state, no viscosity, no
 //!   surface tension: the projection alone holds the fluid.

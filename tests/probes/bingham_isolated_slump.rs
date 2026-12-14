@@ -63,6 +63,7 @@
 //!
 //!   cargo test --profile quick --all-features --test probes bingham_isolated_slump:: -- --ignored --nocapture
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::{
     BinghamFluidMaterial, BinghamProps, BoundaryCondition, FrictionBoundary, FromSI, SimConfig,
     Simulation, SlipBoundary, SpawnRegion,
@@ -73,7 +74,7 @@ use glam::{IVec2, Vec2};
 const GRID: usize = 128;
 const DX_M: f32 = 0.002;
 const RHO_KG_M3: f32 = 1000.0;
-const G: f32 = 9.81;
+const G: f32 = EARTH_GRAVITY_M_S2;
 const ETA_PA_S: f32 = 0.5;
 const YIELD_STRAIN: f32 = 0.05;
 const COLUMN_CELLS: IVec2 = IVec2::new(10, 20);

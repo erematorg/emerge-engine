@@ -31,6 +31,7 @@ extern crate emerge_engine as emerge;
 #[path = "common/cap.rs"]
 mod cap;
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::materials::physical_props::Elastic;
 use emerge::spacetime::solver::total_lagrangian_solids::TotalLagrangianConfig;
 use emerge::{CorotatedMaterial, FromSI, SimConfig, Simulation, SpawnRegion};
@@ -128,8 +129,8 @@ fn settled_ratio(dx: f32) -> f64 {
     let frame = sim.total_lagrangian_frame().expect("the path is on");
     let drop = start - centre(&sim);
     let h = f64::from(cells(HEIGHT_M) as f32 * dx);
-    let exact =
-        f64::from(RHO) * 9.81 / f64::from(E_PA) * (h * h / 3.0 - (h * y_b - 0.5 * y_b * y_b));
+    let exact = f64::from(RHO) * f64::from(EARTH_GRAVITY_M_S2) / f64::from(E_PA)
+        * (h * h / 3.0 - (h * y_b - 0.5 * y_b * y_b));
     println!(
         "settled slab: compression {drop:.4e} m, exact {exact:.4e} m, ratio {:.4}; kinetic left {kinetic:.2e} J/m (stored {:.3e}); worst balance {worst_balance:.2e} of the start's energy; stagnated steps in the last frame {}",
         drop / exact,

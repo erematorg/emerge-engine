@@ -17,6 +17,7 @@
 extern crate emerge_engine as emerge;
 #[cfg(feature = "gpu")]
 mod gpu_tests {
+    use emerge::fields::EARTH_GRAVITY_M_S2;
     use emerge::gpu::GpuSimulation;
     use emerge::{
         BinghamFluidMaterial, DruckerPragerMaterial, MaterialRegistry, MuIRheologyMaterial,
@@ -3431,9 +3432,9 @@ mod gpu_tests {
 
     #[test]
     fn gpu_earth_config_gravity_correct() {
-        // g_solver = 9.81 / cell_m -- velocity-based: v += g * sub_dt (sub_dt in real seconds)
+        // g_solver = 9.80665 / cell_m -- velocity-based: v += g * sub_dt (sub_dt in real seconds)
         let config = SimConfig::earth(64, 0.01, 0.05);
-        let expected_g = 9.81f32 / 0.01; // = 981 cells/s²
+        let expected_g = EARTH_GRAVITY_M_S2 / 0.01; // = 980.665 cells/s²
         assert!(
             (config.gravity.y + expected_g).abs() < 1e-3,
             "earth gravity wrong: got {}, expected {}",

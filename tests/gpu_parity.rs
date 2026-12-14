@@ -41,6 +41,7 @@ extern crate emerge_engine as emerge;
 
 #[cfg(feature = "gpu")]
 mod parity {
+    use emerge::fields::EARTH_GRAVITY_M_S2;
     use emerge::gpu::GpuSimulation;
     use emerge::{
         BinghamFluidMaterial, CorotatedMaterial, DruckerPragerMaterial, MaterialModel,
@@ -181,7 +182,7 @@ mod parity {
         fn config(self) -> SimConfig {
             let gravity = match self {
                 Scene::UniaxialCompression => Vec2::ZERO,
-                _ => Vec2::new(0.0, -9.81),
+                _ => Vec2::new(0.0, -EARTH_GRAVITY_M_S2),
             };
             SimConfig {
                 max_substeps_per_step: 64,

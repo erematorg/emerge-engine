@@ -6,6 +6,7 @@
 
 extern crate emerge_engine as emerge;
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::materials::MaterialModel;
 use emerge::materials::solid::viscoplastic_records::ViscoplasticRecord;
 use emerge::spacetime::solver::total_lagrangian_solids::TotalLagrangianConfig;
@@ -201,8 +202,8 @@ fn roma_plastilina_at_a_drop_tests_speed_flows_for_good_and_its_work_becomes_hea
     );
     // 5 cells above the floor, 0.10 m: the start velocity that reaches it at
     // the drop's 6.264 m/s.
-    let touch = (2.0f64 * 9.81 * 2.0).sqrt();
-    let start = (touch * touch - 2.0 * 9.81 * 0.10).sqrt();
+    let touch = (2.0f64 * f64::from(EARTH_GRAVITY_M_S2) * 2.0).sqrt();
+    let start = (touch * touch - 2.0 * f64::from(EARTH_GRAVITY_M_S2) * 0.10).sqrt();
     sim.particles_mut()
         .v
         .iter_mut()

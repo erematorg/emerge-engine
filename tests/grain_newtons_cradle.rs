@@ -12,6 +12,7 @@
 
 extern crate emerge_engine as emerge;
 
+use emerge::fields::EARTH_GRAVITY_M_S2;
 use emerge::grains::population::GrainPopulation;
 use emerge::materials::granular::disc_contact::{DiscContactConfig, DiscElastic};
 use emerge::particle::Grain;
@@ -73,7 +74,7 @@ fn one_released_ball_sends_the_far_ball_out() {
     );
     let mut population = GrainPopulation::new_disc(grains, contact);
     let dt = population.contact_step_limit() * units.material_cfl_coefficient;
-    let gravity = Vec2::new(0.0, -9.81 / DX_M);
+    let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2 / DX_M);
     // A quarter period of a 14 cm pendulum is 0.19 s; 0.3 s covers the
     // swing down and the strike.
     let mut peak = [0.0f32; N];

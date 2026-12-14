@@ -237,6 +237,7 @@ fn contact_sub_step(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::EARTH_GRAVITY_M_S2;
     use crate::matter::materials::granular::grain_contact_law::ContactLawConfig;
     use crate::matter::particle::Grain;
 
@@ -262,7 +263,7 @@ mod tests {
         let mut grid = Grid::new(32);
         let mut pop =
             GrainPopulation::new(vec![Grain::new(Vec2::new(16.0, 16.0), 1.0, 1.0)], config());
-        let gravity = Vec2::new(0.0, -9.8);
+        let gravity = Vec2::new(0.0, -EARTH_GRAVITY_M_S2);
         let dt = 0.01;
 
         scatter_grains_to_grid(&pop, &mut grid);

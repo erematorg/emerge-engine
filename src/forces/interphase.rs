@@ -54,21 +54,22 @@ pub fn darcy_exchange_coefficient(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fields::EARTH_GRAVITY_M_S2;
 
-    /// Eq. 13 by hand: n = 0.4, rho_w = 1000, g = 9.81, k_hat = 1e-4 m/s gives
-    /// 0.16 * 1000 * 9.81 / 1e-4 = 1.5696e7 kg/(m^3 s).
+    /// Eq. 13 by hand: n = 0.4, rho_w = 1000, g = 9.80665, k_hat = 1e-4 m/s gives
+    /// 0.16 * 1000 * 9.80665 / 1e-4 = 1.569064e7 kg/(m^3 s).
     #[test]
     fn darcy_coefficient_matches_the_equation_by_hand() {
-        let c = darcy_exchange_coefficient(0.4, 1.0e-4, 1000.0, 9.81);
-        assert!((c / 1.5696e7 - 1.0).abs() < 1e-5, "got {c}");
+        let c = darcy_exchange_coefficient(0.4, 1.0e-4, 1000.0, EARTH_GRAVITY_M_S2);
+        assert!((c / 1.569064e7 - 1.0).abs() < 1e-5, "got {c}");
     }
 
     /// A less permeable soil couples the phases more strongly: ten times lower
     /// conductivity, ten times the coefficient.
     #[test]
     fn darcy_coefficient_is_inverse_in_conductivity() {
-        let sand = darcy_exchange_coefficient(0.4, 1.0e-4, 1000.0, 9.81);
-        let silt = darcy_exchange_coefficient(0.4, 1.0e-5, 1000.0, 9.81);
+        let sand = darcy_exchange_coefficient(0.4, 1.0e-4, 1000.0, EARTH_GRAVITY_M_S2);
+        let silt = darcy_exchange_coefficient(0.4, 1.0e-5, 1000.0, EARTH_GRAVITY_M_S2);
         assert!((silt / sand - 10.0).abs() < 1e-4);
     }
 
@@ -78,7 +79,7 @@ mod tests {
     #[test]
     fn grid_coefficient_is_independent_of_cell_size_and_slice() {
         use crate::SimConfig;
-        let c_e = darcy_exchange_coefficient(0.4, 1.0e-4, 1000.0, 9.81);
+        let c_e = darcy_exchange_coefficient(0.4, 1.0e-4, 1000.0, EARTH_GRAVITY_M_S2);
         for (dx, slice) in [(0.01, Some(0.01)), (0.5, Some(2.0)), (0.002, None)] {
             let config = SimConfig {
                 dx_meters: dx,
@@ -86,7 +87,7 @@ mod tests {
                 reference_density_kg_m3: 1600.0,
                 ..SimConfig::default()
             };
-            let k = config.mixture_drag_from_darcy(0.4, 1.0e-4, 1000.0, 9.81);
+            let k = config.mixture_drag_from_darcy(0.4, 1.0e-4, 1000.0, EARTH_GRAVITY_M_S2);
             assert!((k / (c_e / 1600.0) - 1.0).abs() < 1e-6, "dx={dx}: k={k}");
         }
     }
@@ -94,6 +95,6 @@ mod tests {
     #[test]
     #[should_panic(expected = "porosity")]
     fn porosity_above_one_is_rejected() {
-        darcy_exchange_coefficient(1.2, 1.0e-4, 1000.0, 9.81);
+        darcy_exchange_coefficient(1.2, 1.0e-4, 1000.0, EARTH_GRAVITY_M_S2);
     }
 }

@@ -9,7 +9,7 @@ use egui_wgpu::ScreenDescriptor;
 /// Live egui GUI for `GranularFluidMaterial`, with `basic_sand.rs`'s conventions: LMB/RMB
 /// push-pull (`apply_radial_impulse`), D-toggle directional dig (mass-conserving
 /// per-particle velocity nudge, no second body), P to pour, and a gravity slider
-/// (`Simulation::set_gravity`, 1.0 = 9.81 m/s²).
+/// (`Simulation::set_gravity`, 1.0 = 9.80665 m/s²).
 ///
 /// Phase range: cycles the material's three presets -- `saturated_loam` (soft, yields
 /// easily), `consolidated_clay` (stiff, slower creep) and `cytoplasmic` (soft biological
@@ -391,7 +391,7 @@ impl State {
                     ui.label(format!("fps={fps:.0}  particles={n_particles}"));
                     ui.label(format!("render: {} (G to cycle)", render_mode.label()));
                     ui.separator();
-                    ui.label("Gravity (1.0 = real IRL 9.81 m/s²):");
+                    ui.label("Gravity (1.0 = real IRL 9.80665 m/s²):");
                     ui.add(egui::Slider::new(&mut gravity_fraction, 0.0..=2.0));
                     ui.separator();
                     ui.label("Push/pull strength:");

@@ -53,7 +53,7 @@ fn falling_droplet_with_no_wall_contact_stays_physically_bounded() {
         fluid_near_wall_compression_threshold: 0.0,
         ..SimConfig::earth(GRID, 0.01, DT)
     };
-    // Full Earth gravity from `SimConfig::earth` (9.81 m/s² / cell_m), as in the
+    // Full Earth gravity from `SimConfig::earth` (9.80665 m/s² / cell_m), as in the
     // original wall-free-pool reproduction (`diag_vortex_projection_headless.rs`).
     // `fluid_pressure_projection.rs` runs at `gravity_fraction: 0.003`, ~333x
     // gentler; see the sibling test below for that gravity.
