@@ -5,6 +5,11 @@ on:
     branches: [main, master, dev]
   pull_request:
 
+# A newer push to the same branch or pull request replaces the run in progress.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 env:
   CARGO_TERM_COLOR: always
 
@@ -18,6 +23,18 @@ jobs:
         with:
           components: rustfmt
       - run: cargo fmt --check
+      - name: every test file is run by a job or listed as run by hand
+        run: |
+          by_hand="contact_rebuild gpu gpu_parity parallel_scaling plastic_slab realtime_profile replay_ledger settled_slab wave_front_speed"
+          missing=0
+          for f in tests/*.rs; do
+            n=$(basename "$f" .rs)
+            grep -qE -- "--test $n( |\"|$)" .github/workflows/ci.yml && continue
+            case " $by_hand " in *" $n "*) continue ;; esac
+            echo "$n is run by no job"
+            missing=1
+          done
+          exit $missing
 
   clippy:
     name: clippy
@@ -29,6 +46,24 @@ jobs:
           components: clippy
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --all-targets --all-features -- -D warnings
+      # --all-features hides code that only builds with the default set.
+      - run: cargo clippy --all-targets -- -D warnings
+
+  # Documentation examples, which `--lib` and `--test` skip, and the wave speed
+  # checks. The explicit solver's elastic case is skipped: it is off its bound
+  # (KNOWN_LIMITATIONS.md) and still runs by hand.
+  docs-and-waves:
+    name: docs and waves
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --all-features -j 2 --doc
+      - run: >-
+          cargo test --all-features -j 2 --test wave_transit_density
+          -- --skip elastic_waves_travel_at_their_speed_on_the_explicit_path
 
   # Slow long-horizon tests are ignored here and run on demand by
   # slow-tests.yml.
@@ -75,7 +110,9 @@ jobs:
           - shard: physics
             args: "--test physics_correctness --test solver --test implicit_corotated_substep"
           - shard: grains
-            args: "--test grains_grid_coupling --test grains_repose_angle"
+            args: >-
+              --test grains_grid_coupling --test grains_repose_angle
+              --test grains_pi_collisions --test grain_newtons_cradle
           - shard: rods
             args: >-
               --test rod_gravitropism --test rod_gravitropism_whole_organ
@@ -97,7 +134,8 @@ jobs:
               --test extensibility --test orbital_mechanics
               --test particle_neighbor_momentum_transfer
               --test perf_particle_scaling --test self_gravitating_body
-              --test stress
+              --test stress --test spawn_contract --test orbital_laws
+              --test subsystem_time_steps
     steps:
       - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable

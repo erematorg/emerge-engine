@@ -2,9 +2,12 @@ name: slow tests
 
 # Long-horizon correctness tests that would push a regular CI shard past its
 # 45-minute limit in the debug profile. They are ignored in the regular suite
-# (`#[ignore = "slow: ..."]`) and run here on demand, in the quick profile.
+# (`#[ignore = "slow: ..."]`) and run here, in the quick profile.
 # Keep each list in sync with the tests marked slow in its file.
+# Runs every Monday, and on demand.
 on:
+  schedule:
+    - cron: "0 3 * * 1"
   workflow_dispatch:
 
 env:

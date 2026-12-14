@@ -996,6 +996,12 @@ field's stability bound does not reduce to seconds in the units it states.
 
 ### Coverage the CI no longer provides
 
+- **Elastic wave speed on the explicit solver.** A compressive front travels
+  0.13 of the bar speed away from its theoretical value, where 5 percent is
+  allowed. The precise path passes the same check. Cause not identified.
+  `tests/wave_transit_density.rs`,
+  `elastic_waves_travel_at_their_speed_on_the_explicit_path`; CI skips this one
+  case.
 - **GPU path.** The GPU suite (`tests/gpu.rs`), the 43 library tests and the
   11 `tests/solver.rs` tests that need a GPU adapter run only by hand on real
   hardware, because software adapters give different verdicts. A change that
