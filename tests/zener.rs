@@ -263,9 +263,9 @@ fn synthetic() -> RelaxationSpectrum {
 /// - the branches' heat, and the particle-steps beyond the record's limit.
 ///
 /// A frame flown by the modes adds its linearisation residual
-/// (`modal_energy_change`) and a rest entry's projection loss to what the
-/// solves allow (`TotalLagrangianFrame::ledger_allowance`), as the modal
-/// flight gate does (`tests/modal_flight.rs`).
+/// (`modal_energy_change`) to what the solves allow
+/// (`TotalLagrangianFrame::ledger_allowance`, a rest entry's projection loss
+/// inside it), as the modal flight gate does (`tests/modal_flight.rs`).
 #[derive(Default)]
 struct Ledger {
     allowed: f64,

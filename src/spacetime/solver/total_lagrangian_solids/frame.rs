@@ -128,7 +128,10 @@ pub struct TotalLagrangianFrame {
     /// points and the exact flow does not have. Lost from the ledger, not
     /// heat and not counted in `modal_energy_change` (declared; removal:
     /// the rest booking it as the material's heat once its modes have
-    /// decayed in the exact flow, or the step not leaving it).
+    /// decayed in the exact flow, or the step not leaving it). Reported
+    /// only: the segment's energy bound already tolerates it
+    /// (`modal_energy_bound`, `modal_energy_kept`), so it is not added to
+    /// `ledger_allowance`.
     pub rest_entry_loss: f64,
     /// In a frame not flown whole, the time flown by the modes before and
     /// after its contact (`TotalLagrangianConfig::subframe_handoff`), s.
@@ -180,14 +183,11 @@ pub struct TotalLagrangianFrame {
 impl TotalLagrangianFrame {
     /// The energy this frame may leave unbalanced, J/m, by what it
     /// declares: its solves' residual work and contact work bound, its
-    /// modal segments' energy bound (`modal_energy_bound`), and a rest entry's
-    /// projection loss (`rest_entry_loss`). A ledger that accumulates it bounds the
-    /// balance, beside the energy sums' round-off.
+    /// modal segments' energy bound (`modal_energy_bound`), which holds a rest
+    /// entry's projection loss (`rest_entry_loss`) inside it. A ledger that
+    /// accumulates it bounds the balance, beside the energy sums' round-off.
     pub fn ledger_allowance(&self) -> f64 {
-        self.residual_work
-            + self.contact_work_bound
-            + self.modal_energy_bound
-            + self.rest_entry_loss
+        self.residual_work + self.contact_work_bound + self.modal_energy_bound
     }
 }
 
