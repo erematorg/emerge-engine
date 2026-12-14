@@ -135,6 +135,8 @@ The pull request template asks for the domain, the physics source and its test, 
 
 Notable changes are listed in [CHANGELOG.md](CHANGELOG.md), which follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+What you contribute is licensed like the rest of the project, under MIT or Apache-2.0 at the user's option. See the [License section of the README](README.md#license).
+
 ---
 
 ## Labels
