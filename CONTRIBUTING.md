@@ -312,3 +312,5 @@ rather than merging the commits.
 - All clippy warnings resolved.
 - New material models need at least one physics test in `tests/physics_correctness.rs` (conservation law, known limit case, or regression against reference data).
 - If your material has `needs_cpu_update = true`, document it in the struct's doc comment.
+
+Notable changes are listed in [CHANGELOG.md](CHANGELOG.md), which follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
