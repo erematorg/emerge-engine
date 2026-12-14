@@ -900,7 +900,8 @@ fn window_drop(tolerance: f64) -> Simulation {
     sim
 }
 
-/// The settling of the live window's drop, counts only: (a) every try pair of frames
+/// The settling of the live window's drop, counts only:
+/// (a) every try pair of frames
 /// 13 to 29 against its 64-substep reference (`hooks::set_effectivity`), the
 /// raw rows printed for the class split; (b) the state at frames 30 and 90:
 /// the centroid's height above the floor, the energy, the heat, and the
@@ -961,7 +962,8 @@ fn probe_window_settling() {
     }
 }
 
-/// The live window's drop timed frame by frame (a TIMING run: only on a quiet machine): per frame with more than one try,
+/// The live window's drop timed frame by frame (a TIMING run: only
+/// on a quiet machine): per frame with more than one try,
 /// its wall time, tries, and the path's own profile (`TotalLagrangianFrame::timing`).
 #[test]
 #[ignore = "timing probe: run alone on a quiet machine with --ignored --nocapture"]

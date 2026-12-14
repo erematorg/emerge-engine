@@ -1562,8 +1562,8 @@ fn flown_energy(state: &TotalLagrangianState, gravity: DVec2) -> f64 {
 /// residual is within `budget`, the error energy the controller allows one
 /// step (`(rho tol)^2 E0`), so the flight's energy error falls with the
 /// tolerance as the step's error does; otherwise the step takes the span.
-/// The rule set for the modal rest (gated by its
-/// linearisation error), applied to the flight.
+/// The modal rest's rule (gated by its linearisation error), applied to the
+/// flight.
 fn flown_energy_kept(
     state: &TotalLagrangianState,
     gravity: DVec2,

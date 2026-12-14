@@ -984,7 +984,8 @@ pub(crate) fn take_try_walls() -> [f64; 2] {
     std::mem::take(&mut *TRY_WALLS.lock().expect("try walls lock"))
 }
 
-/// The count-only cycling reading of a joint active-set Newton: each solve's active set
+/// The count-only cycling reading of a joint (primal-dual) active-set
+/// Newton: each solve's active set
 /// at every Newton iterate (`lambda - k g > 0`, `solve`'s `branches`), per
 /// thread, folded when the thread's next solve starts. Counts: solves with a
 /// held contact, iterates, set changes between iterates, changes back to a
