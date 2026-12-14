@@ -6,7 +6,9 @@
 //! ```
 //!
 //! Covers: solver, materials, force fields, boundary conditions, thermodynamics,
-//! diagnostics, and runtime. Does not include experimental or GPU-backend types.
+//! diagnostics, runtime, and the precise path's configuration and frame record
+//! (`TotalLagrangianConfig`, `TotalLagrangianFrame`). Does not include experimental or
+//! GPU-backend types.
 
 pub use crate::{
     ActivationStatsPlugin,
@@ -31,6 +33,7 @@ pub use crate::{
     // Diagnostics
     DiagnosticsRegistry,
     DruckerPragerMaterial,
+    DuctileProps,
     // Physical property families + trait
     Elastic,
     Elastoplastic,
@@ -67,6 +70,7 @@ pub use crate::{
     MuIRheologyMaterial,
     NBodyGravityField,
     NaccMaterial,
+    NaccProps,
     NeoHookeanMaterial,
     NewtonianFluidMaterial,
     NoCompression,
@@ -101,6 +105,9 @@ pub use crate::{
     ThermalConfig,
     ThermalDiffusion,
     ThermalStatsPlugin,
+    TotalLagrangianConfig,
+    // The precise path's per-step record
+    TotalLagrangianFrame,
     UniformElectricField,
     UniformMagneticField,
 

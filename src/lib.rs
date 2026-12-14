@@ -1,20 +1,52 @@
-// ─────────────────────────────────────────────────────────────────────────────
-// emerge -- MPM physics engine
-//
-// Each top-level module is one domain of physics. Each folder has a README.md
-// that says what it owns; the root README.md states the solver status.
-//
-//   matter       what a substance is: particle state and constitutive laws
-//   forces       what acts on matter from outside, and the laws of walls and contact
-//   energy       how energy moves and changes form
-//   spacetime    how the laws are discretised and solved (solver, grid, transfers, rods)
-//   information  controllers and measures
-//   runtime      fixed-step timing
-//   systems      GPU, rendering and diagnostics (no physical law)
-//
-// Feature-gated: `gpu`, `render` (both in systems), `experimental`
-// (acoustics, electromagnetics, orbital, measures).
-// ─────────────────────────────────────────────────────────────────────────────
+//! emerge: a two-dimensional matter engine.
+//!
+//! Two solver paths are driven through `Simulation`:
+//!
+//! - The precise path (`spacetime::total_lagrangian`, switched on with
+//!   `SimConfig::with_total_lagrangian`): a conserving implicit step in SI units and double
+//!   precision, with exact energy accounting. It is the solver the project is moving to.
+//! - The explicit MLS-MPM step (`Simulation::step` without that switch): in maintenance, with
+//!   no new features or materials. It still carries what the precise path does not have yet:
+//!   fluids other than liquid water, sand, snow, rods and the GPU path.
+//!
+//! Quick start on the precise path (`examples/cpu/tl_live.rs` is the full program):
+//!
+//! ```text
+//! use emerge::prelude::*;
+//!
+//! let config = SimConfig::earth(40, 0.01, 1.0 / 60.0)
+//!     .with_total_lagrangian(TotalLagrangianConfig::new(1e-1));
+//! let mut sim = Simulation::empty(config);
+//! let props = Elastic { e_pa: 1.0e6, nu: 0.3, rho_kg_m3: 1000.0 };
+//! let id = sim
+//!     .register_material(Box::new(CorotatedMaterial::from_physical(&props, &config)))
+//!     .0;
+//! sim.add_body(
+//!     SpawnRegion::for_sim(&config)
+//!         .box_of(IVec2::new(8, 4))
+//!         .at(Vec2::new(20.0, 16.0))
+//!         .spacing(0.5)
+//!         .material(id)
+//!         .mass_from(&props, &config),
+//! );
+//! sim.step();
+//! let frame = sim.total_lagrangian_frame().expect("the path is on");
+//! ```
+//!
+//! The explicit solver's quick start is in the root `README.md`. Each top-level module is one
+//! domain of physics, and each folder has a `README.md` that says what it owns:
+//!
+//! - `matter`: what a substance is: particle state and constitutive laws
+//! - `forces`: what acts on matter from outside, and the laws of walls and contact
+//! - `energy`: how energy moves and changes form
+//! - `spacetime`: how the laws are discretised and solved (both solver paths, grid, transfers,
+//!   rods)
+//! - `information`: controllers and measures
+//! - `runtime`: fixed-step timing
+//! - `systems`: GPU, rendering and diagnostics (no physical law)
+//!
+//! Feature-gated: `gpu`, `render` (both in systems), `experimental` (acoustics,
+//! electromagnetics, orbital, measures).
 
 // ── Core ─────────────────────────────────────────────────────────────────────
 pub mod energy;
@@ -65,6 +97,9 @@ pub use particle::{Particle, Particles};
 pub use solver::Simulation;
 pub use solver::config::{SimConfig, SpawnRegion, SpawnShape};
 pub use solver::handle::{MaterialHandle, ParticleGroup};
+pub use solver::total_lagrangian_solids::{
+    AtRest, SettleRefused, TotalLagrangianConfig, TotalLagrangianFrame,
+};
 #[cfg(any(test, feature = "research-diagnostics"))]
 pub use solver::{BoundaryImpulseExperiment, BoundaryImpulseReport};
 

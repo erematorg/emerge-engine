@@ -528,6 +528,19 @@ impl SimConfig {
         }
     }
 
+    /// This configuration with the total Lagrangian path switched on, so the
+    /// path is chosen in the same chain as the constructor, for example
+    /// `SimConfig::earth(64, 0.01, dt).with_total_lagrangian(path)`. It sets
+    /// the `total_lagrangian` field and changes nothing else.
+    #[must_use]
+    pub fn with_total_lagrangian(
+        mut self,
+        path: crate::spacetime::solver::total_lagrangian_solids::TotalLagrangianConfig,
+    ) -> Self {
+        self.total_lagrangian = Some(path);
+        self
+    }
+
     // ── SI conversion helpers ─────────────────────────────────────────────────
     // The grid's units: length `dx_meters` (a cell), time the second, mass
     // per metre of depth `grid_mass_unit` = `reference_density_kg_m3 *
