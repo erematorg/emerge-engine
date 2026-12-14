@@ -172,6 +172,35 @@ let state = sim.region_state(Vec2::new(40.0, 36.0), 10.0);
 println!("avg speed: {:.3}", state.avg_speed);
 ```
 
+### Precise path
+
+The precise path is switched on in the configuration. Materials are given in SI units, and each step returns an energy record. `examples/cpu/tl_live.rs` is the full program.
+
+```rust
+use emerge::prelude::*;
+
+let config = SimConfig::earth(40, 0.01, 1.0 / 60.0)
+    .with_total_lagrangian(TotalLagrangianConfig::new(1e-1));
+
+let mut sim = Simulation::empty(config);
+let props = Elastic { e_pa: 1.0e6, nu: 0.3, rho_kg_m3: 1000.0 };
+let id = sim
+    .register_material(Box::new(CorotatedMaterial::from_physical(&props, &config)))
+    .0;
+
+let _ = sim.add_body(
+    SpawnRegion::for_sim(&config)
+        .box_of(IVec2::new(8, 4))
+        .at(Vec2::new(20.0, 16.0))
+        .spacing(0.5)
+        .material(id)
+        .mass_from(&props, &config),
+);
+
+sim.step();
+let frame = sim.total_lagrangian_frame().expect("the path is on");
+```
+
 ## Examples
 
 ```sh
