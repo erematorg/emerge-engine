@@ -4,13 +4,49 @@
 [![docs.rs](https://docs.rs/emerge-engine/badge.svg)](https://docs.rs/emerge-engine)
 [![license](https://img.shields.io/crates/l/emerge-engine.svg)](LICENSE-MIT)
 
+emerge is a Rust library that simulates deformable matter in 2D (fluids, sand, snow, elastic solids, gas) as a continuum, with the Material Point Method.
+
+## Status
+
+Works:
+
+- The explicit CPU solver (`Simulation::step`), with the material models listed under Materials, force fields, walls and friction. Its core is covered by `tests/accuracy.rs` and `tests/physics_correctness.rs`. Only the precise path runs `LiquidWaterMaterial`, the relaxation spectrum of `CorotatedMaterial` and Norton flow in `VonMisesMaterial`.
+- The precise path (`src/spacetime/total_lagrangian`): a conserving implicit step in SI units and double precision, with exact energy accounting. It carries elastic and J2-plastic solids and liquid water. It is the solver the project is moving to; the explicit solver is in maintenance (bug fixes, no new features or materials).
+
+Experimental, behind `--features experimental`, API not stable: acoustics, electromagnetics, information measures, the staggered grid. Rods and grains are newer, and grains are still being built.
+
+Missing:
+
+- 2D only. There is no 3D.
+- The precise path has no fluids (other than liquid water), sand, snow, rods or GPU path yet. Those are still on the explicit solver.
+- Seven materials have no GPU law and `GpuSimulation` refuses them: `NaccMaterial`, `NoCompressionMaterial`, `IdealGasMaterial`, `LiquidWaterMaterial`, `CavitatingFluidMaterial`, `IsothermalCavitatingFluidMaterial` and `BoilingMixtureMaterial`. A few others are refused in some configurations (see `gpu_unsupported_reason` in `src/matter/materials/`).
+- Known gaps and open questions, each with its source, are in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+
+## Run an example
+
+You need a Rust toolchain that supports edition 2024 (see `Cargo.toml`).
+
+```sh
+cargo run --example headless
+```
+
+No feature flags, no window. It drops a block of jelly on a block of sand, prints per-material statistics and step timings, and writes `headless_run.ndjson` in the current directory.
+
+For a window (wgpu, needs a graphics adapter):
+
+```sh
+cargo run --example basic_sand --features render
+```
+
+More examples are listed under [Examples](#examples).
+
+## What that means, concretely
+
 **A physics engine for matter that flows, piles up, bends and breaks.**
 
 Water, sand, snow, mud, rubber, clay, gas. Not objects bouncing off each
 other -- actual material, simulated as a continuum, the way a laboratory
 would model it.
-
-## What that means, concretely
 
 Most game physics engines treat the world as rigid boxes and spheres that
 collide. That works for a crate sliding down a ramp; it cannot give you a
@@ -99,7 +135,7 @@ Water's absorption spectrum is a property of water, so it sits in `matter/`.
 ```toml
 [dependencies]
 emerge = { package = "emerge-engine", version = "0.1" }
-# GPU compute, all plasticity included:
+# GPU compute:
 emerge = { package = "emerge-engine", version = "0.1", features = ["gpu"] }
 ```
 
@@ -135,6 +171,29 @@ sim.step_n(60);
 let state = sim.region_state(Vec2::new(40.0, 36.0), 10.0);
 println!("avg speed: {:.3}", state.avg_speed);
 ```
+
+## Examples
+
+```sh
+cargo run --example headless                        # no feature flags, start here
+cargo run --example basic_sand      --features render
+cargo run --example basic_fluids    --features render
+cargo run --example basic_snow      --features render
+cargo run --example basic_jellies   --features render
+cargo run --example basic_creature  --features render  # LNN-driven muscle locomotion
+cargo run --example basic_showcase  --features render  # three materials at once
+cargo run --example basic_sand_grid_gpu --features render
+cargo run --example rod_blade_of_grass                    # rod solver, single blade, no window
+cargo run --example rod_blade_and_root --features render  # rod solver, two-blade buckling comparison + root, live + pushable
+```
+
+Windowed examples (everything except `headless` and `validate_materials`) need `--features render` -- they draw via wgpu/winit directly, no Bevy.
+
+## Features
+
+- `gpu` -- the pipeline (P2G, grid update, G2P) as WGSL compute. Seven materials are refused, see Status
+- `render` -- instanced particle debug renderer, on top of `gpu`
+- `experimental` -- acoustics, electromagnetics, information-theoretic measures (real, just not API-stable yet)
 
 ## Materials
 
@@ -280,29 +339,6 @@ sim.diagnostics_snapshot() -> SimSnapshot   // min/max_deformation_j, total_kine
 | Observation | `DiagnosticsRegistry` plugins | per step |
 
 Every seam above accepts external implementations with no engine-internal access -- see `tests/extensibility.rs` for a working proof (each seam implemented as a third-party consumer, against `emerge::prelude::*` alone).
-
-## Features
-
-- `gpu` -- the whole pipeline (P2G, grid update, G2P, every plasticity model) as WGSL compute
-- `render` -- instanced particle debug renderer, on top of `gpu`
-- `experimental` -- acoustics, electromagnetics, information-theoretic measures (real, just not API-stable yet)
-
-## Examples
-
-```sh
-cargo run --example headless                        # no feature flags, start here
-cargo run --example basic_sand      --features render
-cargo run --example basic_fluids    --features render
-cargo run --example basic_snow      --features render
-cargo run --example basic_jellies   --features render
-cargo run --example basic_creature  --features render  # LNN-driven muscle locomotion
-cargo run --example basic_showcase  --features render  # three materials at once
-cargo run --example basic_sand_grid_gpu --features render
-cargo run --example rod_blade_of_grass                    # rod solver, single blade, no window
-cargo run --example rod_blade_and_root --features render  # rod solver, two-blade buckling comparison + root, live + pushable
-```
-
-Windowed examples (everything except `headless` and `validate_materials`) need `--features render` -- they draw via wgpu/winit directly, no Bevy.
 
 ## Physics references
 
