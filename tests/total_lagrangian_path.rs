@@ -1369,3 +1369,121 @@ fn a_ductile_block_splats_and_its_plastic_work_becomes_heat() {
         "area {a0} -> {a1}, beyond {bound}"
     );
 }
+
+/// A block's tag and a scene on the path chosen by `precise`: the same
+/// body either way, so a call refused on one and served on the other is
+/// the path's doing and nothing else.
+fn tagged_scene(precise: bool) -> (Simulation, u32) {
+    let config = if precise {
+        config(1e-1)
+    } else {
+        SimConfig::earth(RES, CELL_M, 1.0 / 60.0)
+    };
+    let mut sim = Simulation::empty(config);
+    let id = sim
+        .register_material(Box::new(CorotatedMaterial::from_physical(&clay(), &config)))
+        .0;
+    let tag = sim.add_body(block(&config, id, (8, 4), RES as f32 * 0.5, 0.0));
+    (sim, tag)
+}
+
+#[test]
+#[should_panic(expected = "precise path")]
+fn the_path_refuses_an_impulse_written_by_the_caller() {
+    let (mut sim, _) = tagged_scene(true);
+    sim.apply_impulse(Vec2::new(RES as f32 * 0.5, 4.0), 30.0, Vec2::new(5.0, 0.0));
+}
+
+#[test]
+#[should_panic(expected = "precise path")]
+fn the_path_refuses_a_radial_impulse_written_by_the_caller() {
+    let (mut sim, _) = tagged_scene(true);
+    sim.apply_radial_impulse(Vec2::new(RES as f32 * 0.5, 4.0), 30.0, 5.0);
+}
+
+#[test]
+#[should_panic(expected = "precise path")]
+fn the_path_refuses_a_group_impulse_written_by_the_caller() {
+    let (mut sim, tag) = tagged_scene(true);
+    sim.apply_group_impulse(tag, Vec2::new(5.0, 0.0), None);
+}
+
+#[test]
+#[should_panic(expected = "precise path")]
+fn the_path_refuses_a_group_velocity_written_by_the_caller() {
+    let (mut sim, tag) = tagged_scene(true);
+    sim.set_group_velocity(tag, Vec2::new(5.0, 0.0));
+}
+
+#[test]
+#[should_panic(expected = "precise path")]
+fn the_path_refuses_a_group_mass_scaled_by_the_caller() {
+    let (mut sim, tag) = tagged_scene(true);
+    sim.scale_group_mass(tag, 2.0);
+}
+
+#[test]
+#[should_panic(expected = "precise path")]
+fn the_path_refuses_particles_removed_after_its_first_frame() {
+    let (mut sim, _) = tagged_scene(true);
+    sim.step();
+    sim.remove_particles(|_| true);
+}
+
+/// A refused removal leaves the solver as it was: a caller that catches
+/// the panic still holds every particle, and removing none is no removal.
+#[test]
+fn a_refused_removal_leaves_the_particles_in_place() {
+    let (mut sim, _) = tagged_scene(true);
+    sim.step();
+    let count = sim.particles().len();
+    assert_eq!(sim.remove_particles(|_| false), 0);
+    let refused = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        sim.remove_particles(|_| true)
+    }));
+    assert!(refused.is_err(), "the removal was not refused");
+    assert_eq!(sim.particles().len(), count);
+}
+
+/// The refusals above belong to the precise path alone: on the explicit
+/// path the same calls are served and change the state they name.
+#[test]
+fn the_explicit_path_still_serves_the_calls_the_precise_path_refuses() {
+    let (mut sim, tag) = tagged_scene(false);
+    let centre = Vec2::new(RES as f32 * 0.5, 4.0);
+    let push = Vec2::new(5.0, 0.0);
+    let mean_vx = |sim: &Simulation| -> f32 {
+        let v = &sim.particles().v;
+        v.iter().map(|v| v.x).sum::<f32>() / v.len() as f32
+    };
+    let mass = |sim: &Simulation| -> f32 { sim.particles().mass.iter().sum() };
+
+    assert_eq!(mean_vx(&sim), 0.0);
+    sim.apply_impulse(centre, 30.0, push);
+    let after_impulse = mean_vx(&sim);
+    assert!(
+        after_impulse > 0.0,
+        "impulse left the velocity at {after_impulse}"
+    );
+
+    sim.apply_radial_impulse(centre, 30.0, 5.0);
+    assert_ne!(
+        mean_vx(&sim),
+        after_impulse,
+        "radial impulse changed nothing"
+    );
+
+    sim.apply_group_impulse(tag, push, None);
+    assert!(mean_vx(&sim) > after_impulse);
+
+    sim.set_group_velocity(tag, push);
+    assert_eq!(mean_vx(&sim), push.x);
+
+    let before = mass(&sim);
+    sim.scale_group_mass(tag, 2.0);
+    assert!((mass(&sim) - 2.0 * before).abs() <= 1e-4 * before);
+
+    let total = sim.particles().len();
+    assert_eq!(sim.remove_particles(|_| true), total);
+    assert_eq!(sim.particles().len(), 0);
+}

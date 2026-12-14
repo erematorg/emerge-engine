@@ -93,12 +93,22 @@ impl Simulation {
     }
 
     /// Apply a velocity impulse to all particles with `tag`, with optional distance falloff. O(group_size).
+    ///
+    /// # Panics
+    ///
+    /// On the precise (total Lagrangian) path (`SimConfig::total_lagrangian`):
+    /// its state lives in `f64` and rewrites the particles at the end of every
+    /// frame, so a write here would be silently lost.
     pub fn apply_group_impulse(
         &mut self,
         tag: u32,
         impulse: glam::Vec2,
         falloff_center: Option<glam::Vec2>,
     ) {
+        assert!(
+            self.config.total_lagrangian.is_none(),
+            "apply_group_impulse is not supported on the precise path: the host write would be overwritten at the end of the frame"
+        );
         let indices: Vec<usize> = match self.tag_index.get(&tag) {
             Some(s) => s.iter().copied().collect(),
             None => return,
@@ -123,7 +133,17 @@ impl Simulation {
     /// PUSH/displace other real matter through real momentum exchange -- no
     /// mass is created or destroyed, unlike deleting particles outright.
     /// O(group_size).
+    ///
+    /// # Panics
+    ///
+    /// On the precise (total Lagrangian) path (`SimConfig::total_lagrangian`):
+    /// its state lives in `f64` and rewrites the particles at the end of every
+    /// frame, so a write here would be silently lost.
     pub fn set_group_velocity(&mut self, tag: u32, velocity: glam::Vec2) {
+        assert!(
+            self.config.total_lagrangian.is_none(),
+            "set_group_velocity is not supported on the precise path: the host write would be overwritten at the end of the frame"
+        );
         if let Some(indices) = self.tag_index.get(&tag) {
             for &i in indices {
                 self.particles.v[i] = velocity;
@@ -147,7 +167,17 @@ impl Simulation {
     /// kinematically driven body act like a much heavier object (a tool vs.
     /// the loose material it displaces) without changing its material
     /// response. O(group_size).
+    ///
+    /// # Panics
+    ///
+    /// On the precise (total Lagrangian) path (`SimConfig::total_lagrangian`):
+    /// its state lives in `f64` and rewrites the particles at the end of every
+    /// frame, so a write here would be silently lost.
     pub fn scale_group_mass(&mut self, tag: u32, multiplier: f32) {
+        assert!(
+            self.config.total_lagrangian.is_none(),
+            "scale_group_mass is not supported on the precise path: the host write would be overwritten at the end of the frame"
+        );
         if let Some(indices) = self.tag_index.get(&tag) {
             for &i in indices {
                 self.particles.mass[i] *= multiplier;

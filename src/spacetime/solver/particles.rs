@@ -282,7 +282,17 @@ impl Simulation {
     /// The next substep is selected from the resulting actual CFL state. Supply
     /// a physically meaningful impulse (or a resolved force history) rather
     /// than using this as a hidden settling/stability control.
+    ///
+    /// # Panics
+    ///
+    /// On the precise (total Lagrangian) path (`SimConfig::total_lagrangian`):
+    /// its state lives in `f64` and rewrites the particles at the end of every
+    /// frame, so a write here would be silently lost.
     pub fn apply_impulse(&mut self, center: Vec2, radius: f32, force: Vec2) {
+        assert!(
+            self.config.total_lagrangian.is_none(),
+            "apply_impulse is not supported on the precise path: the host write would be overwritten at the end of the frame"
+        );
         let r2 = radius * radius;
         let mut to_wake = Vec::new();
         for i in 0..self.particles.len() {
@@ -304,7 +314,17 @@ impl Simulation {
     /// Apply an outward radial velocity delta to particles within `radius`, with linear falloff.
     /// This applies the requested radial impulse exactly; the next substep
     /// uses the resulting actual CFL state.
+    ///
+    /// # Panics
+    ///
+    /// On the precise (total Lagrangian) path (`SimConfig::total_lagrangian`):
+    /// its state lives in `f64` and rewrites the particles at the end of every
+    /// frame, so a write here would be silently lost.
     pub fn apply_radial_impulse(&mut self, center: Vec2, radius: f32, strength: f32) {
+        assert!(
+            self.config.total_lagrangian.is_none(),
+            "apply_radial_impulse is not supported on the precise path: the host write would be overwritten at the end of the frame"
+        );
         let r2 = radius * radius;
         let mut to_wake = Vec::new();
         for i in 0..self.particles.len() {
@@ -341,7 +361,18 @@ impl Simulation {
     /// Typical pattern: tag particles with a sentinel before the step, then call
     /// `solver.remove_particles(|p| p.user_tag == DEAD)`. The tag-based group API
     /// remains valid after removal -- tag_index is rebuilt internally.
+    ///
+    /// # Panics
+    ///
+    /// When `predicate` matches a particle after the precise (total
+    /// Lagrangian) path has run its first frame: its reference configuration
+    /// is the bodies' start, so its particle set cannot shrink. The solver is
+    /// left untouched.
     pub fn remove_particles<F: Fn(&Particle) -> bool>(&mut self, predicate: F) -> usize {
+        assert!(
+            self.total_lagrangian.is_none() || !self.particles.iter().any(|p| predicate(&p)),
+            "remove_particles is not supported on the precise path after its first frame: its reference configuration is the bodies' start"
+        );
         let before = self.particles.len();
         self.particles.retain(|p| !predicate(p));
         let removed = before - self.particles.len();
