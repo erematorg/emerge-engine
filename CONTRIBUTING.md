@@ -312,3 +312,10 @@ rather than merging the commits.
 - If your material has `needs_cpu_update = true`, document it in the struct's doc comment.
 
 Notable changes are listed in [CHANGELOG.md](CHANGELOG.md), which follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+## Labels
+
+Labels have a prefix: `kind/`, `area/`, `solver/`, `impact/`, `status/`, `difficulty/`, `priority/`, `meta/` and `platform/`.
+The issue forms add `status/needs-triage`; triage replaces it with the labels that apply, so you do not need to set any.
+A `platform/` label means the issue is limited to that platform; no `platform/` label means all platforms.
+Names, colours and meanings are in [`.github/labels.tsv`](.github/labels.tsv).
