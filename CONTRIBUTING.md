@@ -4,18 +4,21 @@ emerge is a 2D MLS-MPM continuum physics engine in pure Rust, built for real-tim
 
 ---
 
-## Issues
+## Issues and questions
 
-Bug reports and questions are welcome via GitHub issues. This is a solo-maintained project; response time is best-effort, not guaranteed. Include a minimal repro (a failing test or example is ideal) where possible; it's the fastest path to a fix.
+Use the issue forms: Bug report, Physics gap (behaviour that is missing or wrong, with a published source) or Feature. Include the smallest scene that shows the problem; a failing test or example is ideal. For a question about using emerge, open a blank issue with a clear title. This is a solo-maintained project; response time is best-effort, not guaranteed.
 
 ---
 
-## Quick start
+## Setup
+
+You need a Rust toolchain that supports edition 2024 (see `Cargo.toml`). Before a pull request, run:
 
 ```sh
 cargo check                        # verify it compiles
-cargo test                         # run all unit + integration tests
+cargo fmt --check                  # formatting
 cargo clippy -- -D warnings        # must be clean before any PR
+cargo test                         # run all unit + integration tests
 cargo run --example headless       # smoke test, no feature flags needed
 ```
 
@@ -24,6 +27,122 @@ cargo run --example headless       # smoke test, no feature flags needed
 ## Architecture
 
 The source layout, the two solver paths and the rule for where new code goes are in [ARCHITECTURE.md](ARCHITECTURE.md). Each folder under `src/` also has a `README.md` saying what it owns. Read it before adding code there.
+
+---
+
+## Running tests
+
+```sh
+cargo test                             # all tests
+cargo test --test physics_correctness  # physics-specific
+cargo test --test accuracy             # quantitative accuracy (slow)
+cargo test --features gpu              # GPU path (requires wgpu-compatible GPU)
+```
+
+`tests/accuracy.rs` documents known numerical gaps. Read the test comments before treating a failure as a bug.
+
+`--all-features --tests` (or `cargo test --all-features`) can crash the linker
+(`STATUS_STACK_BUFFER_OVERRUN` from `rustc.exe`/the linker, not an emerge bug) on
+machines with limited memory: building every integration test binary with
+`gpu`+`render`+`experimental` all at once, fully parallel, exhausts a real resource.
+Confirmed fix: cap build parallelism:
+
+```sh
+cargo test --all-features -j 2
+```
+
+`cargo test --features gpu` alone (no `render`/`experimental`) is unaffected; only
+the full `--all-features` combination needs the `-j 2` cap.
+
+### Tests the CI does not run
+
+GPU tests need real hardware. Software adapters (lavapipe, D3D12 WARP) give
+verdicts that differ from real GPUs, so CI does not judge the GPU path. Run these
+by hand on a machine with a real GPU:
+
+```sh
+cargo test --profile quick --features gpu --test gpu -- --test-threads=1
+cargo test --profile quick --features render --lib -- --ignored systems::render::tests systems::gpu::solver::device_lost_tests
+cargo test --profile quick --features gpu --test solver -- --ignored gpu
+```
+
+Slow tests run on demand. Long-horizon correctness tests that would push a CI
+shard past its 45-minute limit in the debug profile are marked
+`#[ignore = "slow: ..."]`. The `slow tests` workflow (Actions tab, "Run workflow")
+runs them in the quick profile; the exact list lives in
+`.github/workflows/slow-tests.yml` and can be run locally the same way.
+
+Diagnostic probes (`tests/probes/`, one test binary with a module per
+probe) are kept for reruns and are all ignored; run one with
+`cargo test --test probes <module>:: -- --ignored --nocapture`.
+
+---
+
+## Benchmarks
+
+```sh
+cargo bench --bench scaling                    # all groups
+cargo bench --bench scaling -- step_scaling    # single group
+```
+
+Reports go to `target/criterion/<group>/report/index.html`.
+
+---
+
+## Commits
+
+The history is part of what this repository publishes: someone reading
+`git log --oneline` should understand what happened without opening a diff.
+
+Subject: `type(scope): imperative summary`, following
+[Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
+
+- At most **7 words after the prefix** (`type(scope):` itself does not count).
+- Whole line near 50 characters, imperative mood, no trailing period.
+- Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `ci`, `style`.
+- Scopes are areas: `gpu`, `render`, `engine`, `materials`, `solver`, `grains`, `diag`.
+
+Body: write one only when the commit carries what a diff cannot show: a
+root cause, a measurement, or an alternative that was tried and rejected. A
+one-line fix needs none. Wrap at 72 columns (Git's own convention, Pro Git
+ch. 5.2).
+
+- Put real numbers in, with what they were measured on: `336 -> 72us, dam
+  break, 2912 particles`, not "significantly faster".
+- Cite the source for anything taken from the literature.
+- Record what was tried and did NOT work when it cost real time; that is what
+  stops the next person repeating it.
+- Short bullets over prose paragraphs.
+
+Avoid restating the diff, self-justification and filler adjectives ("robust",
+"comprehensive").
+
+Splitting: one commit per logical unit, including under deadline
+pressure: a root-cause fix, a performance pass and a new feature are three
+commits. When one file legitimately carries two of them, say so in the body
+rather than merging the commits.
+
+---
+
+## Pull requests
+
+The pull request template asks for the domain, the physics source and its test, the tests you ran, performance numbers and breaking changes. Delete the sections that do not apply.
+
+- One logical change per PR.
+- All clippy warnings resolved.
+- New material models need at least one physics test in `tests/physics_correctness.rs` (conservation law, known limit case, or regression against reference data).
+- If your material has `needs_cpu_update = true`, document it in the struct's doc comment.
+
+Notable changes are listed in [CHANGELOG.md](CHANGELOG.md), which follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
+
+---
+
+## Labels
+
+Labels have a prefix: `kind/`, `area/`, `solver/`, `impact/`, `status/`, `difficulty/`, `priority/`, `meta/` and `platform/`.
+The issue forms add `status/needs-triage`; triage replaces it with the labels that apply, so you do not need to set any.
+A `platform/` label means the issue is limited to that platform; no `platform/` label means all platforms.
+Names, colours and meanings are in [`.github/labels.tsv`](.github/labels.tsv).
 
 ---
 
@@ -144,113 +263,3 @@ Before changing numerical constants or plasticity return-mapping, check the sour
 | N-body gravity | Barnes & Hut 1986, [*A hierarchical O(N log N) force-calculation algorithm*](https://doi.org/10.1038/324446a0) |
 | Viscoelastic | Fung 1993, [*Biomechanics: Mechanical Properties of Living Tissues*](https://doi.org/10.1007/978-1-4757-2257-4) (Kelvin-Voigt) |
 | Rod (`spacetime::rod`) | Bergou, Wardetzky, Robinson, Audoly, Grinspun 2008, [*Discrete Elastic Rods*](https://doi.org/10.1145/1360612.1360662) (SIGGRAPH); modern discrete form of Cosserat rod theory (Cosserat brothers, 1909) |
-
----
-
-## Running tests
-
-```sh
-cargo test                             # all tests
-cargo test --test physics_correctness  # physics-specific
-cargo test --test accuracy             # quantitative accuracy (slow)
-cargo test --features gpu              # GPU path (requires wgpu-compatible GPU)
-```
-
-`tests/accuracy.rs` documents known numerical gaps. Read the test comments before treating a failure as a bug.
-
-`--all-features --tests` (or `cargo test --all-features`) can crash the linker
-(`STATUS_STACK_BUFFER_OVERRUN` from `rustc.exe`/the linker, not an emerge bug) on
-machines with limited memory: building every integration test binary with
-`gpu`+`render`+`experimental` all at once, fully parallel, exhausts a real resource.
-Confirmed fix: cap build parallelism:
-
-```sh
-cargo test --all-features -j 2
-```
-
-`cargo test --features gpu` alone (no `render`/`experimental`) is unaffected; only
-the full `--all-features` combination needs the `-j 2` cap.
-
-### Tests the CI does not run
-
-GPU tests need real hardware. Software adapters (lavapipe, D3D12 WARP) give
-verdicts that differ from real GPUs, so CI does not judge the GPU path. Run these
-by hand on a machine with a real GPU:
-
-```sh
-cargo test --profile quick --features gpu --test gpu -- --test-threads=1
-cargo test --profile quick --features render --lib -- --ignored systems::render::tests systems::gpu::solver::device_lost_tests
-cargo test --profile quick --features gpu --test solver -- --ignored gpu
-```
-
-Slow tests run on demand. Long-horizon correctness tests that would push a CI
-shard past its 45-minute limit in the debug profile are marked
-`#[ignore = "slow: ..."]`. The `slow tests` workflow (Actions tab, "Run workflow")
-runs them in the quick profile; the exact list lives in
-`.github/workflows/slow-tests.yml` and can be run locally the same way.
-
-Diagnostic probes (`tests/probes/`, one test binary with a module per
-probe) are kept for reruns and are all ignored; run one with
-`cargo test --test probes <module>:: -- --ignored --nocapture`.
-
----
-
-## Benchmarks
-
-```sh
-cargo bench --bench scaling                    # all groups
-cargo bench --bench scaling -- step_scaling    # single group
-```
-
-Reports go to `target/criterion/<group>/report/index.html`.
-
----
-
-## Commits
-
-The history is part of what this repository publishes: someone reading
-`git log --oneline` should understand what happened without opening a diff.
-
-Subject: `type(scope): imperative summary`, following
-[Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
-
-- At most **7 words after the prefix** (`type(scope):` itself does not count).
-- Whole line near 50 characters, imperative mood, no trailing period.
-- Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `ci`, `style`.
-- Scopes are areas: `gpu`, `render`, `engine`, `materials`, `solver`, `grains`, `diag`.
-
-Body: write one only when the commit carries what a diff cannot show: a
-root cause, a measurement, or an alternative that was tried and rejected. A
-one-line fix needs none. Wrap at 72 columns (Git's own convention, Pro Git
-ch. 5.2).
-
-- Put real numbers in, with what they were measured on: `336 -> 72us, dam
-  break, 2912 particles`, not "significantly faster".
-- Cite the source for anything taken from the literature.
-- Record what was tried and did NOT work when it cost real time; that is what
-  stops the next person repeating it.
-- Short bullets over prose paragraphs.
-
-Avoid restating the diff, self-justification and filler adjectives ("robust",
-"comprehensive").
-
-Splitting: one commit per logical unit, including under deadline
-pressure: a root-cause fix, a performance pass and a new feature are three
-commits. When one file legitimately carries two of them, say so in the body
-rather than merging the commits.
-
-## Pull requests
-
-- One logical change per PR.
-- All clippy warnings resolved.
-- New material models need at least one physics test in `tests/physics_correctness.rs` (conservation law, known limit case, or regression against reference data).
-- If your material has `needs_cpu_update = true`, document it in the struct's doc comment.
-
-Notable changes are listed in [CHANGELOG.md](CHANGELOG.md), which follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
-
-## Labels
-
-Labels have a prefix: `kind/`, `area/`, `solver/`, `impact/`, `status/`, `difficulty/`, `priority/`, `meta/` and `platform/`.
-The issue forms add `status/needs-triage`; triage replaces it with the labels that apply, so you do not need to set any.
-A `platform/` label means the issue is limited to that platform; no `platform/` label means all platforms.
-Names, colours and meanings are in [`.github/labels.tsv`](.github/labels.tsv).
