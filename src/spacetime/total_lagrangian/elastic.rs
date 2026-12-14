@@ -1274,9 +1274,9 @@ mod damage_tests {
     /// (2 Psi_bar + Gc / l0)`, `Psi_bar` the tension energy's step mean.
     /// This checks `Elastic` given `d` (the degraded stress and energy), not
     /// `damage.rs`'s solver: the step's tests check the solver's `d` against
-    /// the same 0D stationarity. `Psi_bar` is the endpoints' mean, `(psi+(C0)
-    /// + psi+(C1)) / 2`, the product rule's own (the midpoint value would
-    /// close only to second order).
+    /// the same 0D stationarity. `Psi_bar` is the endpoints' mean,
+    /// `(psi+(C0) + psi+(C1)) / 2`, the product rule's own (the midpoint
+    /// value would close only to second order).
     /// Each step closes the ledger: the stored energy's change plus the
     /// crack energy's equals the stress's work, `1/2 S : dC`, to round-off;
     /// the damage never falls and stays below 1. Test constants (not a

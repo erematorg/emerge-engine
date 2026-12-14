@@ -2790,10 +2790,17 @@ pub(crate) fn solve(
         };
         let mut t = 1.0;
         let mut accepted = false;
+        // Whether every trial was inadmissible (the probes' count).
+        #[cfg(all(test, feature = "experimental"))]
+        let mut only_inadmissible = true;
         if slope < 0.0 {
             while t >= SHORTEST_STEP {
                 let trial: Vec<f64> = u.iter().zip(&delta).map(|(a, b)| a + t * b).collect();
                 if admissible(&trial) {
+                    #[cfg(all(test, feature = "experimental"))]
+                    {
+                        only_inadmissible = false;
+                    }
                     #[cfg(all(test, feature = "experimental"))]
                     hooks::add_evaluation(if t == 1.0 { 3 } else { 4 });
                     let rt = residual(&trial);
@@ -2810,29 +2817,26 @@ pub(crate) fn solve(
         }
         if !accepted {
             #[cfg(all(test, feature = "experimental"))]
-            if slope < 0.0 {
-                // The tested points that refuse the shortest step: their
-                // index, det F at the current iterate and at that step, and
+            if only_inadmissible && slope < 0.0 {
+                hooks::add_inadmissible_exit();
+                // The tested points that refuse the smallest trial: their
+                // index, det F at the current iterate and at the trial, and
                 // their reference volume.
                 let tiny: Vec<f64> = u
                     .iter()
                     .zip(&delta)
                     .map(|(a, b)| a + SHORTEST_STEP * b)
                     .collect();
-                if !admissible(&tiny) {
-                    hooks::add_inadmissible_exit();
-                    if let Some(p) = (0..n).find(|&p| {
-                        v0[p] > 0.0
-                            && (deformation_at(&tiny, p).determinant() <= 0.0
-                                || through_axis(&tiny, p))
-                    }) {
-                        hooks::set_inadmissible_point((
-                            p,
-                            deformation_at(&u, p).determinant(),
-                            deformation_at(&tiny, p).determinant(),
-                            v0[p],
-                        ));
-                    }
+                if let Some(p) = (0..n).find(|&p| {
+                    v0[p] > 0.0
+                        && (deformation_at(&tiny, p).determinant() <= 0.0 || through_axis(&tiny, p))
+                }) {
+                    hooks::set_inadmissible_point((
+                        p,
+                        deformation_at(&u, p).determinant(),
+                        deformation_at(&tiny, p).determinant(),
+                        v0[p],
+                    ));
                 }
             }
             // Within the evaluation noise a decrease cannot be resolved:
