@@ -13,7 +13,9 @@ use crate::spacetime::solver::cfl::elastic_wave_dt;
 /// `kirchhoff_stress` below uses a Simo-Pister volumetric-deviatoric split
 /// (`k=λ+µ`, the 2D plane-strain bulk modulus) -- see that function's own body for
 /// the current formula. Free energy: Ψ = µ/2·(tr(FᵀF)−d) − µ·ln(J) + λ/2·ln(J)²
-/// Reference: standard hyperelasticity; used in Stomakhin et al. 2013 (snow paper) §2.
+/// Open gap: no source read in full gives this free energy (the snow paper of
+/// Stomakhin et al. 2013 uses the corotated law, not this one). Removal: cite
+/// a hyperelasticity source read in full.
 #[derive(Debug, Clone, Copy)]
 pub struct NeoHookeanMaterial {
     /// Rest density in grid units (`rho / reference density`, the same

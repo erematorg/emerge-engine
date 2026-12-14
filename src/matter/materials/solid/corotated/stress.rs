@@ -1,8 +1,10 @@
 //! Fixed corotated elasticity: its Kirchhoff stress, its energy density, and
 //! their derivatives with respect to `F`.
 //!
-//! Source: Stomakhin et al. 2013, eq. (5)-(8), the corotated model this
-//! engine's snow material also cites.
+//! Source: Stomakhin et al. 2013, eq. (1) (the corotated energy, sec. 5), the
+//! model this engine's snow material also cites. The paper writes the stress
+//! only as the generic `dPsi/dF` (eqs. 5-8); the closed forms below are
+//! derived here from the energy.
 
 #[cfg(test)]
 use glam::Vec2;

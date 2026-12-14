@@ -18,7 +18,9 @@ use crate::tensor_algebra::svd::svd2;
 ///   - The plastic Jacobian Jp accumulates the volume change that was plastically removed
 ///   - Elastic hardening h = exp(xi * (1 - Jp)) scales stiffness (compressed snow is stiffer)
 ///
-/// Reference: Stomakhin et al. 2013, §4.2. Identical in sparkl, taichi128, Genesis.
+/// Source: Stomakhin et al. 2013 (ACM TOG 32(4)): energy eq. (1) and hardening
+/// eq. (2) in sec. 5, parameters in Table 2, singular-value clamp and plastic
+/// update in sec. 7 (eq. 12). Also found in sparkl, taichi128, Genesis.
 #[derive(Debug, Clone, Copy)]
 pub struct StomakhinMaterial {
     /// Rest density in grid units (`rho / reference density`, the same
