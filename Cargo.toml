@@ -36,7 +36,7 @@ gpu = ["dep:wgpu"]
 # Standalone debug renderer: instanced particle draw via wgpu. Requires gpu.
 render = ["gpu"]
 # Experimental physics modules: acoustics, EM, information theory.
-# Not part of the guaranteed public API -- no concrete the host application use yet.
+# Not part of the guaranteed public API.
 experimental = []
 # Research instruments kept as tested oracles, never in a default build: the
 # structural-boundary impulse ledger, and the solver's trace switches
