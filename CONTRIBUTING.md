@@ -6,7 +6,7 @@ emerge is a 2D MLS-MPM continuum physics engine in pure Rust, built for real-tim
 
 ## Issues
 
-Bug reports and questions are welcome via GitHub issues. This is a solo-maintained project -- response time is best-effort, not guaranteed. Include a minimal repro (a failing test or example is ideal) where possible; it's the fastest path to a fix.
+Bug reports and questions are welcome via GitHub issues. This is a solo-maintained project; response time is best-effort, not guaranteed. Include a minimal repro (a failing test or example is ideal) where possible; it's the fastest path to a fix.
 
 ---
 
@@ -23,7 +23,7 @@ cargo run --example headless       # smoke test, no feature flags needed
 
 ## Architecture
 
-Domain-taxonomy layout -- each top-level directory mirrors one universe-scale domain,
+Domain-taxonomy layout: each top-level directory mirrors one universe-scale domain,
 not an implementation layer:
 
 ```
@@ -85,9 +85,8 @@ snow, rods and the GPU path, which the precise path does not have yet. The detai
 are in [`src/spacetime/README.md`](src/spacetime/README.md).
 
 Every domain root is a `mod.rs` inside its own folder (`energy/mod.rs`, not a
-sibling `energy.rs`) -- keeps `lib.rs` the only file at the true top level,
-each domain visually self-contained in its own directory rather than spread
-across loose sibling files.
+sibling `energy.rs`). This keeps `lib.rs` the only file at the top level
+and each domain self-contained in its own directory.
 
 Feature flags: `gpu` | `render` (requires `gpu`) | `experimental`
 
@@ -121,10 +120,9 @@ belongs there), declare it in that `mod.rs`, and implement the
 `MaterialModel` trait:
 
 All methods have default implementations (an elastic-only material can override just
-`kirchhoff_stress`). The signatures below are exact, copied directly from the trait's
-own current definition (`src/matter/materials/mod.rs`) -- copy them, not the idea of them,
-and re-check against the trait itself before relying on this doc, since it's the kind
-of thing that silently drifts:
+`kirchhoff_stress`). The signatures below are copied from the trait's current
+definition (`src/matter/materials/mod.rs`). Re-check them against the trait before
+relying on this page; it can drift:
 
 ```rust
 pub struct MyMaterial { /* parameters */ }
@@ -183,13 +181,13 @@ Add `case 14u` to the plasticity update `switch`. CPU-only materials can leave t
 
 ## Code conventions
 
-- **Zero warnings.** Fix the root cause; never `#[allow(...)]`.
-- **Comments explain why, not what.** Good reasons: a physical invariant, a numerical workaround, a paper citation. Skip everything else.
-- **Material names follow the constitutive model** (`NeoHookeanMaterial`, `GranularFluidMaterial`), not the phenomenon (`mud`, `water`, `rock`).
-- **Use `SimConfig::standard()`** for real simulations. The bare `default()` has `project_invalid_state: false`, which allows J to go negative.
-- **No game logic in the engine.** Policy decisions (splitting thresholds, adhesion rules, phase boundaries) belong in the caller.
-- **Core stays pure Rust.** No Bevy or game-engine dependencies in `src/`. Optional integrations go behind feature flags.
-- **YAGNI.** No abstractions beyond what the current codebase needs.
+- Zero warnings. Fix the root cause; never `#[allow(...)]`.
+- Comments explain why, not what. Good reasons: a physical invariant, a numerical workaround, a paper citation. Skip everything else.
+- Material names follow the constitutive model (`NeoHookeanMaterial`, `GranularFluidMaterial`), not the phenomenon (`mud`, `water`, `rock`).
+- Use `SimConfig::standard()` for real simulations. The bare `default()` has `project_invalid_state: false`, which allows J to go negative.
+- No game logic in the engine. Policy decisions (splitting thresholds, adhesion rules, phase boundaries) belong in the caller.
+- Core stays pure Rust. No Bevy or game-engine dependencies in `src/`. Optional integrations go behind feature flags.
+- YAGNI. No abstractions beyond what the current codebase needs.
 
 ---
 
@@ -225,11 +223,11 @@ cargo test --features gpu              # GPU path (requires wgpu-compatible GPU)
 
 `tests/accuracy.rs` documents known numerical gaps. Read the test comments before treating a failure as a bug.
 
-**`--all-features --tests` (or `cargo test --all-features`) can crash the linker**
+`--all-features --tests` (or `cargo test --all-features`) can crash the linker
 (`STATUS_STACK_BUFFER_OVERRUN` from `rustc.exe`/the linker, not an emerge bug) on
-machines with limited memory -- building every integration test binary with
+machines with limited memory: building every integration test binary with
 `gpu`+`render`+`experimental` all at once, fully parallel, exhausts a real resource.
-Confirmed fix: cap build parallelism --
+Confirmed fix: cap build parallelism:
 
 ```sh
 cargo test --all-features -j 2
@@ -240,7 +238,7 @@ the full `--all-features` combination needs the `-j 2` cap.
 
 ### Tests the CI does not run
 
-**GPU tests need real hardware.** Software adapters (lavapipe, D3D12 WARP) give
+GPU tests need real hardware. Software adapters (lavapipe, D3D12 WARP) give
 verdicts that differ from real GPUs, so CI does not judge the GPU path. Run these
 by hand on a machine with a real GPU:
 
@@ -250,13 +248,13 @@ cargo test --profile quick --features render --lib -- --ignored systems::render:
 cargo test --profile quick --features gpu --test solver -- --ignored gpu
 ```
 
-**Slow tests run on demand.** Long-horizon correctness tests that would push a CI
+Slow tests run on demand. Long-horizon correctness tests that would push a CI
 shard past its 45-minute limit in the debug profile are marked
 `#[ignore = "slow: ..."]`. The `slow tests` workflow (Actions tab, "Run workflow")
 runs them in the quick profile; the exact list lives in
 `.github/workflows/slow-tests.yml` and can be run locally the same way.
 
-**Diagnostic probes** (`tests/probes/`, one test binary with a module per
+Diagnostic probes (`tests/probes/`, one test binary with a module per
 probe) are kept for reruns and are all ignored; run one with
 `cargo test --test probes <module>:: -- --ignored --nocapture`.
 
@@ -278,7 +276,7 @@ Reports go to `target/criterion/<group>/report/index.html`.
 The history is part of what this repository publishes: someone reading
 `git log --oneline` should understand what happened without opening a diff.
 
-**Subject** -- `type(scope): imperative summary`, following
+Subject: `type(scope): imperative summary`, following
 [Conventional Commits 1.0.0](https://www.conventionalcommits.org/en/v1.0.0/):
 
 - At most **7 words after the prefix** (`type(scope):` itself does not count).
@@ -286,7 +284,7 @@ The history is part of what this repository publishes: someone reading
 - Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `chore`, `ci`, `style`.
 - Scopes are areas: `gpu`, `render`, `engine`, `materials`, `solver`, `grains`, `diag`.
 
-**Body** -- write one only when the commit carries what a diff cannot show: a
+Body: write one only when the commit carries what a diff cannot show: a
 root cause, a measurement, or an alternative that was tried and rejected. A
 one-line fix needs none. Wrap at 72 columns (Git's own convention, Pro Git
 ch. 5.2).
@@ -301,7 +299,7 @@ ch. 5.2).
 Avoid restating the diff, self-justification and filler adjectives ("robust",
 "comprehensive").
 
-**Splitting** -- one commit per logical unit, including under deadline
+Splitting: one commit per logical unit, including under deadline
 pressure: a root-cause fix, a performance pass and a new feature are three
 commits. When one file legitimately carries two of them, say so in the body
 rather than merging the commits.
