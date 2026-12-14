@@ -6,8 +6,8 @@ Every bit of simulated matter is a particle carrying its own mass, temperature,
 and how much it has been squashed or stretched. What makes water behave like
 water and sand like sand is one thing only: the equation that says how hard it
 pushes back when you deform it. That equation is the "material model", and
-there are seventeen of them here, each taken from a published paper and saying
-so in the code.
+there are eighteen of them here (see Core API), each taken from a published
+paper and saying so in the code.
 
 Also here: what each substance does to light and heat -- its measured
 absorption spectrum, its heat capacity. Those are properties of the substance,
@@ -24,7 +24,7 @@ that turn strain into stress.
 - `kinematics/` -- how matter moves and deforms, whatever it is made of: the deformation gradient `F` and its exact update `F(t+dt) = exp(dt L) F(t)`, the volume ratio `J = det F`, the polar decomposition `F = R U`, the Hencky (logarithmic) strain. Kept apart from the material models the way continuum mechanics keeps kinematics apart from constitutive theory (Gurtin, Fried & Anand 2010, part III). Material models use these; they never redefine them.
 - `optical.rs` -- measured optical constants of real substances, with the band averaging that collapses a spectrum onto three channels. Pure water's absorption spectrum (Pope & Fry 1997, 140 points, 380-727 nm).
 - `heat_capacity.rs` -- measured specific heat capacities of real substances (ice Ih, alpha quartz, copper, natural rubber), each at its stated temperature and with its source. A material carries one only when its caller declares it.
-- 17 material models: `NeoHookeanMaterial`, `CorotatedMaterial`, `NewtonianFluidMaterial`, `BinghamFluidMaterial`, `StomakhinMaterial` (snow), `DruckerPragerMaterial` (sand), `MuIRheologyMaterial` (µ(I) dense granular flow), `VonMisesMaterial`, `RankineMaterial`, `ViscoelasticMaterial`, `NaccMaterial` (Cam-Clay), `GranularFluidMaterial`, `NoCompressionMaterial`. See root `README.md`'s materials table for real citations and preset constructors.
+- 18 material models, the types that implement `MaterialModel` and are re-exported by `materials/mod.rs`: `NeoHookeanMaterial`, `CorotatedMaterial`, `ViscoelasticMaterial`, `VonMisesMaterial`, `RankineMaterial`, `NaccMaterial` (Cam-Clay), `NoCompressionMaterial`, `NewtonianFluidMaterial`, `BinghamFluidMaterial`, `LiquidWaterMaterial`, `StomakhinMaterial` (snow), `DruckerPragerMaterial` (sand), `MuIRheologyMaterial` (µ(I) dense granular flow), `GranularFluidMaterial`, `CavitatingFluidMaterial`, `IsothermalCavitatingFluidMaterial`, `BoilingMixtureMaterial`, `IdealGasMaterial`. `FallbackMaterial` and the `With*` wrappers are not counted. The GPU shaders switch on `ConstitutiveModel`, which has 13 values besides `Fallback`: several types share one. See the root `README.md`'s materials table for citations and preset constructors.
 - `grain_contact_law` -- Cundall & Strack 1979 / Luding 2008 / Ai et al. 2011 discrete-element contact force law (normal/tangential/rolling spring-dashpot, Coulomb + rolling-friction caps). Not a `MaterialModel` -- a portable, self-contained function of local `GrainContactState` pairs, consumed by `spacetime::grains`.
 - `cosserat` -- micropolar (Cosserat) grain kinematics + constitutive relation, the root-cause fix candidate for sand's self-arrest/repose-angle gap.
 - `MaterialRegistry`, `MaterialParams` (112-byte GPU-uploadable union, carrying each substance's own `specific_heat_j_kg_k` alongside its mechanical parameters), `registry.rs` -- material-slot dispatch shared by CPU and GPU paths.
@@ -37,4 +37,4 @@ that turn strain into stress.
 
 ## Status
 
-Production-stable core. All 17 material categories have at least one real dynamic test (see `matter/materials/*_tests.rs` and `tests/accuracy.rs`). `GranularFluidMaterial::consolidated_clay` preset has a documented, unresolved residual instability (5-10x improved, not fully settled) -- unused in shipped scenes.
+Production-stable core. Every material model above appears in at least one test (see `matter/materials/*_tests.rs`, `tests/accuracy.rs` and the rest of `tests/`). `GranularFluidMaterial::consolidated_clay` preset has a documented, unresolved residual instability (5-10x improved, not fully settled) -- unused in shipped scenes.

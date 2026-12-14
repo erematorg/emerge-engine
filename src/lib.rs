@@ -10,7 +10,7 @@
 //   │                    (1D discrete elastic rod sub-solver, grid-coupled),
 //   │                    grains (DEM grain dynamics: population/coupling/oracle)
 //   ├── matter/          Matter domain: particle (Particle, Grain, RodPoints),
-//   │                    materials/ (MaterialModel trait, 13 constitutive models,
+//   │                    materials/ (MaterialModel trait, 18 material models,
 //   │                    MaterialRegistry; granular/ groups the sand research thread)
 //   ├── forces/          Forces domain: boundary (BoundaryCondition + impls,
 //   │                    friction/ groups the Coulomb-friction family), fields

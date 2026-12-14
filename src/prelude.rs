@@ -10,7 +10,7 @@
 
 pub use crate::{
     ActivationStatsPlugin,
-    // Materials -- all seventeen (*Material types only)
+    // Materials -- all eighteen (*Material types only)
     BinghamFluidMaterial,
     BinghamProps,
     // Queries + density field export

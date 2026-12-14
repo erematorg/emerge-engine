@@ -28,7 +28,16 @@ The method is the Material Point Method, specifically MLS-MPM (Hu et al.
 2018, [doi:10.1145/3197517.3201293](https://doi.org/10.1145/3197517.3201293)), the same family of solver used in visual effects and in computational
 geomechanics.
 
-The target solver is the precise path (total Lagrangian, f64, SI units, exact energy ledger), while the explicit MPM solver described here is deprecated and kept for maintenance only (bug fixes and documentation) because it still carries water, sand, snow, plants and the GPU path.
+Two solver paths live in this repository. The target is the precise path
+(`src/spacetime/total_lagrangian`, run frame by frame by
+`solver/total_lagrangian_solids`): a conserving implicit step in SI units and
+double precision, with exact energy accounting. The explicit MPM solver this
+page describes (`Simulation::step`: particles to grid, grid update, grid back
+to particles) is in maintenance: bug fixes and documentation, no new features
+and no new materials. It still carries what the precise path does not have
+yet: fluids, sand, snow, rods and the GPU path. It will be removed only when
+the main materials match on the precise path, a GPU strategy exists, and the
+code that depends on it has moved.
 
 ## Why it is built this way
 
@@ -72,7 +81,7 @@ can read any one of them without knowing the others; each has its own README.
 
 | Folder | What lives there |
 |---|---|
-| [`matter/`](src/matter) | What things are made of -- the particle, how it moves and deforms (kinematics), and 17 material models with their measured constants |
+| [`matter/`](src/matter) | What things are made of -- the particle, how it moves and deforms (kinematics), and 18 material models with their measured constants |
 | [`spacetime/`](src/spacetime) | How matter moves -- the solver itself: particle-to-grid transfer, grid update, grid-to-particle, plus a separate solver for slender bodies |
 | [`forces/`](src/forces) | What pushes on matter -- gravity, drag, buoyancy, walls and friction |
 | [`energy/`](src/energy) | Heat and light -- conduction, diffusion, radiation, and the optics that turn a spectrum into a colour |
@@ -129,12 +138,14 @@ println!("avg speed: {:.3}", state.avg_speed);
 
 ## Materials
 
-Thirteen constitutive models, grouped by what they're for:
+18 material models: the types that implement `MaterialModel` and are re-exported by `src/matter/materials/mod.rs`. Grouped by what they're for:
 
 | Group | Models |
 |---|---|
 | **Elastic solids** | `NeoHookeanMaterial` (finite-strain), `CorotatedMaterial` (stiffer, corotated-linear), `ViscoelasticMaterial` (Kelvin-Voigt) |
 | **Fluids** | `NewtonianFluidMaterial` (Tait EOS + viscosity), `BinghamFluidMaterial` (adds a yield stress -- mud, not water) -- both take `surface_tension_coeff` for free |
+| **Liquid, vapour and water** | `CavitatingFluidMaterial` and `IsothermalCavitatingFluidMaterial` (a liquid that turns to vapour at low pressure; the first follows the particle's temperature), `BoilingMixtureMaterial` (a particle part way through boiling), `LiquidWaterMaterial` (liquid water from IAPWS SR6-08, run by the precise path only) |
+| **Gas** | `IdealGasMaterial` (isentropic ideal gas, CPU only) |
 | **Granular** | `StomakhinMaterial` (snow), `DruckerPragerMaterial` / `MuIRheologyMaterial` (two ways to get sand right), `GranularFluidMaterial` (granular suspensions) |
 | **Plastic / failure** | `VonMisesMaterial` (ductile), `RankineMaterial` (brittle, damage softening), `NaccMaterial` (Cam-Clay soil) |
 | **Tension-only** | `NoCompressionMaterial` (cables, membranes, tendons) |
@@ -156,6 +167,7 @@ Each cites its source paper in the doc comment -- see [Physics references](#phys
 | `NaccMaterial` | `.soft_clay(E, nu)` `.wet_soil(E, nu)` |
 | `GranularFluidMaterial` | `.saturated_loam(E, nu)` `.cytoplasmic(E, nu)` |
 | `NoCompressionMaterial` | `FromSI<Elastic>` |
+| `IdealGasMaterial` | `::air(rho_kg_m3, temperature_k, &config)` |
 
 ## Rod solver
 

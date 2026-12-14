@@ -33,28 +33,40 @@ src/
     kinematics/       deformation gradient · volume ratio · polar decomposition ·
                       Hencky strain (shared by every material)
     materials/        MaterialModel trait · registry · SI conversions ·
-                      optical data · one folder per state of matter:
-                      solid/ · liquid/ · gas/ · granular/ · mixture/
-  spacetime/          the actual solver
+                      optical data · heat capacities · one folder per state of
+                      matter: solid/ · liquid/ · gas/ · granular/ · mixture/
+  spacetime/          how the laws are discretised and solved
+    total_lagrangian/  the precise path, the target: the conserving implicit
+                       step (f64, SI units)
     solver/            Simulation · SimConfig · SpawnRegion · spatial hash ·
-                       body_state (BodyState aggregation)
-    grid/               Grid · Cell · ContactCell (multi-field contact) · kernel
-    transfer/           P2G scatter + G2P gather (MLS-APIC)
-    return_mapping.rs   integration of plasticity laws (Simo & Hughes)
+                       body_state; total_lagrangian_solids/ runs the precise
+                       path frame by frame, the rest is the shared host and
+                       the explicit solver
+    grid/              Grid · Cell · kernel · contact (multi-field, Bardenhagen) ·
+                       friction · pressure · mixture/ ·
+                       mac/ [feature=experimental] staggered grid
+    transfer/          P2G scatter + G2P gather (MLS-APIC), friction-heat transfer
+    return_mapping.rs  integration of plasticity laws (Simo & Hughes)
     artificial_viscosity.rs  von Neumann & Richtmyer shock term (numerical)
-    diff.rs             differentiable/gradient-trainable stepping
-    rod/                Rod · RodMaterial · build_straight_rod ·
-                        coupling.rs (scatter/gather to the shared Grid)
-    grains/             DEM grain dynamics: population/coupling/oracle
-                        (state lives in matter::particle::Grain)
+    integration.rs     time integration shared by rods and grains
+    diff.rs, diff/     differentiable/gradient-trainable stepping
+    rod/               Rod · RodMaterial · build_straight_rod ·
+                       coupling.rs (scatter/gather to the shared Grid)
+    grains/            DEM grain dynamics: population/coupling/oracle
+                       (state lives in matter::particle::Grain)
   forces/             boundary/ (Slip / StaticBox / Heightmap / KinematicCircle /
-                      friction/ [Friction / RatchetFriction]) ·
+                      Signorini-Coulomb wall law /
+                      friction/ [Friction / RatchetFriction / directional contact]) ·
                       fields/ (NBody / GravityWell / Coulomb / uniform E / gyroscopic
                       [magnetic, Coriolis] / buoyancy / drag) ·
-                      electromagnetics.rs
-  energy/             thermodynamics/ (ThermalDiffusion · ScalarDiffusionField) ·
-                      acoustics/, electromagnetics.rs [feature=experimental]
-  information/        control/ (Lnn neural locomotion controller · ChemotaxisSensor) · measures/
+                      interphase.rs (momentum exchange between mixture phases) ·
+                      electromagnetics.rs [feature=experimental]
+  energy/             thermodynamics/ (ThermalDiffusion · ScalarDiffusionField ·
+                      enthalpy · frictional heating) ·
+                      radiation/ (blackbody · Beer-Lambert · Fresnel · spectra) ·
+                      acoustics/, electromagnetics/, orbital.rs [feature=experimental]
+  information/        control/ (Lnn neural locomotion controller · ChemotaxisSensor) ·
+                      measures/ [feature=experimental]
   runtime/            FixedStepController
   tensor_algebra/     SVD · Frobenius product · symmetric eigenvalues (pure math)
   systems/            gpu/ [feature=gpu] GpuSimulation + WGSL shaders ·
@@ -62,7 +74,15 @@ src/
                       diagnostics/ plugin system · health · per-material stats
 ```
 
-The target solver is the precise path (`spacetime/total_lagrangian`: total Lagrangian, f64, SI units, exact energy ledger), while the explicit MPM solver (`Simulation::step`) is deprecated and kept for maintenance only (bug fixes and documentation) because it still carries water, sand, snow, plants and the GPU path.
+Each top-level folder under `src/` has a `README.md` saying what it owns. Read it before adding code there.
+
+The target solver is the precise path (`spacetime/total_lagrangian`, run frame by
+frame by `spacetime/solver/total_lagrangian_solids`): a conserving implicit step in
+SI units and double precision, with exact energy accounting. The explicit MPM solver
+(`Simulation::step`, P2G, grid update, G2P) is in maintenance: bug fixes and
+documentation, no new features and no new materials. It still carries fluids, sand,
+snow, rods and the GPU path, which the precise path does not have yet. The details
+are in [`src/spacetime/README.md`](src/spacetime/README.md).
 
 Every domain root is a `mod.rs` inside its own folder (`energy/mod.rs`, not a
 sibling `energy.rs`) -- keeps `lib.rs` the only file at the true top level,
@@ -75,9 +95,25 @@ Feature flags: `gpu` | `render` (requires `gpu`) | `experimental`
 
 ## Adding a material model
 
-A new material requires changes in four places:
+New materials are written for the precise path (`src/spacetime/total_lagrangian`),
+not for the explicit solver, which is in maintenance (see Architecture above).
+Read [`src/spacetime/total_lagrangian/README.md`](src/spacetime/total_lagrangian/README.md)
+first. A material on that path needs:
 
-### 1. `src/matter/materials/<state>/<name>.rs`
+1. A law in `src/matter/materials/<state>/<name>.rs`: its stored energy and its
+   stress in `f64` and SI units, with the source it comes from in the file.
+2. A variant of `ElasticLaw` in `src/spacetime/total_lagrangian/elastic.rs`, the
+   way the laws already there are wired (corotated, neo-Hookean, Ogden, Hencky J2,
+   barotropic liquid).
+3. A test that checks a conservation law or a known limit case (see Pull requests).
+
+### The explicit solver's wiring (fixes only)
+
+The four places below are how the existing materials reach the explicit solver
+and the GPU shaders. Use them to fix or to understand a material there. Do not
+add a new material this way.
+
+#### 1. `src/matter/materials/<state>/<name>.rs`
 
 Put the file in the folder of the state its law describes (`solid/`,
 `liquid/`, `gas/`, `granular/` or `mixture/`; each folder's `mod.rs` says what
@@ -118,7 +154,7 @@ impl MaterialModel for MyMaterial {
 }
 ```
 
-### 2. `src/matter/materials/mod.rs`
+#### 2. `src/matter/materials/mod.rs`
 
 Add a variant to `ConstitutiveModel`. The discriminant must be the next consecutive `u32`, and a matching compile-time ABI assertion is required:
 
@@ -126,7 +162,7 @@ Add a variant to `ConstitutiveModel`. The discriminant must be the next consecut
 #[repr(u32)]
 pub enum ConstitutiveModel {
     // ... existing variants ...
-    MyMaterial = 14,  // next available discriminant (14 material models exist today)
+    MyMaterial = 14,  // next free discriminant: `Gas = 13` is the last one today
 }
 
 // in the assert block:
@@ -135,11 +171,11 @@ assert!(ConstitutiveModel::MyMaterial as u32 == 14);
 
 Re-export from `mod.rs` and add to `src/prelude.rs`.
 
-### 3. `src/systems/gpu/shaders/p2g.wgsl`
+#### 3. `src/systems/gpu/shaders/p2g.wgsl`
 
 Add `case 14u` to the Kirchhoff stress `switch`. If the material has no GPU law yet, leave the shaders alone and override `gpu_unsupported_reason` in Rust instead: `GpuSimulation` then refuses to start with it rather than running another law in its place.
 
-### 4. `src/systems/gpu/shaders/particles_update.wgsl`
+#### 4. `src/systems/gpu/shaders/particles_update.wgsl`
 
 Add `case 14u` to the plasticity update `switch`. CPU-only materials can leave this as a no-op.
 
