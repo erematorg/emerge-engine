@@ -1,33 +1,19 @@
 // ─────────────────────────────────────────────────────────────────────────────
 // emerge -- MPM physics engine
 //
-// Module layout:
+// Each top-level module is one domain of physics. Each folder has a README.md
+// that says what it owns; the root README.md states the solver status.
 //
-//   Core physics (always compiled, stable API)
-//   ├── spacetime/       Spacetime domain: solver (Simulation, SimConfig,
-//   │                    SpawnRegion, body_state, density), grid (Grid, Cell,
-//   │                    kernel), transfer (P2G/G2P transfer kernels), rod
-//   │                    (1D discrete elastic rod sub-solver, grid-coupled),
-//   │                    grains (DEM grain dynamics: population/coupling/oracle)
-//   ├── matter/          Matter domain: particle (Particle, Grain, RodPoints),
-//   │                    materials/ (MaterialModel trait, 18 material models,
-//   │                    MaterialRegistry; granular/ groups the sand research thread)
-//   ├── forces/          Forces domain: boundary (BoundaryCondition + impls,
-//   │                    friction/ groups the Coulomb-friction family), fields
-//   │                    (Field trait + impls: gravity, Coulomb, EM, rotating frame, drag)
-//   ├── information/     Information domain: control (Lnn), measures (entropy/MI) [experimental]
-//   ├── energy/          Energy domain: thermodynamics (ThermalDiffusion,
-//   │                    ScalarDiffusionField), acoustics (WaveEquation2D) [experimental]
-//   └── runtime/         FixedStepController
+//   matter       what a substance is: particle state and constitutive laws
+//   forces       what acts on matter from outside, and the laws of walls and contact
+//   energy       how energy moves and changes form
+//   spacetime    how the laws are discretised and solved (solver, grid, transfers, rods)
+//   information  controllers and measures
+//   runtime      fixed-step timing
+//   systems      GPU, rendering and diagnostics (no physical law)
 //
-//   Systems domain -- pure orchestration, no IRL counterpart (feature-gated where relevant)
-//   ├── systems::diagnostics  health monitoring, plugin-based stats collection
-//   ├── systems::gpu          GpuSimulation + WGSL shaders        [feature = "gpu"]
-//   └── systems::render       Instanced particle debug draw    [feature = "render"]
-//
-//   Extended physics (experimental, not part of the stable API)
-//   ├── forces::electromagnetics  E/B field-query math       [feature = "experimental"]
-//   └── energy::electromagnetics  EM waves + optical MaterialProperties [feature = "experimental"]
+// Feature-gated: `gpu`, `render` (both in systems), `experimental`
+// (acoustics, electromagnetics, orbital, measures).
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ── Core ─────────────────────────────────────────────────────────────────────
