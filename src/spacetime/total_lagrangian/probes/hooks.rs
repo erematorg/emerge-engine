@@ -1711,10 +1711,11 @@ pub(crate) fn take_end_admissions() -> u64 {
     END_ADMISSIONS.swap(0, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Newton descent searches that failed (no trial accepted) with a descent slope
-/// and whose shortest step, `u + 1e-12 * delta`, leaves the admissible set. Larger trials
-/// may have been admissible and refused by the sufficient-decrease test; the shortest step
-/// is not the last trial tested.
+/// Newton descent searches that failed (no trial accepted) with a descent slope and in which
+/// every tried step `u + t * delta` was inadmissible: `t` halves from 1 while
+/// `t >= 1e-12`, and the search is counted when `only_inadmissible && descent` holds after
+/// it (`solve`). A search that had at least one admissible trial refused by the
+/// sufficient-decrease test is not counted.
 static INADMISSIBLE_EXITS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 pub(crate) fn add_inadmissible_exit() {
@@ -1726,8 +1727,9 @@ pub(crate) fn take_inadmissible_exits() -> u64 {
 }
 
 /// The last counted exit's refusing point (`add_inadmissible_exit`): the first point of
-/// positive reference volume that refuses the shortest step
-/// (index, det F at the iterate, det F at the shortest step, v0).
+/// positive reference volume that refuses `u + 1e-12 * delta`, the shortest step length,
+/// shorter than the last trial tried (index, det F at the iterate, det F at that step, v0).
+/// Not set when that step is admissible, though the exit is counted.
 static INADMISSIBLE_POINT: std::sync::Mutex<Option<(usize, f64, f64, f64)>> =
     std::sync::Mutex::new(None);
 
