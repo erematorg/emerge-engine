@@ -1042,9 +1042,7 @@ fn resource_field_depletes_near_consumer_then_regrows() {
     {
         // Full resource everywhere at the start (K=1.0 carrying capacity).
         let particles = solver.particles_mut();
-        for i in 0..particles.len() {
-            particles.temperature[i] = RESOURCE_K;
-        }
+        particles.temperature.fill(RESOURCE_K);
     }
     let mut field = ScalarDiffusionField::for_temperature(
         ScalarDiffusionConfig {
@@ -1617,9 +1615,7 @@ fn thermal_uniform_temperature_stays_stable() {
 
     {
         let particles = solver.particles_mut();
-        for i in 0..particles.len() {
-            particles.temperature[i] = initial_temp;
-        }
+        particles.temperature.fill(initial_temp);
     }
 
     solver.step_n(50);
@@ -1746,9 +1742,7 @@ fn thermal_config_mut_drives_day_night_ambient_cycle() {
         .with_thermal(thermal);
     {
         let particles = solver.particles_mut();
-        for i in 0..particles.len() {
-            particles.temperature[i] = initial_temp;
-        }
+        particles.temperature.fill(initial_temp);
     }
 
     // "Day": set a hot ambient via the new accessor, step, expect warming toward it.
@@ -2283,7 +2277,7 @@ fn von_mises_gpu_cpu_single_substep_matches_with_imposed_shear() {
         Simulation::new(config, small_spawn_config(16.0)).with_default_material(Box::new(material));
     {
         let particles = cpu.particles_mut();
-        for i in 0..particles.len() {
+        for c in &mut particles.velocity_gradient {
             // Pure shear -- same imposed-C convention as this material's own
             // closed-form kirchhoff_stress tests in von_mises.rs. Needs to
             // be large: F is mediated through one real P2G->G2P round-trip
@@ -2291,8 +2285,7 @@ fn von_mises_gpu_cpu_single_substep_matches_with_imposed_shear() {
             // law), and only 1e-4s of that shear accumulates in one substep
             // -- g=50 measured kappa=2.5e-5, comfortably real but under this
             // test's own vacuousness floor; g=400 clears it with margin.
-            particles.velocity_gradient[i] =
-                Mat2::from_cols(Vec2::new(0.0, 400.0), Vec2::new(400.0, 0.0));
+            *c = Mat2::from_cols(Vec2::new(0.0, 400.0), Vec2::new(400.0, 0.0));
         }
     }
     let mut gpu = pollster::block_on(GpuSimulation::new(
@@ -2859,14 +2852,13 @@ fn elastic_family_gpu_cpu_single_substep_matches_under_combined_shear_and_spin()
             .with_default_material(Box::new(material));
         {
             let particles = cpu.particles_mut();
-            for i in 0..particles.len() {
+            for c in &mut particles.velocity_gradient {
                 // Combined shear + rigid spin, not pure shear -- the whole
                 // point of the exponential fix is handling rotation and
                 // strain together correctly (see the rigid-rotation test
                 // beside `deformation_increment_exp_minus_identity`); a pure-shear-only imposed C would
                 // not exercise that interaction at all.
-                particles.velocity_gradient[i] =
-                    Mat2::from_cols(Vec2::new(0.2, 0.6), Vec2::new(-0.6, -0.1));
+                *c = Mat2::from_cols(Vec2::new(0.2, 0.6), Vec2::new(-0.6, -0.1));
             }
         }
         let mut gpu = pollster::block_on(GpuSimulation::new(
@@ -3027,11 +3019,10 @@ fn bingham_gpu_cpu_single_substep_matches_with_imposed_shear() {
         Simulation::new(config, small_spawn_config(16.0)).with_default_material(Box::new(material));
     {
         let particles = cpu.particles_mut();
-        for i in 0..particles.len() {
+        for c in &mut particles.velocity_gradient {
             // Same pure-shear convention as this material's own closed-form
             // deviatoric_stress tests in bingham.rs.
-            particles.velocity_gradient[i] =
-                Mat2::from_cols(Vec2::new(0.0, 50.0), Vec2::new(50.0, 0.0));
+            *c = Mat2::from_cols(Vec2::new(0.0, 50.0), Vec2::new(50.0, 0.0));
         }
     }
     let mut gpu = pollster::block_on(GpuSimulation::new(
@@ -3360,9 +3351,9 @@ fn split_particles_conserves_mass_and_jitters_apart() {
     // itself, not Rankine's damage accumulation, which already has its own tests).
     {
         let particles = solver.particles_mut();
-        for i in 0..particles.len() {
+        for (i, f) in particles.friction_hardening.iter_mut().enumerate() {
             if i % 2 == 0 {
-                particles.friction_hardening[i] = 10.0;
+                *f = 10.0;
             }
         }
     }

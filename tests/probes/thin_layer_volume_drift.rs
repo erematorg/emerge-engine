@@ -137,8 +137,8 @@ fn volume_state(sim: &Simulation) -> (f64, f32) {
     let p = sim.particles();
     let mut sum = 0.0f64;
     let mut worst = 0.0f32;
-    for i in 0..p.len() {
-        let j = p.deformation_gradient[i].determinant();
+    for f in &p.deformation_gradient {
+        let j = f.determinant();
         sum += f64::from(j);
         worst = worst.max((j - 1.0).abs());
     }
@@ -154,10 +154,10 @@ fn volume_state(sim: &Simulation) -> (f64, f32) {
 fn skin_and_interior(sim: &Simulation) -> (f64, usize, f64, usize) {
     let p = sim.particles();
     let (mut lo_x, mut hi_x, mut hi_y) = (f32::MAX, f32::MIN, f32::MIN);
-    for i in 0..p.len() {
-        lo_x = lo_x.min(p.x[i].x);
-        hi_x = hi_x.max(p.x[i].x);
-        hi_y = hi_y.max(p.x[i].y);
+    for pos in &p.x {
+        lo_x = lo_x.min(pos.x);
+        hi_x = hi_x.max(pos.x);
+        hi_y = hi_y.max(pos.y);
     }
     let (mut skin, mut n_skin, mut core, mut n_core) = (0.0f64, 0usize, 0.0f64, 0usize);
     for i in 0..p.len() {

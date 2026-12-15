@@ -51,8 +51,8 @@ pub fn scene_map(
     let (cols, rows) = (cols.max(1), rows.max(1));
     let mut sum = vec![0.0f32; cols * rows];
     let mut count = vec![0u32; cols * rows];
-    for i in 0..particles.len() {
-        let t = (particles.x[i] - min) / size;
+    for (i, &x) in particles.x.iter().enumerate().take(particles.len()) {
+        let t = (x - min) / size;
         if !(0.0..1.0).contains(&t.x) || !(0.0..1.0).contains(&t.y) {
             continue;
         }

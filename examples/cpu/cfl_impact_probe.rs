@@ -252,8 +252,8 @@ fn run(
     if tilt != 0.0 {
         let rotation = Mat2::from_angle(tilt);
         let particles = sim.particles_mut();
-        for i in 0..particles.len() {
-            particles.x[i] = centre + rotation * (particles.x[i] - centre);
+        for x in &mut particles.x {
+            *x = centre + rotation * (*x - centre);
         }
     }
 

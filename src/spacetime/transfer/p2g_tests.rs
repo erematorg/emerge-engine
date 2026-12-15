@@ -741,8 +741,8 @@ mod p2g_cost_breakdown {
         // The same nine adds into the map type P2G's fold uses.
         let map_adds = per_particle_ns(&mut || {
             let mut acc = CellMap::default();
-            for i in 0..n {
-                let w = quadratic_weights(particles.x[i]);
+            for &x in particles.x.iter().take(n) {
+                let w = quadratic_weights(x);
                 for gx in 0..3 {
                     for gy in 0..3 {
                         let cell = w.base_cell + IVec2::new(gx as i32 - 1, gy as i32 - 1);

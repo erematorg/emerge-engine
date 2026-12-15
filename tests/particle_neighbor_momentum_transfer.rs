@@ -39,8 +39,8 @@ fn moving_block_makes_a_resting_neighbor_block_react_through_the_grid() {
         .with_boundary(Box::new(SlipBoundary::new(config.boundary_thickness)));
     {
         let particles = solver.particles_mut();
-        for i in 0..particles.len() {
-            particles.v[i] = Vec2::new(2.0, 0.0);
+        for velocity in &mut particles.v {
+            *velocity = Vec2::new(2.0, 0.0);
         }
     }
 

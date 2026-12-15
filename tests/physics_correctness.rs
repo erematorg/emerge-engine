@@ -4702,8 +4702,8 @@ fn drucker_prager_volumetric_floor_prevents_unphysical_contact_collapse() {
         for _ in 0..600 {
             sim.step();
             let particles = sim.particles();
-            for i in 0..rest_count {
-                min_j_rest = min_j_rest.min(particles.deformation_gradient[i].determinant());
+            for f in &particles.deformation_gradient[..rest_count] {
+                min_j_rest = min_j_rest.min(f.determinant());
             }
             for i in grip_range.clone() {
                 min_j_grip = min_j_grip.min(particles.deformation_gradient[i].determinant());
@@ -5456,8 +5456,8 @@ fn drucker_prager_volumetric_floor_holds_over_long_passive_settle() {
     for step in 0..16000 {
         sim.step();
         let particles = sim.particles();
-        for i in 0..terrain_count {
-            min_j_terrain = min_j_terrain.min(particles.deformation_gradient[i].determinant());
+        for f in &particles.deformation_gradient[..terrain_count] {
+            min_j_terrain = min_j_terrain.min(f.determinant());
         }
         for i in snake_range.clone() {
             min_j_snake = min_j_snake.min(particles.deformation_gradient[i].determinant());
@@ -5549,8 +5549,8 @@ fn drucker_prager_volumetric_floor_holds_under_heavy_impact_and_long_settle() {
     for step in 0..16000 {
         sim.step();
         let particles = sim.particles();
-        for i in 0..terrain_count {
-            min_j_terrain = min_j_terrain.min(particles.deformation_gradient[i].determinant());
+        for f in &particles.deformation_gradient[..terrain_count] {
+            min_j_terrain = min_j_terrain.min(f.determinant());
         }
         for i in snake_range.clone() {
             min_j_snake = min_j_snake.min(particles.deformation_gradient[i].determinant());
@@ -5679,8 +5679,8 @@ fn drucker_prager_volumetric_floor_holds_under_active_locomotion_at_larger_scale
         }
         sim.step();
         let particles = sim.particles();
-        for i in 0..terrain_count {
-            min_j_terrain = min_j_terrain.min(particles.deformation_gradient[i].determinant());
+        for f in &particles.deformation_gradient[..terrain_count] {
+            min_j_terrain = min_j_terrain.min(f.determinant());
         }
         for i in snake_range.clone() {
             min_j_snake = min_j_snake.min(particles.deformation_gradient[i].determinant());
@@ -6382,9 +6382,7 @@ fn diag_wet_sand_cohesion_spread_after_realistic_pour() {
             // Same real-example fix: poured water IS water, phi=1.0 set
             // directly, not accumulated via an invented rate.
             let p = sim.particles_mut();
-            for i in before..p.len() {
-                p.scalar_field[i] = 1.0;
-            }
+            p.scalar_field[before..].fill(1.0);
         }
         sim.step();
     }
@@ -6805,9 +6803,7 @@ fn diag_wet_sand_push_combined_never_tested_before() {
                 ..SpawnRegion::for_sim(&config)
             });
             let p = sim.particles_mut();
-            for i in before..p.len() {
-                p.scalar_field[i] = 1.0;
-            }
+            p.scalar_field[before..].fill(1.0);
         }
         sim.step();
     }
@@ -7761,8 +7757,8 @@ fn no_compression_tendon_hangs_taut_survives_pull_and_extreme_impulse() {
     let free_end_start_y = {
         let particles = sim.particles();
         let mut min_y = f32::MAX;
-        for i in 0..particles.len() {
-            min_y = min_y.min(particles.x[i].y);
+        for pos in &particles.x {
+            min_y = min_y.min(pos.y);
         }
         min_y
     };
@@ -7779,8 +7775,8 @@ fn no_compression_tendon_hangs_taut_survives_pull_and_extreme_impulse() {
     let free_end_hung_y = {
         let particles = sim.particles();
         let mut min_y = f32::MAX;
-        for i in 0..particles.len() {
-            min_y = min_y.min(particles.x[i].y);
+        for pos in &particles.x {
+            min_y = min_y.min(pos.y);
         }
         min_y
     };
@@ -8461,9 +8457,7 @@ fn boiling_mixture_volume_tracking_error_is_gravity_sensitive() {
             let x = (0.75 * step as f32 / STEPS as f32).clamp(0.0, 0.75);
             {
                 let particles = sim.particles_mut();
-                for i in 0..particles.len() {
-                    particles.friction_hardening[i] = x;
-                }
+                particles.friction_hardening.fill(x);
             }
             sim.step();
             let j_eq = 1.0 + (6.0 - 1.0) * x;

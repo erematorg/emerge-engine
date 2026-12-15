@@ -388,8 +388,8 @@ impl Rest {
         // reference, so both lie in the basis).
         let project = |f: &dyn Fn(usize) -> DVec2| -> Vec<f64> {
             let mut b = vec![0.0; grid.len];
-            for p in 0..particles {
-                let value = state.mass[p] * f(p);
+            for (p, &mass) in state.mass.iter().enumerate().take(particles) {
+                let value = mass * f(p);
                 for a in 0..2 {
                     grid.visit(p, a, |kk, nn, _| b[kk] += nn * value[a]);
                 }
@@ -404,9 +404,9 @@ impl Rest {
             slot[u] = i;
         }
         let mut load = vec![0.0; n];
-        for p in 0..particles {
+        for (p, &mass) in state.mass.iter().enumerate().take(particles) {
             for a in 0..2 {
-                let s = state.mass[p] * gravity[a];
+                let s = mass * gravity[a];
                 grid.visit(p, a, |kk, nn, _| {
                     if slot[kk] != usize::MAX {
                         load[slot[kk]] += nn * s;

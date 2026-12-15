@@ -638,9 +638,7 @@ impl Simulation {
         // material's `init_particle` runs after the volume estimate below,
         // not here: see the estimate's comment for why the order matters.
         let mat_id = spawn.material_id;
-        for i in old_len..new_len {
-            self.particles.user_tag[i] = tag;
-        }
+        self.particles.user_tag[old_len..new_len].fill(tag);
 
         // If sleeping particles sit between the active zone and the new particles, rotate new
         // particles before the sleeping zone so the partition invariant is maintained:

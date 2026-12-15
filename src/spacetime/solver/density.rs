@@ -112,9 +112,9 @@ pub fn estimate_particle_volumes_local(
     // AABB of new particles in grid coords.
     let mut lo = Vec2::splat(f32::MAX);
     let mut hi = Vec2::splat(f32::MIN);
-    for i in new_start..active_count {
-        lo = lo.min(particles.x[i]);
-        hi = hi.max(particles.x[i]);
+    for &x in &particles.x[new_start..active_count] {
+        lo = lo.min(x);
+        hi = hi.max(x);
     }
     // Expand by 3 cells: quadratic stencil reaches 1.5 cells per side,
     // and we need to capture particles that contribute mass to those cells.

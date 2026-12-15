@@ -139,12 +139,17 @@ fn probe_modes_rotation_leak() {
                 .sum();
             let velocity = (0..n).fold(DVec2::ZERO, |a, p| a + state.mass[p] * state.v[p]) / total;
             let (mut worst, mut predicted, mut size) = (0.0f64, 0.0f64, 0.0f64);
-            for i in crate::spacetime::total_lagrangian::RIGID_MODES..modes.omega.len() {
+            for at in modes
+                .at
+                .iter()
+                .take(modes.omega.len())
+                .skip(crate::spacetime::total_lagrangian::RIGID_MODES)
+            {
                 let leak: f64 = (0..n)
-                    .map(|p| state.mass[p] * (state.reference[p] - origin).perp_dot(modes.at[i][p]))
+                    .map(|p| state.mass[p] * (state.reference[p] - origin).perp_dot(at[p]))
                     .sum();
                 let rate: f64 = (0..n)
-                    .map(|p| state.mass[p] * (state.v[p] - velocity).dot(modes.at[i][p]))
+                    .map(|p| state.mass[p] * (state.v[p] - velocity).dot(at[p]))
                     .sum();
                 worst = worst.max(leak.abs() / inertia.sqrt());
                 predicted += leak.abs() * rate.abs();

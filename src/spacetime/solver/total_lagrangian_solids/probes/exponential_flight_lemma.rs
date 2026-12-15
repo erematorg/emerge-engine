@@ -91,8 +91,8 @@ impl Lemma {
             let mut row = 0.0;
             for b in 0..m {
                 let (mut s, mut size) = (0.0, 0.0);
-                for p in 0..n {
-                    let e = state.v0[p] * parts(grad(a, p)).1 * parts(grad(b, p)).1;
+                for (p, &v0) in state.v0.iter().enumerate().take(n) {
+                    let e = v0 * parts(grad(a, p)).1 * parts(grad(b, p)).1;
                     s += e;
                     size += e.abs();
                 }

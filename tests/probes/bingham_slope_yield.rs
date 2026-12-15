@@ -117,9 +117,7 @@ fn yield_stress_layer_holds_below_its_yield_thickness() {
                 1.0,
             )));
         let p = sim.particles_mut();
-        for i in 0..p.len() {
-            p.pinned[i] = 1;
-        }
+        p.pinned.fill(1);
         let _ = sim.add_body(region(cells, base));
         sim
     } else {

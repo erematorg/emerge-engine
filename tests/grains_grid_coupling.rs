@@ -73,8 +73,8 @@ fn grain_and_particles_momentum_conserved_zero_gravity() {
         .with_default_material(Box::new(NeoHookeanMaterial::new(20.0, 40.0)));
     {
         let particles = solver.particles_mut();
-        for i in 0..particles.len() {
-            particles.v[i] = Vec2::new(0.3, 0.0);
+        for velocity in &mut particles.v {
+            *velocity = Vec2::new(0.3, 0.0);
         }
     }
 
@@ -923,8 +923,8 @@ fn enrich_region_into_grain_conserves_mass_momentum_and_area() {
         // Known, nonzero velocity field so the merge has real
         // momentum to conserve, not just mass.
         let particles = solver.particles_mut();
-        for i in 0..particles.len() {
-            particles.v[i] = Vec2::new(0.4, -0.1);
+        for velocity in &mut particles.v {
+            *velocity = Vec2::new(0.4, -0.1);
         }
     }
     solver.add_grain_population(GrainPopulation::new(Vec::new(), contact_config()));

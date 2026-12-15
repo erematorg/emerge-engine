@@ -332,8 +332,8 @@ impl State {
             let particles = self.sim.particles();
             let n = particles.len().max(1) as f32;
             let mut pos = Vec2::ZERO;
-            for i in 0..particles.len() {
-                pos += particles.x[i];
+            for x in &particles.x {
+                pos += *x;
             }
             pos /= n;
             let vy = pos.y - self.last_vy; // crude velocity proxy across frames for apex detection
@@ -355,8 +355,8 @@ impl State {
             let particles = self.sim.particles();
             let n = particles.len().max(1) as f32;
             let mut centroid = Vec2::ZERO;
-            for i in 0..particles.len() {
-                centroid += particles.x[i];
+            for x in &particles.x {
+                centroid += *x;
             }
             centroid /= n;
             let drift = centroid - self.spawn_centroid;

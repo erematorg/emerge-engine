@@ -49,11 +49,11 @@ fn probe_wall_against_image_pair() {
         .with_elastic(e_over_rho_for_shear_speed(c_s, nu), nu);
     let speed0 = 2.0 / scene.cell_m;
     let n = scene.x.len();
-    for p in 0..n {
+    for (p, v) in scene.v.iter_mut().enumerate().take(n) {
         // The upper block (all of the wall case, the first half of the
         // pair) moves down, the lower block of the pair up.
         let down = case != "pair" || p < n - below;
-        scene.v[p].y = if down { -speed0 } else { speed0 };
+        v.y = if down { -speed0 } else { speed0 };
     }
     let (mu, lambda) = (
         scene.shear.unwrap_or(0.0),
@@ -94,8 +94,8 @@ fn probe_wall_against_image_pair() {
             scene.substep(dt, &mut frame);
             scene.time += dt;
             let (mut c_max, mut at) = (0.0f32, 0usize);
-            for p in 0..scene.x.len() {
-                let c = scene.c[p].to_cols_array().iter().fold(0.0f32, |m, e| {
+            for (p, cp) in scene.c.iter().enumerate().take(scene.x.len()) {
+                let c = cp.to_cols_array().iter().fold(0.0f32, |m, e| {
                     if e.is_finite() {
                         m.max(e.abs())
                     } else {
@@ -188,8 +188,7 @@ fn probe_pool_crossings() {
     let mut deepest = (0.0f32, 0usize, 0u32);
     for f in 0..(2.0 / FRAME).round() as u32 {
         scene.frame();
-        for p in 0..scene.x.len() {
-            let q = scene.x[p];
+        for (p, &q) in scene.x.iter().enumerate() {
             let beyond = (tank.0 - q).max(q - tank.1).max_element();
             if beyond >= 0.0 && beyond >= deepest.0 {
                 deepest = (beyond, p, f);

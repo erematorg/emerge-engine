@@ -714,8 +714,8 @@ impl Grid {
                 }
             }
         }
-        for k in 0..self.len {
-            band.add(k, k, inertia * eps * self.lumped[k]);
+        for (k, &lumped) in self.lumped.iter().enumerate().take(self.len) {
+            band.add(k, k, inertia * eps * lumped);
         }
         // A held particle's penalty along its plane's normal (`step`), and a
         // body-body condition's penalty on the relative displacement, kept

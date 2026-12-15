@@ -249,9 +249,7 @@ fn make_sim(
     let bounds = [first, second, sim.particles().len()];
     {
         let particles = sim.particles_mut();
-        for i in 0..particles.len() {
-            particles.temperature[i] = BOILING_POINT_K;
-        }
+        particles.temperature.fill(BOILING_POINT_K);
     }
     (sim, material, bounds)
 }

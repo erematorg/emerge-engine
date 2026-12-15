@@ -252,8 +252,7 @@ fn external_boundary_is_invoked_and_contains_the_body() {
         "engine never called the external boundary's clamp_particle_position"
     );
     let particles = solver.particles();
-    for i in 0..particles.len() {
-        let p = particles.x[i];
+    for (i, &p) in particles.x.iter().enumerate() {
         assert!(
             p.x >= 1.9 && p.x <= GRID as f32 - 1.9 && p.y >= 1.9 && p.y <= GRID as f32 - 1.9,
             "particle {i} escaped the external boundary: {p:?} -- the \

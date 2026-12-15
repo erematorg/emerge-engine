@@ -207,9 +207,9 @@ fn column_volume_distribution() {
     let run = run_column(tau0, tau0 / YIELD_STRAIN, seconds, dt);
     let p = run.sim.particles();
     let (mut lo, mut hi) = (f32::MAX, f32::MIN);
-    for i in 0..p.len() {
-        lo = lo.min(p.x[i].y);
-        hi = hi.max(p.x[i].y);
+    for pos in &p.x {
+        lo = lo.min(pos.y);
+        hi = hi.max(pos.y);
     }
     println!("  height band (floor to top)      mean J    particles");
     const BANDS: usize = 5;

@@ -460,8 +460,8 @@ impl State {
             // this was the one that wasn't, and there was never a real
             // "infiltration delay" this scene needed to model.
             let p = self.sim.particles_mut();
-            for i in before..p.len() {
-                p.scalar_field[i] = 1.0;
+            for s in &mut p.scalar_field[before..] {
+                *s = 1.0;
             }
             self.poured_count += p.len() - before;
         }

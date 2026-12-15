@@ -154,8 +154,8 @@ impl Grid {
 
             let mut present = [0usize; MAX_MIXTURE_PHASES];
             let mut n_present = 0usize;
-            for p in 0..MAX_MIXTURE_PHASES {
-                if cell.mass[p] > MIN_NODE_MASS {
+            for (p, &mass) in cell.mass.iter().enumerate().take(MAX_MIXTURE_PHASES) {
+                if mass > MIN_NODE_MASS {
                     present[n_present] = p;
                     n_present += 1;
                 }

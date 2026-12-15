@@ -45,8 +45,8 @@ fn rod_and_particles_momentum_conserved_zero_gravity() {
         .with_default_material(Box::new(NeoHookeanMaterial::new(20.0, 40.0)));
     {
         let particles = solver.particles_mut();
-        for i in 0..particles.len() {
-            particles.v[i] = Vec2::new(0.3, 0.0);
+        for v in &mut particles.v {
+            *v = Vec2::new(0.3, 0.0);
         }
     }
 

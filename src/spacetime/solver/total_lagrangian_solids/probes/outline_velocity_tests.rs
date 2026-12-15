@@ -39,11 +39,16 @@ fn a_body_spawned_moving_carries_its_contact_points() {
         state.x.len() > state.particles,
         "the body has contact points"
     );
-    for q in state.particles..state.x.len() {
+    for (q, v) in state
+        .v
+        .iter()
+        .enumerate()
+        .take(state.x.len())
+        .skip(state.particles)
+    {
         assert!(
-            (state.v[q] - expected).length() <= 1e-10 * expected.length(),
-            "contact point {q}: {:?} against {expected:?}",
-            state.v[q]
+            (*v - expected).length() <= 1e-10 * expected.length(),
+            "contact point {q}: {v:?} against {expected:?}"
         );
     }
 }

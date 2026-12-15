@@ -4716,9 +4716,9 @@ fn mu_i_rheology_column_collapse_natural_arrest_check() {
             let particles = solver.particles();
             let mut max_mu_i = 0.0f32;
             let mut sum_mu_i = 0.0f32;
-            for i in 0..particles.len() {
-                max_mu_i = max_mu_i.max(particles.friction_hardening[i]);
-                sum_mu_i += particles.friction_hardening[i];
+            for friction in &particles.friction_hardening {
+                max_mu_i = max_mu_i.max(*friction);
+                sum_mu_i += *friction;
             }
             let mean_mu_i = sum_mu_i / particles.len() as f32;
             // Honest reconsideration: MAX across all particles is the
