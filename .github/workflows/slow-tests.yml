@@ -45,7 +45,7 @@ jobs:
               diag_wet_sand_push_combined_never_tested_before
               no_compression_tendon_hangs_taut_survives_pull_and_extreme_impulse
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: test (${{ matrix.suite }}, slow set)
