@@ -1,8 +1,30 @@
 use glam::{IVec2, Vec2};
 
-use crate::materials::MaterialRegistry;
+use crate::materials::{MaterialModel, MaterialRegistry};
 use crate::transfer::scatter_particle_mass;
-use crate::{grid::Grid, grid::kernel::quadratic_weights, particle::Particles};
+use crate::{grid::Grid, grid::kernel::quadratic_weights, particle::Particle, particle::Particles};
+
+/// The reference volume a material fixes for a particle of this `mass`,
+/// `V0 = m / rho0`, or `None` when it states no rest density (grid-unit
+/// constructors). Only then is the volume estimated from the grid: that
+/// estimate reads low density at a free surface, where the kernel runs past
+/// the body. On a bar two cells thick it gave 38 % too much volume on
+/// average, so too stiff a bar and an elastic wave 12 % too fast
+/// (`tests/wave_transit_density.rs`).
+fn declared_volume(material: &dyn MaterialModel, mass: f32) -> Option<f32> {
+    material.rest_density().map(|rho| mass / rho)
+}
+
+/// Seed a particle that meets its material: the declared reference volume,
+/// then the material's own `init_particle`, which keeps the last word.
+pub(crate) fn seed_from_material(material: &dyn MaterialModel, particle: &mut Particle) {
+    if let Some(volume) = declared_volume(material, particle.mass) {
+        particle.initial_volume = volume;
+        particle.volume = volume * particle.deformation_gradient.determinant();
+        particle.density = particle.mass / particle.volume;
+    }
+    material.init_particle(particle);
+}
 
 /// Export the mass-density field as a flat `grid_res × grid_res` buffer.
 ///
@@ -79,9 +101,12 @@ pub fn estimate_particle_volumes(
         if density > f32::EPSILON {
             let raw_volume = mass / density;
             if write_initial {
-                particles.density[i] = density;
-                particles.volume[i] = raw_volume;
-                particles.initial_volume[i] = raw_volume;
+                let declared =
+                    materials.and_then(|r| declared_volume(r.get(particles.material_id[i]), mass));
+                let volume = declared.unwrap_or(raw_volume);
+                particles.density[i] = mass / volume;
+                particles.volume[i] = volume;
+                particles.initial_volume[i] = volume;
             } else {
                 particles.volume[i] = raw_volume;
                 particles.density[i] = density;
@@ -163,9 +188,12 @@ pub fn estimate_particle_volumes_local(
         if density > f32::EPSILON {
             let raw_volume = mass / density;
             if write_initial {
-                particles.density[i] = density;
-                particles.volume[i] = raw_volume;
-                particles.initial_volume[i] = raw_volume;
+                let declared =
+                    materials.and_then(|r| declared_volume(r.get(particles.material_id[i]), mass));
+                let volume = declared.unwrap_or(raw_volume);
+                particles.density[i] = mass / volume;
+                particles.volume[i] = volume;
+                particles.initial_volume[i] = volume;
             } else {
                 particles.volume[i] = raw_volume;
                 particles.density[i] = density;

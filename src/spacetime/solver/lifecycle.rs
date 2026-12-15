@@ -19,7 +19,7 @@ use crate::grid::Grid;
 use crate::materials::registry::MaterialRegistry;
 use crate::materials::{FallbackMaterial, MaterialModel};
 use crate::particle::{Particle, Particles};
-use crate::solver::density::estimate_particle_volumes;
+use crate::solver::density::{estimate_particle_volumes, seed_from_material};
 use crate::thermodynamics::{ThermalConfig, ThermalDiffusion};
 
 impl Simulation {
@@ -38,7 +38,7 @@ impl Simulation {
             grid: Grid::new(config.grid_res),
             materials,
             friction_heat_debt: Vec::new(),
-            initial_mass_pending: None,
+            initial_body_pending: None,
             boundaries: vec![default_boundary],
             boundaries_are_default: true,
             contact_grip: None,
@@ -95,10 +95,7 @@ impl Simulation {
                     material: spawn.material_id,
                     tag: 0,
                 });
-        let initial_mass_pending = spawn
-            .mass_override
-            .is_none()
-            .then_some((spawn, spawn.material_id));
+        let initial_body_pending = Some((spawn, spawn.material_id));
         let mut particles = Particles::from(initialize_particles(&config, spawn, &mut rng));
         let mut grid = Grid::new(config.grid_res);
         // Always, for every body: a particle's initial volume is measured
@@ -132,7 +129,7 @@ impl Simulation {
             grid,
             materials,
             friction_heat_debt: Vec::new(),
-            initial_mass_pending,
+            initial_body_pending,
             boundaries: vec![default_boundary],
             boundaries_are_default: true,
             contact_grip: None,
@@ -458,7 +455,7 @@ impl Simulation {
     pub fn reinit_all_particle_state(&mut self) {
         for i in 0..self.particles.len() {
             let mut p = self.particles.get(i);
-            self.materials.get(p.material_id).init_particle(&mut p);
+            seed_from_material(self.materials.get(p.material_id), &mut p);
             self.particles.set(i, p);
         }
     }
@@ -473,44 +470,45 @@ impl Simulation {
 
     pub fn set_default_material(&mut self, material: Box<dyn MaterialModel>) {
         self.materials.set_default(material);
-        if let Some((_, id)) = self.initial_mass_pending
+        if let Some((_, id)) = self.initial_body_pending
             && !self.materials.is_registered(id)
+            && self.materials.get(id).rest_density().is_some()
         {
-            self.apply_declared_density();
+            self.seed_initial_body();
         }
     }
 
     pub fn set_material(&mut self, material_id: u32, material: Box<dyn MaterialModel>) {
         self.materials.insert(material_id, material);
         if self
-            .initial_mass_pending
+            .initial_body_pending
             .is_some_and(|(_, id)| id == material_id)
         {
-            self.apply_declared_density();
+            self.seed_initial_body();
         }
     }
 
-    /// The initial body spawned without a stated mass, once its material is
-    /// known: each particle's mass from the material's own density (its
-    /// `rest_density`, in the grid's mass unit per cell area) times the
-    /// lattice's cell share, `spacing^2`. A material built from grid units
-    /// declares no density and keeps `SimConfig::grid_density`. The volume
-    /// estimate is a ratio of masses, unchanged by this; the density is
-    /// rewritten from it.
-    fn apply_declared_density(&mut self) {
-        let Some((spawn, id)) = self.initial_mass_pending else {
+    /// The initial body, once its material is known: what `add_body` gives a
+    /// later body at spawn. Each particle takes the material's own density
+    /// when the region states no mass (`SpawnRegion::declared_mass`), then
+    /// its reference volume and state (`seed_from_material`).
+    fn seed_initial_body(&mut self) {
+        let Some((spawn, id)) = self.initial_body_pending.take() else {
             return;
         };
-        let Some(mass) = spawn.declared_mass(self.materials.get(id)) else {
-            return;
-        };
-        self.initial_mass_pending = None;
+        let material = self.materials.get(id);
+        let mass = spawn.declared_mass(material);
         for i in 0..self.particles.len() {
             if self.particles.user_tag[i] == 0 && self.particles.material_id[i] == id {
-                self.particles.mass[i] = mass;
-                if self.particles.volume[i] > 0.0 {
-                    self.particles.density[i] = self.particles.mass[i] / self.particles.volume[i];
+                let mut p = self.particles.get(i);
+                if let Some(mass) = mass {
+                    p.mass = mass;
+                    if p.volume > 0.0 {
+                        p.density = mass / p.volume;
+                    }
                 }
+                seed_from_material(material, &mut p);
+                self.particles.set(i, p);
             }
         }
     }

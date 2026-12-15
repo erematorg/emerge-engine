@@ -92,11 +92,9 @@ pub struct Simulation {
     /// be accumulated before it can be added to an `f32` temperature.
     /// Empty and untouched in every scene where nothing rubs.
     friction_heat_debt: Vec<f32>,
-    /// The initial body's lattice spacing and material when it was spawned
-    /// without a stated mass: its particles take their material's own
-    /// density once that material is set (`apply_declared_density`), as
-    /// `add_body` gives a later body at spawn.
-    initial_mass_pending: Option<(config::SpawnRegion, u32)>,
+    /// The initial body's region and material, until that material is set
+    /// (`seed_initial_body`): `add_body` seeds a later body at spawn.
+    initial_body_pending: Option<(config::SpawnRegion, u32)>,
     boundaries: Vec<Box<dyn BoundaryCondition>>,
     /// True while `boundaries` still holds only the default `SlipBoundary`
     /// inserted at construction (see `empty`/`new`). The first

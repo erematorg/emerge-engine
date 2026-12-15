@@ -3,6 +3,7 @@ use std::sync::Arc;
 use crate::materials::registry::MaterialRegistry;
 use crate::particle::Particle;
 use crate::solver::config::SimConfig;
+use crate::solver::density::seed_from_material;
 
 mod accessors;
 mod device_lost;
@@ -326,12 +327,12 @@ impl GpuSimulation {
 
         let material_params = registry.all_params();
 
-        // Run init_particle before uploading. Mirrors Simulation::spawn_region().
-        // Materials that seed plastic state (Snow: Jp=1, Sand: q=neutral) start wrong
-        // without this.
+        // Seed every particle before uploading, as `Simulation` does at spawn:
+        // reference volume from the declared density, then `init_particle`
+        // (Snow: Jp=1, Sand: q=neutral).
         let mut initialized = particles;
         for p in &mut initialized {
-            registry.get(p.material_id).init_particle(p);
+            seed_from_material(registry.get(p.material_id), p);
         }
         let particle_count = initialized.len();
 

@@ -22,7 +22,7 @@ extern crate emerge_engine as emerge;
 
 use emerge::{
     BinghamFluidMaterial, BinghamProps, FromSI, MaterialModel, NeoHookeanMaterial, SimConfig,
-    Simulation, SlipBoundary, SpawnRegion,
+    Simulation, SlipBoundary, SpawnRegion, materials::physical_props::Elastic,
 };
 use glam::{IVec2, Vec2};
 
@@ -160,6 +160,43 @@ fn a_fluid_body_is_the_same_whichever_path_adds_it() {
         (a_hi - b_hi).abs() < 1.0e-6 && (a_lo - b_lo).abs() < 1.0e-6,
         "a fluid body's initial volume must span the same range whichever path added it: Simulation::new gave {a_lo} to {a_hi}, add_body {b_lo} to {b_hi}"
     );
+}
+
+/// A material that states its density fixes the volume, `V0 = m / rho0`,
+/// whichever way the body and the material meet: no particle's volume is
+/// read low or high at a free surface.
+#[test]
+fn a_declared_density_fixes_the_initial_volume_on_every_path() {
+    let config = config();
+    let props = Elastic {
+        e_pa: YOUNG_PA,
+        nu: POISSON,
+        rho_kg_m3: RHO_KG_M3,
+    };
+    let material = || Box::new(NeoHookeanMaterial::from_physical(&props, &config));
+    let spawn = |x: f32| {
+        SpawnRegion {
+            spacing: SPACING,
+            box_size: COLUMN,
+            box_center: Vec2::new(x, 3.0 + COLUMN.y as f32 * 0.5),
+            material_id: 0,
+            initial_velocity_scale: 0.0,
+            ..SpawnRegion::for_sim(&config)
+        }
+        .mass_from(&props, &config)
+    };
+    let mut by_default = Simulation::new(config, spawn(14.0)).with_default_material(material());
+    let _ = by_default.add_body(spawn(34.0));
+    let by_id = Simulation::new(config, spawn(14.0)).with_material(0, material());
+    for sim in [&by_default, &by_id] {
+        for &volume in &sim.particles().initial_volume {
+            assert!(
+                (volume - SPACING * SPACING).abs() < 1.0e-6,
+                "volume {volume} against the lattice share {}",
+                SPACING * SPACING
+            );
+        }
+    }
 }
 
 /// And the volume they agree on has to be the real one. A column at rest
