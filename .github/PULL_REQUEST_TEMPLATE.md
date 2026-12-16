@@ -21,8 +21,8 @@
 
 <!-- Commands you ran and what they showed. -->
 
-- [ ] `cargo test` passes
-- [ ] `cargo clippy -- -D warnings` is clean, no `#[allow(...)]` added
+- [ ] `cargo test --all-features -j 2` passes
+- [ ] `cargo clippy --all-targets --all-features -- -D warnings` is clean, no `#[allow(...)]` added
 - [ ] `cargo fmt --check` is clean
 - [ ] New behaviour has a test that fails without the change
 
@@ -42,7 +42,7 @@
 
 ## For a new material
 
-- [ ] The steps in [CONTRIBUTING.md, "Adding a material model"](../CONTRIBUTING.md#adding-a-material-model) are done
+- [ ] The steps in ["Adding a material model"](../src/matter/materials/README.md#adding-a-material-model) are done
 
 ## Notes for the reviewer
 
