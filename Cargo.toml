@@ -24,7 +24,7 @@ rayon = "1"
 # used pure-Rust crate (Bluestein/mixed-radix internally), not a hand-rolled
 # arbitrary-N FFT written under time pressure -- see `grid::dct`'s own doc.
 rustfft = "6"
-wgpu = { version = "27", optional = true, features = ["static-dxc"] }
+wgpu = { version = "31", optional = true, features = ["static-dxc"] }
 
 [features]
 default = []
