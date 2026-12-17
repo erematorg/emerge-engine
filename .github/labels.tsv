@@ -1,42 +1,45 @@
 name	colour	description
-kind/bug	d73a4a	Wrong result, panic or NaN
-kind/physics-gap	b60205	A physical phenomenon is missing or wrong, with a source
-kind/feature	a2eeef	New capability
-kind/performance	fbca04	Speed or memory
-kind/docs	0075ca	Documentation fix or addition
-kind/cleanup	cfd3d7	Hard to read or change, no behaviour change
-kind/tracking	c5def5	Collects other issues on one goal
-area/matter	c6a751	Constitutive laws, particle state
-area/forces	c6a751	Body forces, walls, contact laws
-area/energy	c6a751	Heat, radiation, light, sound
-area/spacetime	c6a751	Grid, transfers, time stepping, solver paths
-area/infra	c6a751	GPU, render, diagnostics, build, CI, runtime
-solver/total-lagrangian	5319e7	The implicit conserving step
-solver/explicit-mpm	5319e7	The explicit MPM step
-impact/conservation	ff7b00	Energy, momentum, angular momentum or mass not conserved
-impact/nan-or-crash	ff7b00	NaN cascade, panic, hang
-impact/regression	ff7b00	Used to work, no longer does
-status/needs-triage	d876e3	New, not yet labelled (applied by the issue forms)
-status/needs-repro	d876e3	Needs a minimal scene
-status/needs-source	d876e3	Physics change without a source that was read
-status/needs-test	d876e3	Needs a test against a limit case or invariant
-status/confirmed	d876e3	Reproduced by someone other than the reporter
-status/ready	d876e3	Actionable: someone can start
-status/blocked	d876e3	Waiting on something else
-status/waiting-on-author	d876e3	Pull request needs changes from its author
-status/needs-review	d876e3	Pull request ready for a reviewer
-status/adopt-me	d876e3	Pull request abandoned, can be taken over
-status/wontfix	d876e3	Closed on purpose
-difficulty/easy	008672	Small, local, instructions given
-difficulty/medium	008672	Needs the domain README read
-difficulty/hard	008672	Numerical method or new physics
-good first issue	7057ff	Starting point for a new contributor
-help wanted	008672	Maintainer will review a pull request
-priority/critical	f19ea5	Wrong physics in the default path, or broken build
-priority/high	f19ea5	Blocks users
-meta/breaking-change	006b75	Public API or behaviour changes, needs a migration note
-meta/release-note	006b75	Mention in the release notes
-platform/gpu	e4e4e4	Only the GPU path
-platform/windows	e4e4e4	Windows only
-platform/linux	e4e4e4	Linux only
-platform/macos	e4e4e4	macOS only
+area/api	5319E7	Public interface: ergonomics, naming and stability
+area/energy	5319E7	Heat, radiation, diffusion, sound and electromagnetism
+area/forces	5319E7	Forces from outside, walls and contact between bodies
+area/information	5319E7	Controllers, sensing and information measures
+area/matter	5319E7	Materials: how a substance responds to deformation (constitutive laws, particle state)
+area/runtime	5319E7	Timing and fixed-step control (no physical law)
+area/spacetime	5319E7	How the laws are discretized and solved: grids, time stepping, transfers, constraints
+area/systems	5319E7	GPU compute, rendering, diagnostics and other infrastructure (no physical laws)
+difficulty/easy	FBCA04	Hours of work, low risk: a known fix or a check
+difficulty/hard	FBCA04	Research or a large build: the cause is unknown or new machinery is needed
+difficulty/medium	FBCA04	Days of work: the mechanism is clear but must still be measured or sourced
+duplicate	CFD3D7	This issue or pull request already exists
+good first issue	7057ff	Good for newcomers
+help wanted	008672	Extra attention is needed
+impact/critical	B60205	Changes the result qualitatively: the model gives a wrong picture
+impact/major	D93F0B	Large, measured effect on results
+impact/minor	C2E0C6	Small effect, measured or bounded
+impact/moderate	FBCA04	Noticeable effect on results in some cases
+invalid	E4E669	This does not seem right or is not about this project
+kind/bug	1D76DB	The software crashes or misbehaves in a way not explained by the model's stated limits
+kind/ci	1D76DB	Continuous integration, workflows and release automation
+kind/dependencies	1D76DB	A dependency or toolchain update
+kind/docs	1D76DB	Documentation is missing, unclear or wrong
+kind/feature	1D76DB	A new capability, or an improvement to an existing one
+kind/known-limit	1D76DB	A documented limit of the model: an assumption, a simplification or something not modelled yet
+kind/performance	1D76DB	Speed, memory use or scaling
+kind/question	1D76DB	A question about how something works or why
+kind/refactor	1D76DB	Restructure code without changing results: printed numbers stay the same
+kind/validation	1D76DB	The model disagrees with a real-world measurement or experiment
+kind/verification	1D76DB	The code does not solve its own equations correctly (compare with an exact solution or a known law)
+solver/explicit	0E8A9F	Explicit MLS-MPM path: deprecated, maintenance only
+solver/gpu	0E8A9F	wgpu compute path
+solver/mac	0E8A9F	Staggered (MAC) grid path, experimental
+solver/precise	0E8A9F	Total Lagrangian conserving implicit path: the target
+solver/rod	0E8A9F	Discrete elastic rod solver
+status/blocked	0E8A16	Waiting on something external: a paper, data or a measurement
+status/in-progress	0E8A16	Someone is working on it
+status/needs-info	0E8A16	Waiting for more information from the reporter
+status/needs-triage	0E8A16	New: not read and classified yet
+status/parked	0E8A16	Not planned for now: superseded code, out of scope, or beyond current hardware
+status/ready	0E8A16	Understood and can be worked on now
+topic/conservation	D876E3	Cuts across domains: energy, momentum or mass bookkeeping
+topic/units	D876E3	Cuts across domains: SI units, constants and where a number comes from
+wontfix	FFFFFF	This will not be worked on

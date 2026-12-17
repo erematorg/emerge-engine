@@ -1,13 +1,13 @@
 name: Physics gap
 description: A physical behaviour that emerge gets wrong or lacks, with a published source
 title: "[physics]: "
-labels: ["kind/physics-gap", "status/needs-triage"]
+labels: ["kind/validation", "status/needs-triage"]
 body:
   - type: markdown
     attributes:
       value: |
         emerge adds a law only from a source that was read in full.
-        A request with no source is labelled `status/needs-source` until one is given.
+        A request with no source is labelled `status/needs-info` until one is given.
   - type: textarea
     id: phenomenon
     attributes:
