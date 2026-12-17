@@ -1,22 +1,12 @@
 name	colour	description
-area/api	5319E7	Public interface: ergonomics, naming and stability
 area/energy	5319E7	Heat, radiation, diffusion, sound and electromagnetism
 area/forces	5319E7	Forces from outside, walls and contact between bodies
-area/information	5319E7	Controllers, sensing and information measures
 area/matter	5319E7	Materials: how a substance responds to deformation (constitutive laws, particle state)
-area/runtime	5319E7	Timing and fixed-step control (no physical law)
 area/spacetime	5319E7	How the laws are discretized and solved: grids, time stepping, transfers, constraints
-area/systems	5319E7	GPU compute, rendering, diagnostics and other infrastructure (no physical laws)
-difficulty/easy	FBCA04	Hours of work, low risk: a known fix or a check
-difficulty/hard	FBCA04	Research or a large build: the cause is unknown or new machinery is needed
-difficulty/medium	FBCA04	Days of work: the mechanism is clear but must still be measured or sourced
+area/systems	5319E7	GPU, rendering, diagnostics, control, runtime and the public API (no physical laws)
 duplicate	CFD3D7	This issue or pull request already exists
 good first issue	7057ff	Good for newcomers
 help wanted	008672	Extra attention is needed
-impact/critical	B60205	Changes the result qualitatively: the model gives a wrong picture
-impact/major	D93F0B	Large, measured effect on results
-impact/minor	C2E0C6	Small effect, measured or bounded
-impact/moderate	FBCA04	Noticeable effect on results in some cases
 invalid	E4E669	This does not seem right or is not about this project
 kind/bug	1D76DB	The software crashes or misbehaves in a way not explained by the model's stated limits
 kind/ci	1D76DB	Continuous integration, workflows and release automation
@@ -26,20 +16,11 @@ kind/feature	1D76DB	A new capability, or an improvement to an existing one
 kind/known-limit	1D76DB	A documented limit of the model: an assumption, a simplification or something not modelled yet
 kind/performance	1D76DB	Speed, memory use or scaling
 kind/question	1D76DB	A question about how something works or why
-kind/refactor	1D76DB	Restructure code without changing results: printed numbers stay the same
 kind/validation	1D76DB	The model disagrees with a real-world measurement or experiment
 kind/verification	1D76DB	The code does not solve its own equations correctly (compare with an exact solution or a known law)
 solver/explicit	0E8A9F	Explicit MLS-MPM path: deprecated, maintenance only
-solver/gpu	0E8A9F	wgpu compute path
-solver/mac	0E8A9F	Staggered (MAC) grid path, experimental
 solver/precise	0E8A9F	Total Lagrangian conserving implicit path: the target
-solver/rod	0E8A9F	Discrete elastic rod solver
 status/blocked	0E8A16	Waiting on something external: a paper, data or a measurement
-status/in-progress	0E8A16	Someone is working on it
 status/needs-info	0E8A16	Waiting for more information from the reporter
 status/needs-triage	0E8A16	New: not read and classified yet
-status/parked	0E8A16	Not planned for now: superseded code, out of scope, or beyond current hardware
-status/ready	0E8A16	Understood and can be worked on now
-topic/conservation	D876E3	Cuts across domains: energy, momentum or mass bookkeeping
-topic/units	D876E3	Cuts across domains: SI units, constants and where a number comes from
 wontfix	FFFFFF	This will not be worked on

@@ -6,9 +6,13 @@ updates:
       interval: monthly
     commit-message:
       prefix: ci
+    labels:
+      - kind/dependencies
   - package-ecosystem: cargo
     directory: /
     schedule:
       interval: monthly
     commit-message:
       prefix: chore
+    labels:
+      - kind/dependencies
