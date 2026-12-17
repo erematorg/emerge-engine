@@ -1,4 +1,7 @@
 version: 2
+# Rust dependency requirements are changed by hand: a bump decides what the
+# library supports. Known vulnerabilities come through GitHub's security
+# updates, which this file does not control.
 updates:
   - package-ecosystem: github-actions
     directory: /
@@ -8,11 +11,7 @@ updates:
       prefix: ci
     labels:
       - kind/dependencies
-  - package-ecosystem: cargo
-    directory: /
-    schedule:
-      interval: monthly
-    commit-message:
-      prefix: chore
-    labels:
-      - kind/dependencies
+    groups:
+      actions:
+        patterns:
+          - "*"
