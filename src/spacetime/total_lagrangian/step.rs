@@ -490,6 +490,32 @@ fn lazy_responses() -> bool {
     true
 }
 
+/// Whether a first contact pass whose every condition the last step ended
+/// holding (`step`) asks for the responses too: on. Formed only when read
+/// (`lazy_responses`), so a first pass that settles, or whose set moves,
+/// forms none; one that holds its set unsettled takes the multipliers'
+/// Newton step at once instead of an Uzawa update first. The passes stop
+/// on the same conditions' residuals either way, only their path changes.
+/// The step is local (Hueber, Stadler and Wohlmuth 2008, Theorem 4.1:
+/// locally superlinear for exact linear solves, ours stop at a tolerance;
+/// their nested start, Tables 5.1 and 6.1, finds the sets sooner): only such
+/// a pass starts every multiplier near its solution, from the last step's
+/// (the warm start); a condition started from zero is not (measured: a
+/// static settle, its multipliers from zero, failed to converge with the
+/// step taken at its first pass). A step whose solve fails falls back to
+/// Uzawa's update as at any pass. In test builds
+/// `EMERGE_PROBE_NO_FIRST_RESPONSES` asks from the second pass only, as
+/// before, for comparison.
+#[cfg(all(test, feature = "experimental"))]
+fn first_pass_responses() -> bool {
+    lazy_responses() && std::env::var_os("EMERGE_PROBE_NO_FIRST_RESPONSES").is_none()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn first_pass_responses() -> bool {
+    lazy_responses()
+}
+
 #[cfg(all(test, feature = "experimental"))]
 fn persistent_hold() -> bool {
     std::env::var_os("EMERGE_PROBE_CONTACT_RULES_OFF").is_none()
@@ -1042,7 +1068,9 @@ pub(crate) fn contact_step(
         body: body.as_deref(),
         friction,
         enclosures: &[],
-        responses: false,
+        responses: first_pass_responses()
+            && !contacts.is_empty()
+            && contacts.iter().all(|c| last_held.contains(&c.key)),
         bounded_friction: false,
         statics,
         gauge,
