@@ -140,6 +140,13 @@ impl Band {
 /// Adaptation, declared: an exactly zero pivot stops the factorisation
 /// (`factor` returns false), where `DGBTF2` records it and goes on; the
 /// caller then keeps its other preconditioner.
+///
+/// The solve skips each column's stored entries that the factor left
+/// exactly zero beyond its last nonzero one (`lower`, `upper`): the
+/// interchanges' fill rows are zero where no interchange reached them, so a
+/// column without one uses `width` superdiagonals instead of `2 width`. A
+/// skipped term is `b_i - l * 0`, which leaves `b_i` as it is (all but a
+/// negative zero `b_i`, which the state hash would show).
 #[derive(Clone)]
 pub(crate) struct BandLu {
     pub(crate) n: usize,
@@ -150,6 +157,12 @@ pub(crate) struct BandLu {
     pivots: Vec<usize>,
     /// The band's position of each unknown.
     order: Vec<usize>,
+    /// Per column, how many multipliers below the diagonal reach a nonzero
+    /// one (the rest are exactly zero), set by `factor`.
+    lower: Vec<usize>,
+    /// Per column, how many superdiagonals of `U` reach a nonzero entry
+    /// (the ones above are exactly zero), set by `factor`.
+    upper: Vec<usize>,
 }
 
 impl BandLu {
@@ -161,6 +174,8 @@ impl BandLu {
             data: vec![0.0; n * (3 * width + 1)],
             pivots: (0..n).collect(),
             order,
+            lower: vec![width; n],
+            upper: vec![2 * width; n],
         }
     }
 
@@ -230,6 +245,17 @@ impl BandLu {
                 }
             }
         }
+        let (kv, rows) = (2 * kl, 3 * kl + 1);
+        for j in 0..n {
+            let column = &self.data[j * rows..(j + 1) * rows];
+            let below = &column[kv + 1..kv + 1 + kl.min(n - 1 - j)];
+            self.lower[j] = below.iter().rposition(|&e| e != 0.0).map_or(0, |t| t + 1);
+            let above = &column[kv - kv.min(j)..kv];
+            self.upper[j] = above
+                .iter()
+                .position(|&e| e != 0.0)
+                .map_or(0, |t| above.len() - t);
+        }
         true
     }
 
@@ -242,7 +268,7 @@ impl BandLu {
         }
         let rows = 3 * self.width + 1;
         for j in 0..n.saturating_sub(1) {
-            let lm = kl.min(n - 1 - j);
+            let lm = kl.min(n - 1 - j).min(self.lower[j]);
             b.swap(j, self.pivots[j]);
             let top = b[j];
             // The column's multipliers `L(j + t, j)`, contiguous from slot
@@ -264,7 +290,7 @@ impl BandLu {
             // Each `X(I)` takes one product per column: the order over `I`
             // changes no sum, so slices zipped (no bounds checks) give the
             // same numbers as `DTBSV`'s descending loop.
-            let lo = j.saturating_sub(kv);
+            let lo = j.saturating_sub(kv.min(self.upper[j]));
             for (value, &u) in b[lo..j].iter_mut().zip(&column[kv + lo - j..kv]) {
                 *value -= temp * u;
             }
