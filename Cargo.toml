@@ -14,7 +14,7 @@ keywords = ["physics", "mpm", "simulation", "game", "continuum"]
 categories = ["game-engines", "simulation", "science"]
 
 [dependencies]
-glam = { version = "0.30", features = ["bytemuck"] }
+glam = { version = "0.34", features = ["bytemuck"] }
 bytemuck = { version = "1", features = ["derive"] }
 rayon = "1"
 # Arbitrary-length real FFT for `grid::dct`'s DCT-II/III -- the fluid
