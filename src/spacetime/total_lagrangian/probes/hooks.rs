@@ -1473,6 +1473,22 @@ pub(super) fn add_responses_read(count: usize) {
     RESPONSE_USE.lock().expect("response use lock").1 += count as u64;
 }
 
+/// The solves run again to form the responses a pass reads (`step`): how
+/// many, their Newton iterations, and how many ended away from the pass's
+/// solution, since the last take.
+static RESPONSE_RESOLVES: std::sync::Mutex<[u64; 3]> = std::sync::Mutex::new([0; 3]);
+
+pub(super) fn add_response_resolve(newton: u32, moved: bool) {
+    let mut sums = RESPONSE_RESOLVES.lock().expect("response resolves lock");
+    sums[0] += 1;
+    sums[1] += u64::from(newton);
+    sums[2] += u64::from(moved);
+}
+
+pub(crate) fn take_response_resolves() -> [u64; 3] {
+    std::mem::take(&mut *RESPONSE_RESOLVES.lock().expect("response resolves lock"))
+}
+
 pub(crate) fn take_response_use() -> (u64, u64) {
     std::mem::take(&mut *RESPONSE_USE.lock().expect("response use lock"))
 }
