@@ -46,7 +46,7 @@ research-diagnostics = []
 
 [dev-dependencies]
 pollster = "0.3"
-criterion = "0.5"
+criterion = "0.8"
 winit = "0.30"
 egui = "0.33.3"
 egui-winit = "0.33.3"
