@@ -131,10 +131,10 @@ pub(crate) struct Grid {
     /// not change while the masses do not. Shared by the grid's clones (the
     /// controller's tries), which are the same grid.
     pub(crate) mass_matrix: std::sync::Arc<std::sync::Mutex<Option<std::sync::Arc<MassMatrix>>>>,
-    /// The band's empty form, the point count and the body-body couplings'
-    /// unknowns it was built for (`Grid::empty_band`), shared by the grid's
-    /// clones.
-    pub(crate) band_template: std::sync::Arc<std::sync::Mutex<Option<BandTemplate>>>,
+    /// The band's empty forms, each with the point count and the body-body
+    /// couplings' unknowns it was built for (`Grid::empty_band`), the most
+    /// recent first, shared by the grid's clones.
+    pub(crate) band_template: std::sync::Arc<std::sync::Mutex<BandTemplates>>,
     /// Each point's reach per component, merged by unknown (`Grid::relump`
     /// builds it; `visit` reads it): the expanded reach repeats an unknown
     /// once per degenerate face folded into it (62.6 entries against 21.4
@@ -165,6 +165,18 @@ pub(crate) type Reach = Box<[(usize, f64, DVec2)]>;
 /// The band's empty form with the point count and the body-body couplings'
 /// unknowns it was built for (`Grid::empty_band`).
 pub(crate) type BandTemplate = (usize, Vec<Vec<usize>>, Band);
+
+/// What the band's empty forms are built from and kept as, with the grid
+/// (`Grid::empty_band`).
+#[derive(Default)]
+pub(crate) struct BandTemplates {
+    /// The forms, the most recent first.
+    forms: Vec<BandTemplate>,
+    /// For a point count, the unknowns adjacent through the points'
+    /// supports, each list sorted: the part of every form's graph the
+    /// couplings do not change (`build_empty_band`).
+    adjacency: Option<(usize, Vec<Vec<usize>>)>,
+}
 
 /// The consistent mass in compressed rows, `M_c[k][m] = sum_p m_p N_k(X_p)
 /// N_m(X_p)` over each lattice (the two components do not couple), and the
@@ -905,20 +917,55 @@ impl Grid {
     /// together): its ordering depends on the grid and on which bodies are
     /// coupled, so it is built when either changes and kept with the grid,
     /// shared by its clones (`band_template`); each build starts from a copy.
+    /// One form is kept per Jacobian factor `Factors` keeps: the controller's
+    /// tries and their held sets alternate between couplings within a step
+    /// (measured: with one form kept, a landing rebuilt the ordering at each
+    /// of its 323 exact factors, 1.36 s of a 10.3 s frame).
     pub(crate) fn empty_band(&self, particles: usize, links: &[Vec<usize>]) -> Band {
         let mut kept = self.band_template.lock().expect("band template lock");
-        if let Some((count, built_for, band)) = kept.as_ref()
-            && *count == particles
-            && built_for.as_slice() == links
+        let forms = &mut kept.forms;
+        if let Some(found) = forms
+            .iter()
+            .position(|(count, built_for, _)| *count == particles && built_for.as_slice() == links)
         {
-            return band.clone();
+            let entry = forms.remove(found);
+            let band = entry.2.clone();
+            forms.insert(0, entry);
+            return band;
         }
-        let band = self.build_empty_band(particles, links);
-        *kept = Some((particles, links.to_vec(), band.clone()));
+        if kept
+            .adjacency
+            .as_ref()
+            .is_none_or(|(count, _)| *count != particles)
+        {
+            kept.adjacency = Some((particles, self.point_adjacency(particles)));
+        }
+        let (_, adjacency) = kept.adjacency.as_ref().expect("formed above");
+        let band = self.build_empty_band(adjacency, links);
+        kept.forms
+            .insert(0, (particles, links.to_vec(), band.clone()));
+        kept.forms.truncate(super::solve::JACOBIAN_FACTORS);
         band
     }
 
-    fn build_empty_band(&self, particles: usize, links: &[Vec<usize>]) -> Band {
+    /// The unknowns adjacent through the first `particles` points' supports
+    /// (one point's support reaches both), each list sorted.
+    fn point_adjacency(&self, particles: usize) -> Vec<Vec<usize>> {
+        let mut adjacent: Vec<Vec<usize>> = vec![Vec::new(); self.len];
+        for p in 0..particles {
+            let list = self.merged_reach(p);
+            for &(k, ..) in &list {
+                adjacent[k].extend(list.iter().map(|e| e.0).filter(|&m| m != k));
+            }
+        }
+        for list in adjacent.iter_mut() {
+            list.sort_unstable();
+            list.dedup();
+        }
+        adjacent
+    }
+
+    fn build_empty_band(&self, points: &[Vec<usize>], links: &[Vec<usize>]) -> Band {
         let n = self.len;
         // Position of each unknown, in half cells, for the ordering.
         let mut key = vec![(0i64, 0i64); n];
@@ -933,33 +980,19 @@ impl Grid {
                 }
             }
         }
-        // Each particle's unknowns with their weights and gradients.
-        let reach = |p: usize| self.merged_reach(p);
         // The union graph: two unknowns are adjacent when one point's support
-        // reaches both, or when one held body-body coupling reaches both
-        // (`links`). Bodies that share no unknown and no coupling share no
-        // entry of the system: they fall in separate components, each
-        // numbered as a block of its own, as before.
-        let mut adjacent: Vec<Vec<usize>> = vec![Vec::new(); n];
-        let join = |group: &[usize], adjacent: &mut Vec<Vec<usize>>| {
-            for &k in group {
-                for &m in group {
-                    if k != m {
-                        adjacent[k].push(m);
-                    }
-                }
-            }
-        };
-        for p in 0..particles {
-            let list: Vec<usize> = reach(p).iter().map(|entry| entry.0).collect();
-            join(&list, &mut adjacent);
-        }
+        // reaches both (`points`, `point_adjacency`), or when one held
+        // body-body coupling reaches both (`links`). Bodies that share no
+        // unknown and no coupling share no entry of the system: they fall in
+        // separate components, each numbered as a block of its own, as
+        // before.
+        let mut adjacent = points.to_vec();
         for group in links {
-            join(group, &mut adjacent);
-        }
-        for list in adjacent.iter_mut() {
-            list.sort_unstable();
-            list.dedup();
+            for &k in group {
+                adjacent[k].extend(group.iter().copied().filter(|&m| m != k));
+                adjacent[k].sort_unstable();
+                adjacent[k].dedup();
+            }
         }
         // Each component in reverse Cuthill-McKee order: level sets from a
         // start node, each node's unvisited neighbours taken from lowest to
@@ -1070,20 +1103,12 @@ impl Grid {
         for (position, &k) in sequence.iter().enumerate() {
             order[k] = position;
         }
+        // The widest pair one point's support or one coupling reaches: the
+        // graph's edges.
         let mut width = 0;
-        for p in 0..particles {
-            let list = reach(p);
-            for &(k, ..) in &list {
-                for &(m, ..) in &list {
-                    width = width.max(order[k].abs_diff(order[m]));
-                }
-            }
-        }
-        for group in links {
-            for &k in group {
-                for &m in group {
-                    width = width.max(order[k].abs_diff(order[m]));
-                }
+        for (k, list) in adjacent.iter().enumerate() {
+            for &m in list {
+                width = width.max(order[k].abs_diff(order[m]));
             }
         }
         #[cfg(all(test, feature = "experimental"))]

@@ -646,27 +646,41 @@ fn probe_segment_exact_jacobian() {
 #[ignore = "benchmark probe: block landing on a soil body; run with --ignored --nocapture"]
 fn probe_block_on_soil() {
     let record = crate::materials::relaxation::ViscoelasticRecord::plasticine_crandall_1970_fresh();
-    let mut config = SimConfig::earth(48, 0.01, FRAME_S as f32);
+    // `EMERGE_PROBE_SOIL_CELL_CM=c` (1 or 2): the same scene in metres on
+    // cells of `c` cm, every size below divided by `c` (default 1 cm).
+    let coarse: i32 = std::env::var("EMERGE_PROBE_SOIL_CELL_CM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1);
+    assert!(
+        coarse == 1 || coarse == 2,
+        "EMERGE_PROBE_SOIL_CELL_CM is 1 or 2"
+    );
+    let cell = 0.01 * coarse as f32;
+    println!("knobs: block_on_soil, cell {cell} m, tolerance 1e-2");
+    let mut config = SimConfig::earth((48 / coarse) as usize, cell, FRAME_S as f32);
     config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
     let mut sim = Simulation::empty(config);
     let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
     material.relaxation = Some(record.spectrum);
     let id = sim.register_material(Box::new(material)).0;
     let floor = config.boundary_thickness as f32;
-    // The soil: 40 cells by 6, on the floor.
+    let c = coarse as f32;
+    // The soil: 40 cm by 6, on the floor.
     let _soil = sim.add_body(
         SpawnRegion::for_sim(&config)
-            .box_of(IVec2::new(40, 6))
-            .at(Vec2::new(24.0, floor + 3.0))
+            .box_of(IVec2::new(40 / coarse, 6 / coarse))
+            .at(Vec2::new(24.0 / c, floor + 3.0 / c))
             .spacing(0.5)
             .material(id)
             .mass_from(&record.relaxed, &config),
     );
-    // The block: 6 cells by 4, its bottom 2 cells above the soil.
+    let soil_count = sim.particles().x.len();
+    // The block: 6 cm by 4, its bottom 2 cm above the soil.
     let _block = sim.add_body(
         SpawnRegion::for_sim(&config)
-            .box_of(IVec2::new(6, 4))
-            .at(Vec2::new(24.0, floor + 6.0 + 2.0 + 2.0))
+            .box_of(IVec2::new(6 / coarse, 4 / coarse))
+            .at(Vec2::new(24.0 / c, floor + (6.0 + 2.0 + 2.0) / c))
             .spacing(0.5)
             .material(id)
             .mass_from(&record.relaxed, &config),
@@ -693,6 +707,21 @@ fn probe_block_on_soil() {
             f.balance,
             allowed
         );
+        // `EMERGE_PROBE_SOIL_TIMING`: the frame's work by part (seconds,
+        // summed over threads where parts run in parallel).
+        if std::env::var_os("EMERGE_PROBE_SOIL_TIMING").is_some() {
+            println!(
+                "soil frame {frame} gmres {} passes {} {:?}",
+                f.gmres, f.passes, f.timing
+            );
+            // The Jacobian products' own parts (`hooks::PARTS`): products,
+            // vector setup, mass, internal force, masking (s), linearisations.
+            let parts = hooks::take_parts();
+            println!(
+                "soil frame {frame} products {} setup {:.4} mass {:.4} internal {:.4} masking {:.4} linearisations {}",
+                parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+            );
+        }
     }
     println!("soil total: {total:.2} s over {} frames", frames());
     println!(
@@ -715,5 +744,13 @@ fn probe_block_on_soil() {
     println!(
         "bits: soil heat {:?} balance {:?} state {hash:016x}",
         f.heat, f.balance
+    );
+    // The rest in metres, comparable across cell sizes: the block's centre
+    // above the soil's centre (5 cm unloaded: half of each body's height).
+    let (soil, block) = p.x.split_at(soil_count);
+    let mean_y = |xs: &[Vec2]| xs.iter().map(|x| f64::from(x.y)).sum::<f64>() / xs.len() as f64;
+    println!(
+        "soil rest: block centre above soil centre {:.6e} m",
+        (mean_y(block) - mean_y(soil)) * f64::from(cell)
     );
 }

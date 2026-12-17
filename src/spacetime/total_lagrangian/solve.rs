@@ -585,7 +585,7 @@ impl Factors {
 /// solve with (none held at the first pass, then the contacts held). With
 /// three, a block at rest evicted and rebuilt two factors a frame
 /// (measured, `hard_frame::probe_rest_factorizations`).
-const JACOBIAN_FACTORS: usize = 2 * KLAPPROTH_SUBSTEPS.len();
+pub(super) const JACOBIAN_FACTORS: usize = 2 * KLAPPROTH_SUBSTEPS.len();
 
 /// The step of a central difference of the forces along a direction of
 /// largest entry `size`, from displacements of largest entry `base`, on a
@@ -3084,8 +3084,8 @@ pub(crate) fn solve(
             }
         };
         let base = push_with(&u, Some(&held), None);
-        // Each response's right-hand side and start, in the contacts' order.
-        let mut tasks = Vec::new();
+        // Each response's direction and start, in the contacts' order.
+        let mut wanted = Vec::new();
         for (i, branch) in held.iter().enumerate() {
             if !branch.pressed {
                 continue;
@@ -3095,10 +3095,6 @@ pub(crate) fn solve(
                 if tangential && !sticking {
                     continue;
                 }
-                let mut b = push_with(&u, Some(&held), Some((i, tangential, 1.0)));
-                for ((value, &before), &on) in b.iter_mut().zip(&base).zip(&grid.active) {
-                    *value = if on { *value - before } else { 0.0 };
-                }
                 let key = contacts[i].key;
                 let last = factors
                     .responses
@@ -3107,9 +3103,26 @@ pub(crate) fn solve(
                     .map(|(_, _, du)| du.as_slice());
                 #[cfg(all(test, feature = "experimental"))]
                 let last = last.filter(|_| !hooks::cold_responses());
-                tasks.push((i, tangential, key, b, last));
+                wanted.push((i, tangential, key, last));
             }
         }
+        // Their right-hand sides, independent pushes: computed in parallel,
+        // each the same computation as alone, gathered in the same order.
+        let sides: Vec<Vec<f64>> = wanted
+            .par_iter()
+            .map(|&(i, tangential, _, _)| {
+                let mut b = push_with(&u, Some(&held), Some((i, tangential, 1.0)));
+                for ((value, &before), &on) in b.iter_mut().zip(&base).zip(&grid.active) {
+                    *value = if on { *value - before } else { 0.0 };
+                }
+                b
+            })
+            .collect();
+        let tasks: Vec<_> = wanted
+            .into_iter()
+            .zip(sides)
+            .map(|((i, tangential, key, last), b)| (i, tangential, key, b, last))
+            .collect();
         // The responses are independent linear solves: solved in parallel,
         // each the same computation as alone, and gathered in the same
         // order, so they are bitwise the serial ones.
