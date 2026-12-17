@@ -49,7 +49,7 @@ pollster = "0.3"
 criterion = "0.5"
 winit = "0.30"
 egui = "0.33.3"
-egui-winit = "0.33.3"
+egui-winit = "0.38.0"
 egui-wgpu = "0.33.3"
 
 [[bench]]
