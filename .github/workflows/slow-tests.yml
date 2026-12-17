@@ -51,7 +51,7 @@ jobs:
               diag_wet_sand_push_combined_never_tested_before
               no_compression_tendon_hangs_taut_survives_pull_and_extreme_impulse
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
