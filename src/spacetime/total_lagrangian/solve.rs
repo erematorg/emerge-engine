@@ -585,7 +585,7 @@ impl Factors {
 /// solve with (none held at the first pass, then the contacts held). With
 /// three, a block at rest evicted and rebuilt two factors a frame
 /// (measured, `hard_frame::probe_rest_factorizations`).
-const JACOBIAN_FACTORS: usize = 2 * KLAPPROTH_SUBSTEPS.len();
+pub(super) const JACOBIAN_FACTORS: usize = 2 * KLAPPROTH_SUBSTEPS.len();
 
 /// The step of a central difference of the forces along a direction of
 /// largest entry `size`, from displacements of largest entry `base`, on a

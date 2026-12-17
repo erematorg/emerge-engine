@@ -714,6 +714,13 @@ fn probe_block_on_soil() {
                 "soil frame {frame} gmres {} passes {} {:?}",
                 f.gmres, f.passes, f.timing
             );
+            // The Jacobian products' own parts (`hooks::PARTS`): products,
+            // vector setup, mass, internal force, masking (s), linearisations.
+            let parts = hooks::take_parts();
+            println!(
+                "soil frame {frame} products {} setup {:.4} mass {:.4} internal {:.4} masking {:.4} linearisations {}",
+                parts[0], parts[1], parts[2], parts[3], parts[4], parts[5]
+            );
         }
     }
     println!("soil total: {total:.2} s over {} frames", frames());
