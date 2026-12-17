@@ -78,6 +78,20 @@ pub(crate) fn preconditioned_cg(
     x
 }
 
+/// Whether GMRES ends a cycle with one more preconditioner solve, `M^-1 V
+/// y` (`gmres_reporting`): off; on in test builds with
+/// `EMERGE_PROBE_GMRES_END_SOLVE`, for comparison.
+#[cfg(all(test, feature = "experimental"))]
+fn end_by_solve() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| std::env::var_os("EMERGE_PROBE_GMRES_END_SOLVE").is_some())
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn end_by_solve() -> bool {
+    false
+}
+
 /// A linear map on the unknowns.
 pub(crate) type Operator<'a> = &'a dyn Fn(&[f64]) -> Vec<f64>;
 
@@ -155,10 +169,13 @@ pub(crate) fn gmres_reporting(
         let mut g = vec![0.0; m + 1];
         g[0] = beta;
         let mut used = 0;
+        // Each preconditioned basis vector `M^-1 v_col`, kept for the end.
+        let mut preconditioned: Vec<Vec<f64>> = Vec::with_capacity(m);
         for col in 0..m {
             iterations += 1;
             let z = precondition(&basis[col]);
             let mut w = apply(&z);
+            preconditioned.push(z);
             for (k, value) in w.iter_mut().enumerate() {
                 if !active[k] {
                     *value = 0.0;
@@ -198,7 +215,14 @@ pub(crate) fn gmres_reporting(
             }
             basis.push(w.iter().map(|e| e / wn).collect());
         }
-        // Back substitution for the coefficients, then x += M^-1 V y.
+        // Back substitution for the coefficients, then `x += Z y` from the
+        // kept `z_c = M^-1 v_c`: Saad, Iterative Methods for Sparse Linear
+        // Systems, 2nd ed., 2003, sec. 9.4.1. His right-preconditioned GMRES
+        // (Alg. 9.5, line 11) forms `x0 + M^-1 V y`, one more preconditioner
+        // solve; FGMRES (Alg. 9.6, line 12) keeps the `z_j` and forms `x0 + Z
+        // y`, equivalent in exact arithmetic when `M` is the same at every
+        // step, as here. The last digits move. In test builds
+        // `EMERGE_PROBE_GMRES_END_SOLVE` forms `M^-1 V y`, for comparison.
         let mut y = vec![0.0; used];
         for row in (0..used).rev() {
             let mut sum = g[row];
@@ -207,14 +231,22 @@ pub(crate) fn gmres_reporting(
             }
             y[row] = sum / hess[row][row];
         }
-        let mut combination = vec![0.0; n];
-        for (c, coef) in y.iter().enumerate() {
-            for k in 0..n {
-                combination[k] += coef * basis[c][k];
+        if end_by_solve() {
+            let mut combination = vec![0.0; n];
+            for (c, coef) in y.iter().enumerate() {
+                for k in 0..n {
+                    combination[k] += coef * basis[c][k];
+                }
             }
-        }
-        for (xk, zk) in x.iter_mut().zip(precondition(&combination)) {
-            *xk += zk;
+            for (xk, zk) in x.iter_mut().zip(precondition(&combination)) {
+                *xk += zk;
+            }
+        } else {
+            for (coef, z) in y.iter().zip(&preconditioned) {
+                for (xk, zk) in x.iter_mut().zip(z) {
+                    *xk += coef * zk;
+                }
+            }
         }
         if g[used].abs() <= tolerance * norm_b {
             return (x, iterations, Some(g[used].abs()));

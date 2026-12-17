@@ -476,6 +476,46 @@ fn wall_gap(c: &Contact, planes: &[Plane], x: &[DVec2]) -> f64 {
         .sum()
 }
 
+/// Whether the contact responses are formed only for a pass that reads
+/// them (`step`, by solving again from the pass's solution): on; in test
+/// builds `EMERGE_PROBE_EAGER_RESPONSES` forms them in every pass's solve
+/// that may need them, as before, for comparison.
+#[cfg(all(test, feature = "experimental"))]
+fn lazy_responses() -> bool {
+    std::env::var_os("EMERGE_PROBE_EAGER_RESPONSES").is_none()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn lazy_responses() -> bool {
+    true
+}
+
+/// Whether a first contact pass whose every condition the last step ended
+/// holding (`step`) asks for the responses too: on. Formed only when read
+/// (`lazy_responses`), so a first pass that settles, or whose set moves,
+/// forms none; one that holds its set unsettled takes the multipliers'
+/// Newton step at once instead of an Uzawa update first. The passes stop
+/// on the same conditions' residuals either way, only their path changes.
+/// The step is local (Hueber, Stadler and Wohlmuth 2008, Theorem 4.1:
+/// locally superlinear for exact linear solves, ours stop at a tolerance;
+/// their nested start, Tables 5.1 and 6.1, finds the sets sooner): only such
+/// a pass starts every multiplier near its solution, from the last step's
+/// (the warm start); a condition started from zero is not (measured: a
+/// static settle, its multipliers from zero, failed to converge with the
+/// step taken at its first pass). A step whose solve fails falls back to
+/// Uzawa's update as at any pass. In test builds
+/// `EMERGE_PROBE_NO_FIRST_RESPONSES` asks from the second pass only, as
+/// before, for comparison.
+#[cfg(all(test, feature = "experimental"))]
+fn first_pass_responses() -> bool {
+    lazy_responses() && std::env::var_os("EMERGE_PROBE_NO_FIRST_RESPONSES").is_none()
+}
+
+#[cfg(not(all(test, feature = "experimental")))]
+fn first_pass_responses() -> bool {
+    lazy_responses()
+}
+
 #[cfg(all(test, feature = "experimental"))]
 fn persistent_hold() -> bool {
     std::env::var_os("EMERGE_PROBE_CONTACT_RULES_OFF").is_none()
@@ -1028,7 +1068,9 @@ pub(crate) fn contact_step(
         body: body.as_deref(),
         friction,
         enclosures: &[],
-        responses: false,
+        responses: first_pass_responses()
+            && !contacts.is_empty()
+            && contacts.iter().all(|c| last_held.contains(&c.key)),
         bounded_friction: false,
         statics,
         gauge,
@@ -1055,11 +1097,19 @@ pub(crate) fn contact_step(
         dissipated,
         ..
     } = loop {
+        // The responses are formed only when the multipliers' Newton step
+        // reads them: the pass's solve runs without them, and a pass that
+        // reads them solves again from its own solution with the same
+        // contacts and enclosures, forming them there (below).
+        let asked = inputs.responses;
+        let lazy = lazy_responses();
+        let (contacts_solved, enclosures_solved) = (contacts.clone(), enclosures.clone());
         let solving = std::time::Instant::now();
         let mut solution = solve(
             grid,
             &Inputs {
                 enclosures: &enclosures,
+                responses: inputs.responses && !lazy,
                 ..inputs
             },
             contacts,
@@ -1086,6 +1136,7 @@ pub(crate) fn contact_step(
         // augmented Lagrangian's converged state does not depend on the
         // parameter, only its iterations do. The failed solve's Newton
         // iterations stay counted.
+        let mut bounded = false;
         if friction.any()
             && !statics
             && !contacts.is_empty()
@@ -1096,11 +1147,13 @@ pub(crate) fn contact_step(
             let failed_newton = solution.report.newton;
             let failed_gmres = solution.report.gmres;
             inputs.bounded_friction = true;
+            bounded = true;
             let solving = std::time::Instant::now();
             solution = solve(
                 grid,
                 &Inputs {
                     enclosures: &enclosures,
+                    responses: inputs.responses && !lazy,
                     ..inputs
                 },
                 contacts,
@@ -1324,7 +1377,36 @@ pub(crate) fn contact_step(
             .iter()
             .map(|c| (c.multiplier, c.tangential))
             .collect();
-        if !settled && !moved && newton_allowed && passes < 400 && {
+        let reads = !settled && !moved && newton_allowed && passes < 400;
+        if lazy && reads && asked && solution.report.converged && !contacts_solved.is_empty() {
+            // The same contacts and enclosures as the pass's solve, started
+            // from its solution (`keep_pass_solution`).
+            let solving = std::time::Instant::now();
+            let formed = solve(
+                grid,
+                &Inputs {
+                    enclosures: &enclosures_solved,
+                    responses: true,
+                    bounded_friction: bounded,
+                    ..inputs
+                },
+                &contacts_solved,
+                factors,
+            );
+            solve_seconds += solving.elapsed().as_secs_f64();
+            timing.add(&formed.report.timing);
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::add_response_resolve(
+                formed.report.newton,
+                formed
+                    .u
+                    .iter()
+                    .zip(&solution.u)
+                    .any(|(a, b)| a.to_bits() != b.to_bits()),
+            );
+            solution.responses = formed.responses;
+        }
+        if reads && {
             let stepping = std::time::Instant::now();
             let stepped =
                 newton_on_multipliers(grid, (x, used, friction), &solution, contacts, &before);

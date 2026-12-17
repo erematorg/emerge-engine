@@ -753,4 +753,19 @@ fn probe_block_on_soil() {
         "soil rest: block centre above soil centre {:.6e} m",
         (mean_y(block) - mean_y(soil)) * f64::from(cell)
     );
+    let (solved, read) = hooks::take_response_use();
+    let [resolves, newton, moved] = hooks::take_response_resolves();
+    println!(
+        "soil responses: solved {solved} read {read}, solves run again {resolves} (Newton {newton}, ended elsewhere {moved})"
+    );
+    // `EMERGE_PROBE_SOIL_DUMP=path`: the end state, one particle a line (x, y,
+    // vx, vy in cells and cells per second), to compare two runs.
+    if let Some(path) = std::env::var_os("EMERGE_PROBE_SOIL_DUMP") {
+        let lines: String =
+            p.x.iter()
+                .zip(&p.v)
+                .map(|(x, v)| format!("{:e} {:e} {:e} {:e}\n", x.x, x.y, v.x, v.y))
+                .collect();
+        std::fs::write(path, lines).expect("the dump is written");
+    }
 }

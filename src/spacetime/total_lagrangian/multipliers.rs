@@ -8,7 +8,10 @@
 //! (7.2)-(7.3): on a contact pressed, the gap closed; sticking, the slip
 //! closed; slipping, the tangential multiplier `mu` times the normal one;
 //! released, both zero. Theorem 4.1 (after Hintermueller, Ito and Kunisch,
-//! SIAM J. Optim. 13 (2003)): locally superlinear.
+//! SIAM J. Optim. 13 (2003)): locally superlinear for exact linear solves.
+//! With inexact solves they report the same iteration counts (Table 4.2),
+//! and convergence from zero without a globalization (section 4), both
+//! observed, not proved.
 //! Adaptation, this engine's: they solve for the displacement and the
 //! multipliers together; here the step's nonlinear solve gives the
 //! displacement at the current multipliers, its Jacobian the displacement's
