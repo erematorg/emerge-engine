@@ -43,7 +43,7 @@ We agree to restrict the following behaviors in our community. Instances, threat
 
 Tensions can occur between community members even when they are trying their best to collaborate. Not every conflict represents a code of conduct violation, and this Code of Conduct reinforces encouraged behaviors and norms that can help avoid conflicts and minimize harm.
 
-When an incident does occur, it is important to report it promptly. To report a possible violation, **[NOTE: describe your means of reporting here.]**
+When an incident does occur, it is important to report it promptly. To report a possible violation, use **Report a vulnerability** in the Security tab of this repository and start the title with "Conduct". The report is private between you and the maintainers.
 
 Reports will be taken seriously and reviewed promptly. Investigation and enforcement will be kept as transparent as possible while prioritizing safety and confidentiality -- enforcement actions are carried out privately with the parties involved.
 

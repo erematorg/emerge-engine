@@ -2,9 +2,9 @@
 
 This document has two parts.
 
-**Open research questions** track places where emerge's design runs into a
-**genuinely open problem in the published computational-physics or
-numerical-methods literature**: not our own bugs, not untested code paths.
+Open research questions track places where emerge's design runs into an
+open problem in the published computational-physics or
+numerical-methods literature: not our own bugs, not untested code paths.
 The bar is the same as for something like the Navier-Stokes
 existence-and-smoothness problem: not "we personally couldn't solve it," but
 "real, named, published sources show the wider field hasn't solved it
@@ -72,15 +72,15 @@ answers only part of this each time, and says so.
   time integration thus reduces as the grid resolution increases." Not a
   universal win even in 2026.
 
-**What we found in this engine.** We already have a real, working
+**What we found in this engine.** We already have a working
 implicit solver for one family of materials (stiff elastic and plastic
 solids sharing a shared stress law). We measured it directly, twice. On
 an already-settled pile it is slower than plain explicit stepping (its
 own solve overhead costs more than the small steps it replaces). On a
-genuinely violent impact, the regime where the literature above says
-implicit should help most, we measured it on a real, cited, stiff sand
+violent impact, the regime where the literature above says
+implicit should help most, we measured it on a cited, stiff sand
 material (Young's modulus 15 MPa, a real published excavation-soil
-figure) at real production scale: reaching convergence needs several
+figure) at production scale: reaching convergence needs several
 hundred internal solver iterations per frame, each costing enough on its
 own that the total projects to several seconds per frame, 25 to 30 times
 slower than the explicit stepping it was meant to replace. Not a tuning
@@ -101,7 +101,7 @@ a similar speed at the same instant during a fall or a fresh spawn, so
 there is no calm region left to exploit. Confirmed by direct measurement,
 not assumed.
 
-One real, published lever DOES help within this same explicit approach,
+One published lever does help within this same explicit approach,
 for scenes where a small, disclosed accuracy loss is acceptable. Haeri and
 Skonieczny, *"Three-dimensional granular flow continuum modeling via
 material point method with hyperelastic nonlocal granular fluidity,"*
@@ -114,9 +114,9 @@ measured accuracy cost for it (15.8% mean error on excavation force,
 against -0.5% for the full-strength version) rather than one we estimated.
 Using it in a player-facing demo (not our accuracy-focused sand scenes,
 which keep the full-strength citation) cut that scene's own substep count
-by a real, measured 10 times, confirmed, not just calculated: frame
+by a measured factor of 10, confirmed, not just calculated: frame
 throughput in a fixed real-time window rose about 8.5 times. Still well
-short of real-time, but a genuine, sourced improvement, not a guess.
+short of real-time, but a sourced improvement, not a guess.
 
 **What emerge does because this is unresolved.** The opt-in implicit
 solver stays scoped to solids only
@@ -142,7 +142,7 @@ in the code changes that; it is the equation.
 | multi-material showcase | sand-dominated | ~264, x4 sim steps per rendered frame | ~10-12 fps |
 | snow | 26.5 m/s (`E = 1.4e5 Pa`, `rho = 200`, Stomakhin 2013, [doi:10.1145/2461912.2461948](https://doi.org/10.1145/2461912.2461948)) | ~880, x4 per rendered frame | 1-2 fps |
 
-Snow is the honest worst case: its real, cited stiffness is fifteen times
+Snow is the worst case: its cited stiffness is fifteen times
 water's effective sound speed here, so it needs roughly fifteen times the
 substeps, and the demo runs four simulation steps per rendered frame on top.
 Making each substep faster does not rescue it: at 3500 substeps per rendered
@@ -166,14 +166,14 @@ instability, is not on this list and is not acceptable here.
 
 ### The GPU water splash disintegrated on impact
 
-**What was wrong.** Two GPU implementation bugs. On the AMD Vulkan driver
+**The cause.** Two GPU implementation bugs. On the AMD Vulkan driver
 used for development, reading one element of a matrix held in a local copy
 of a struct (`p.m[1][1]`) returned another column, so the fluid's volume
 change followed shear instead of compression. Separately, the GPU summed
 grid mass and momentum as fixed-point integers, which silently dropped every
 contribution smaller than half a quantum at small time steps.
 
-**What actually fixed it.** Matrices are passed by value to small helper
+**The fix.** Matrices are passed by value to small helper
 functions (`trace2`, `det2`, `frob2_sq`) before being indexed, and the main
 grid accumulates in exact floating point with a compare-and-swap loop. The
 shear-damping workaround this entry used to describe was deleted.
@@ -191,7 +191,7 @@ secondary GPU grids still use fixed point.
 
 ### The water splash used to collapse into a paper-thin layer, then explode
 
-**What was wrong.** Water's pressure formula has a floor: pressure is
+**The cause.** Water's pressure formula has a floor: pressure is
 never allowed to go more negative than a fixed value, standing in for the
 real physical limit where a liquid starts to cavitate instead of
 stretching further. That floor was set as a bare number with no
@@ -200,7 +200,7 @@ almost the entire useful range of the formula into a flat zone with no
 restoring force. Once a region drifted into that flat zone, nothing
 pulled it back, and the whole column would silently collapse to a sliver.
 
-**What actually fixed it.** Converting that floor through the same real
+**The fix.** Converting that floor through the same real
 SI-to-simulation conversion the rest of the pressure formula already used,
 based on the real pressure at which dissolved gas in water starts to
 cavitate. Once the fluid could feel a real pressure gradient again, the
@@ -229,13 +229,13 @@ checking that one of them still misbehaves.
 
 ### Water's viscosity was about ten times weaker than intended
 
-**What was wrong.** Water's real-world viscosity (about 0.001 Pa times
+**The cause.** Water's real-world viscosity (about 0.001 Pa times
 seconds, the textbook figure) was being used directly inside a formula
 that expected a value already converted into this simulation's own
 internal units. Same category of mistake as the pressure floor above,
 just on a different field.
 
-**What actually fixed it.** Routed both the shear and the bulk viscosity
+**The fix.** Routed both the shear and the bulk viscosity
 through the engine's own existing, correct conversion function. Checked
 against the full fluid test suite (all still pass) and separately
 confirmed this fix alone does not solve the GPU splash disintegration

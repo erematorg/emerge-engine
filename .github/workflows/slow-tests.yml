@@ -2,10 +2,16 @@ name: slow tests
 
 # Long-horizon correctness tests that would push a regular CI shard past its
 # 45-minute limit in the debug profile. They are ignored in the regular suite
-# (`#[ignore = "slow: ..."]`) and run here on demand, in the quick profile.
+# (`#[ignore = "slow: ..."]`) and run here, in the quick profile.
 # Keep each list in sync with the tests marked slow in its file.
+# Runs every Monday, and on demand.
 on:
+  schedule:
+    - cron: "0 3 * * 1"
   workflow_dispatch:
+
+permissions:
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
@@ -45,9 +51,11 @@ jobs:
               diag_wet_sand_push_combined_never_tested_before
               no_compression_tendon_hangs_taut_survives_pull_and_extreme_impulse
     steps:
-      - uses: actions/checkout@v6
-      - uses: dtolnay/rust-toolchain@stable
-      - uses: Swatinem/rust-cache@v2
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - name: test (${{ matrix.suite }}, slow set)
         run: >-
           cargo test --profile quick --all-features -j 2 --test ${{ matrix.target }}

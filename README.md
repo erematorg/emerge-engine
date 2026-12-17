@@ -21,6 +21,7 @@ Missing:
 - The precise path has no fluids (other than liquid water), sand, snow, rods or GPU path yet. Those are still on the explicit solver.
 - Seven materials have no GPU law and `GpuSimulation` refuses them: `NaccMaterial`, `NoCompressionMaterial`, `IdealGasMaterial`, `LiquidWaterMaterial`, `CavitatingFluidMaterial`, `IsothermalCavitatingFluidMaterial` and `BoilingMixtureMaterial`. A few others are refused in some configurations (see `gpu_unsupported_reason` in `src/matter/materials/`).
 - Known gaps and open questions, each with its source, are in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md).
+- What the engine is checked against, test by test, is in [VALIDATION.md](VALIDATION.md).
 
 ## Run an example
 
@@ -40,12 +41,12 @@ cargo run --example basic_sand --features render
 
 More examples are listed under [Examples](#examples).
 
-## What that means, concretely
+## What emerge is
 
-**A physics engine for matter that flows, piles up, bends and breaks.**
+A physics engine for matter that flows, piles up, bends and breaks.
 
 Water, sand, snow, mud, rubber, clay, gas. Not objects bouncing off each
-other -- actual material, simulated as a continuum, the way a laboratory
+other: material, simulated as a continuum, the way a laboratory
 would model it.
 
 Most game physics engines treat the world as rigid boxes and spheres that
@@ -55,9 +56,9 @@ compacting underfoot.
 
 emerge takes the other approach. Matter is represented by particles carrying
 mass, temperature and deformation, which exchange momentum through a
-background grid every step. One single mechanism handles all of it -- there
-is no separate fluid system, cloth system and soft-body system bolted
-together. Water and sand differ only by which equation describes their
+background grid every step. One mechanism handles all of it: there
+is no separate fluid system, cloth system or soft-body system bolted
+on. Water and sand differ only by which equation describes their
 internal stress.
 
 The method is the Material Point Method, specifically MLS-MPM (Hu et al.
@@ -77,27 +78,27 @@ code that depends on it has moved.
 
 ## Why it is built this way
 
-**The physics is meant to be real, not merely convincing.** Every material
+The physics is meant to be real, not merely convincing. Every material
 model comes from published literature and names its source in the code. Snow
 follows [Stomakhin et al. 2013](https://doi.org/10.1145/2461912.2461948), sand follows Drucker-Prager as
 formulated by [Klar et al. 2016](https://doi.org/10.1145/2897824.2925906), dense granular flow follows the
 mu(I) rheology of [Jop, Forterre and Pouliquen 2006](https://doi.org/10.1038/nature04801).
 
-**Constants are measured, not chosen to look nice.** Water's colour comes
-from its real absorption spectrum -- 140 laboratory measurements from [Pope &
-Fry 1997](https://doi.org/10.1364/AO.36.008710) -- which is why it is nearly clear in a glass and deep blue at
+Constants are measured, not chosen to look nice. Water's colour comes
+from its absorption spectrum (140 laboratory measurements, [Pope &
+Fry 1997](https://doi.org/10.1364/AO.36.008710)), which is why it is nearly clear in a glass and deep blue at
 thirty metres, without anyone tuning a colour. Thermal emission comes from
 Planck's law read through the CIE 1931 standard observer, so a hot body goes
 red, then orange, then white, as real hot bodies do.
 
-**Claims are checked against numbers the project did not pick.** The engine
+Claims are checked against numbers the project did not pick. The engine
 reproduces CIE standard illuminant A's chromaticity, Fresnel reflectance for
 water and glass, and recovers Stefan-Boltzmann's law from an independent
 integration of Planck's. Where something is approximated, it is written down
 in [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) with its measurement.
 
-The aim is a simulation faithful enough to be useful outside entertainment --
-in research, in a museum, in a classroom -- not only inside a game.
+The aim is a simulation faithful enough to be useful outside entertainment:
+in research, in a museum or in a classroom, not only in a game.
 
 ## What it is not
 
@@ -117,20 +118,16 @@ can read any one of them without knowing the others; each has its own README.
 
 | Folder | What lives there |
 |---|---|
-| [`matter/`](src/matter) | What things are made of -- the particle, how it moves and deforms (kinematics), and 18 material models with their measured constants |
-| [`spacetime/`](src/spacetime) | How matter moves -- the solver itself: particle-to-grid transfer, grid update, grid-to-particle, plus a separate solver for slender bodies |
-| [`forces/`](src/forces) | What pushes on matter -- gravity, drag, buoyancy, walls and friction |
-| [`energy/`](src/energy) | Heat and light -- conduction, diffusion, radiation, and the optics that turn a spectrum into a colour |
-| [`information/`](src/information) | Control and measurement -- a neural locomotion controller, information-theoretic measures |
-| [`systems/`](src/systems) | The machinery, not the physics -- GPU compute, rendering, diagnostics |
+| [`matter/`](src/matter) | What things are made of: the particle, how it moves and deforms (kinematics), and 18 material models with their measured constants |
+| [`spacetime/`](src/spacetime) | How matter moves (the solver itself): particle-to-grid transfer, grid update, grid-to-particle, plus a separate solver for slender bodies |
+| [`forces/`](src/forces) | What pushes on matter: gravity, drag, buoyancy, walls and friction |
+| [`energy/`](src/energy) | Heat and light: conduction, diffusion, radiation, and the optics that turn a spectrum into a colour |
+| [`information/`](src/information) | Control and measurement: a neural locomotion controller, information-theoretic measures |
+| [`systems/`](src/systems) | The machinery, not the physics: GPU compute, rendering, diagnostics |
 | [`runtime/`](src/runtime) | Fixed-timestep stepping |
-| [`tensor_algebra/`](src/tensor_algebra) | The mathematics the physics is written in -- matrix decompositions and products, no physical law |
+| [`tensor_algebra/`](src/tensor_algebra) | The mathematics the physics is written in: matrix decompositions and products, no physical law |
 
-The rule the tree follows: a piece of code lives where its *concept* belongs,
-never where it happens to be used. Beer-Lambert absorption is a law of energy
-transport, so it sits in `energy/` even though only the renderer calls it.
-Water's absorption spectrum is a property of water, so it sits in `matter/`.
-`systems/` consumes physics and never owns any.
+The full layout, the two solver paths and the rule for where new code goes are in [ARCHITECTURE.md](ARCHITECTURE.md).
 
 ```toml
 [dependencies]
@@ -216,13 +213,13 @@ cargo run --example rod_blade_of_grass                    # rod solver, single b
 cargo run --example rod_blade_and_root --features render  # rod solver, two-blade buckling comparison + root, live + pushable
 ```
 
-Windowed examples (everything except `headless` and `stability_harness`) need `--features render` -- they draw via wgpu/winit directly, no Bevy.
+Windowed examples (everything except `headless` and `stability_harness`) need `--features render`. They draw via wgpu/winit directly, no Bevy.
 
 ## Features
 
-- `gpu` -- the pipeline (P2G, grid update, G2P) as WGSL compute. Seven materials are refused, see Status
-- `render` -- instanced particle debug renderer, on top of `gpu`
-- `experimental` -- acoustics, electromagnetics, information-theoretic measures (real, just not API-stable yet)
+- `gpu`: the pipeline (P2G, grid update, G2P) as WGSL compute. Seven materials are refused, see Status
+- `render`: instanced particle debug renderer, on top of `gpu`
+- `experimental`: acoustics, electromagnetics, information-theoretic measures (real, just not API-stable yet)
 
 ## Materials
 
@@ -231,14 +228,14 @@ Windowed examples (everything except `headless` and `stability_harness`) need `-
 | Group | Models |
 |---|---|
 | **Elastic solids** | `NeoHookeanMaterial` (finite-strain), `CorotatedMaterial` (stiffer, corotated-linear), `ViscoelasticMaterial` (Kelvin-Voigt) |
-| **Fluids** | `NewtonianFluidMaterial` (Tait EOS + viscosity), `BinghamFluidMaterial` (adds a yield stress -- mud, not water) -- both take `surface_tension_coeff` for free |
+| **Fluids** | `NewtonianFluidMaterial` (Tait EOS + viscosity), `BinghamFluidMaterial` (adds a yield stress: mud, not water); both take `surface_tension_coeff` for free |
 | **Liquid, vapour and water** | `CavitatingFluidMaterial` and `IsothermalCavitatingFluidMaterial` (a liquid that turns to vapour at low pressure; the first follows the particle's temperature), `BoilingMixtureMaterial` (a particle part way through boiling), `LiquidWaterMaterial` (liquid water from IAPWS SR6-08, run by the precise path only) |
 | **Gas** | `IdealGasMaterial` (isentropic ideal gas, CPU only) |
 | **Granular** | `StomakhinMaterial` (snow), `DruckerPragerMaterial` / `MuIRheologyMaterial` (two ways to get sand right), `GranularFluidMaterial` (granular suspensions) |
 | **Plastic / failure** | `VonMisesMaterial` (ductile), `RankineMaterial` (brittle, damage softening), `NaccMaterial` (Cam-Clay soil) |
 | **Tension-only** | `NoCompressionMaterial` (cables, membranes, tendons) |
 
-Each cites its source paper in the doc comment -- see [Physics references](#physics-references). Quick presets:
+Each cites its source paper in the doc comment; see [Physics references](#physics-references). Quick presets:
 
 | Type | Key preset |
 |---|---|
@@ -259,37 +256,37 @@ Each cites its source paper in the doc comment -- see [Physics references](#phys
 
 ## Rod solver
 
-A second, narrower solver alongside the MPM materials above -- for slender (length ≫ width) bodies like a blade of grass or a fishing line, where `EI` (bending stiffness) is a direct input instead of an emergent property of carved cross-section width. Shares the same grid every MPM material uses, so a rod and ordinary particles genuinely exchange momentum, not two solvers running side by side.
+A second, narrower solver alongside the MPM materials above, for slender (length ≫ width) bodies like a blade of grass or a fishing line, where `EI` (bending stiffness) is a direct input instead of an emergent property of carved cross-section width. Shares the same grid every MPM material uses, so a rod and ordinary particles genuinely exchange momentum, not two solvers running side by side.
 
 | Type / API | Meaning |
 |---|---|
-| `rod::Rod` | embedded in a `Simulation` -- `points` (`RodPoints`), `material`, `wind_velocity`/`wind_drag_coeff`, `push_center`/`push_strength`/`push_radius` (read fresh every substep), `sleeping` |
-| `rod::RodPoints` | own SoA -- `x`/`v`/`mass`/`pinned`/`rest_edge_length`/`rest_curvature` |
-| `rod::RodMaterial` | real `EA`/`EI` -- `from_young_modulus_rectangular(E, width, thickness, axial_damping, bending_damping)`, `.critical_damping(l0, mass, ea, ei)` |
+| `rod::Rod` | embedded in a `Simulation`: `points` (`RodPoints`), `material`, `wind_velocity`/`wind_drag_coeff`, `push_center`/`push_strength`/`push_radius` (read fresh every substep), `sleeping` |
+| `rod::RodPoints` | own SoA: `x`/`v`/`mass`/`pinned`/`rest_edge_length`/`rest_curvature` |
+| `rod::RodMaterial` | real `EA`/`EI`: `from_young_modulus_rectangular(E, width, thickness, axial_damping, bending_damping)`, `.critical_damping(l0, mass, ea, ei)` |
 | `rod::build_straight_rod(start, end, n_points, linear_density, dx_meters)` | construct a straight `RodPoints` |
 | `rod::rod_cfl_dt(&points, &material, safety)` | Gershgorin-bound CFL dt, folded into `choose_substep_dt` automatically |
 | `Simulation::add_rod`/`with_rod`/`rods()`/`rods_mut()` | lifecycle, same fluent convention as `with_default_material` |
 
-Real Euler/Greenhill self-buckling comes out of the same `EA`/`EI` for free -- no separate stability model needed. See [Physics references](#physics-references) for the citation.
+Real Euler/Greenhill self-buckling comes out of the same `EA`/`EI` for free: no separate stability model needed. See [Physics references](#physics-references) for the citation.
 
-Same sleep/wake pattern as MPM particles, at rod granularity (a rod's points are elastically coupled, so it sleeps as one body): `SimConfig::rod_sleep_threshold` (0.0 = disabled). A settled rod skips scatter/gather/force integration *and* its own `rod_cfl_dt` term in the substep bound -- the real fix for many-simultaneous-rods cost (a grass field), since that per-point CFL sum is otherwise paid every substep regardless of how still the rod looks. Wakes on push or on any new grid activity nearby (e.g. something landing on it).
+Same sleep/wake pattern as MPM particles, at rod granularity (a rod's points are elastically coupled, so it sleeps as one body): `SimConfig::rod_sleep_threshold` (0.0 = disabled). A settled rod skips scatter/gather/force integration *and* its own `rod_cfl_dt` term in the substep bound. This is the real fix for many-simultaneous-rods cost (a grass field), since that per-point CFL sum is otherwise paid every substep regardless of how still the rod looks. Wakes on push or on any new grid activity nearby (e.g. something landing on it).
 
 ## Force fields & boundaries
 
-Nine force fields, six boundary conditions -- mix and match, all optional, zero cost when unused.
+Nine force fields and six boundary conditions; all are optional and cost nothing when unused.
 
 | Group | Types |
 |---|---|
 | **External fields** | `GravityWellField` / `NBodyGravityField` (Barnes-Hut N-body), `CoulombField` / `UniformElectricField`, `BuoyancyField` |
 | **Workless (gyroscopic)** | `UniformMagneticField` (magnetic Lorentz force), `CoriolisField` (rotating planet), integrated by the Boris rotation |
-| **Flow / drag** | `LinearDragField` (fixed target velocity -- wind, current), `SpatialDragField` (spatially-varying flow) |
+| **Flow / drag** | `LinearDragField` (fixed target velocity: wind, current), `SpatialDragField` (spatially-varying flow) |
 | **Domain walls** | `SlipBoundary` (default), `FrictionBoundary`, `RatchetFrictionBoundary` (direction-dependent), `HeightmapBoundary` (terrain profile), `StaticBoxBoundary` (solid rectangle inside the domain: a ridge, a sill, a beaker wall; holds strict liquids), `KinematicCircleBoundary` (moving circle, two-way) |
 
 Chemotaxis is sensing, not a force: `ChemotaxisSensor` (`control`) gives the Keller-Segel drift velocity a controller steers toward.
 
 ## Particle fields
 
-`Particle` is `repr(C)`, 128 bytes, GPU-uploadable -- every field below round-trips through the GPU pipeline unchanged.
+`Particle` is `repr(C)`, 128 bytes, GPU-uploadable. Every field below round-trips through the GPU pipeline unchanged.
 
 | Field | Type | Meaning |
 |---|---|---|
@@ -301,30 +298,30 @@ Chemotaxis is sensing, not a force: `ChemotaxisSensor` (`control`) gives the Kel
 | `material_id` | `u32` | slot index into `MaterialRegistry` |
 | `plastic_volume_ratio` | `f32` | Jₚ = det(Fₚ) |
 | `hardening_scale` | `f32` | h = exp(ξ(1−Jₚ)) |
-| `friction_hardening` | `f32` | shared plasticity scratch -- DP `q` / Von Mises `κ` / Rankine damage / SandMuI µ(I). One particle runs one material, so one field safely serves all of them |
+| `friction_hardening` | `f32` | shared plasticity scratch: DP `q` / Von Mises `κ` / Rankine damage / SandMuI µ(I). One particle runs one material, so one field safely serves all of them |
 | `log_volume_strain` | `f32` | DP εᵥ |
 | `temperature` | `f32` | used by thermal diffusion + phase rules |
-| `user_tag` | `u32` | caller-owned (e.g. creature/body ownership) -- no engine meaning |
+| `user_tag` | `u32` | caller-owned (e.g. creature/body ownership); no engine meaning |
 | `activation` | `f32` | [0,1] active-matter drive (muscle contraction) |
 | `activation_dir` | `Vec2` | muscle fiber direction, material frame |
-| `muscle_group_id` | `u32` | tags a subset of particles for independent activation control -- same continuum, different control group |
+| `muscle_group_id` | `u32` | tags a subset of particles for independent activation control; same continuum, different control group |
 | `contact_group` | `u32` | 0 = ordinary particle; nonzero = opts into multi-field frictional contact ([Bardenhagen 2001](https://doi.org/10.3970/cmes.2001.002.509) + [Nairn/Hammerquist/Smith 2020](https://doi.org/10.1016/j.cma.2020.112859)). Zero-cost when unused |
 | `sleeping` | `u32` | active/sleeping partition flag |
 | `internal_pressure` | `f32` | pre-stress pressure (already SI-converted to grid units) |
-| `pinned` | `u32` | real Dirichlet anchor -- forces v=0, velocity_gradient=0 every substep in G2P |
+| `pinned` | `u32` | real Dirichlet anchor: forces v=0, velocity_gradient=0 every substep in G2P |
 
 ## Core mechanisms
 
-- **`MaterialModel::activation_scale()`** -- scaling coefficient for activation-driven deviatoric stress. Muscle/active-matter hook. Default 0.0 (opt-in per material).
-- **`MaterialModel::pressure_scale()`** -- scaling coefficient for internal pre-stress. Turgor-pressure-style hook (any internally-pressurized body, not plant-specific). Default 0.0.
-- **`MixturePhase`** (`SOLID`/`FLUID`) -- two-phase mixture coupling role ([Tampubolon et al. 2017](https://doi.org/10.1145/3072959.3073651), Darcy drag between interpenetrating granular/fluid phases).
-- **`WithLatentHeat<M>` / `WithMixturePhase<M>` / `WithPreStress<M>`** -- delegating wrapper structs that bolt one extra behavior onto any `MaterialModel` without rewriting it.
-- **`add_phase_rule(Fn(&Particle) -> Option<u32>)`** -- automatic material_id transition evaluated every substep (freezing, melting, evaporation).
-- **`ScalarDiffusionField`** -- generic diffusion field (heat, pheromone, nutrients, morphogen). Reaction-diffusion (Gray-Scott/Turing) ready via its `source` closure.
-- **Sleep/wake** -- flag-based active/sleeping partition, not memory compaction. Particles: `SimConfig::sleep_threshold`, per-particle swap into a sleeping tail. Rods: see [Rod solver](#rod-solver) above.
-- **Adaptive substeps** -- `Simulation::step()` always advances exactly `config.dt`, internally split into as many CFL-safe substeps as needed. Not a tuning knob -- real physics.
-- **`Lnn`** (`information::control::lnn`) -- Liquid Time-constant Network CPG ([Hasani et al. 2020](https://arxiv.org/abs/2006.04439)), a standalone locomotion controller. Does not participate in the substep loop; writes into `activation`/`activation_dir` between steps.
-- **`spacetime::diff`** -- separate, hand-derived-adjoint forward+reverse MLS-MPM implementation for gradient-based offline controller training. Not used at real-time/play time.
+- `MaterialModel::activation_scale()`: scaling coefficient for activation-driven deviatoric stress. Muscle/active-matter hook. Default 0.0 (opt-in per material).
+- `MaterialModel::pressure_scale()`: scaling coefficient for internal pre-stress. Turgor-pressure-style hook (any internally-pressurized body, not plant-specific). Default 0.0.
+- `MixturePhase` (`SOLID`/`FLUID`): two-phase mixture coupling role ([Tampubolon et al. 2017](https://doi.org/10.1145/3072959.3073651), Darcy drag between interpenetrating granular/fluid phases).
+- `WithLatentHeat<M>` / `WithMixturePhase<M>` / `WithPreStress<M>`: delegating wrapper structs that bolt one extra behavior onto any `MaterialModel` without rewriting it.
+- `add_phase_rule(Fn(&Particle) -> Option<u32>)`: automatic material_id transition evaluated every substep (freezing, melting, evaporation).
+- `ScalarDiffusionField`: generic diffusion field (heat, pheromone, nutrients, morphogen). Reaction-diffusion (Gray-Scott/Turing) ready via its `source` closure.
+- Sleep/wake: flag-based active/sleeping partition, not memory compaction. Particles: `SimConfig::sleep_threshold`, per-particle swap into a sleeping tail. Rods: see [Rod solver](#rod-solver) above.
+- Adaptive substeps: `Simulation::step()` always advances exactly `config.dt`, internally split into as many CFL-safe substeps as needed. This is physics, not a tuning knob.
+- `Lnn` (`information::control::lnn`): Liquid Time-constant Network CPG ([Hasani et al. 2020](https://arxiv.org/abs/2006.04439)), a standalone locomotion controller. Does not participate in the substep loop; writes into `activation`/`activation_dir` between steps.
+- `spacetime::diff`: separate, hand-derived-adjoint forward+reverse MLS-MPM implementation for gradient-based offline controller training. Not used at real-time/play time.
 
 ## API reference
 
@@ -367,7 +364,7 @@ sim.diagnostics_snapshot() -> SimSnapshot   // min/max_deformation_j, total_kine
 | Phase change | phase rules (`Fn(&Particle) -> Option<u32>`) | per substep |
 | Observation | `DiagnosticsRegistry` plugins | per step |
 
-Every seam above accepts external implementations with no engine-internal access -- see `tests/extensibility.rs` for a working proof (each seam implemented as a third-party consumer, against `emerge::prelude::*` alone).
+Every seam above accepts external implementations with no engine-internal access; see `tests/extensibility.rs` for a working proof (each seam implemented as a third-party consumer, against `emerge::prelude::*` alone).
 
 ## Physics references
 
@@ -389,3 +386,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md).
 ## License
 
 Licensed under either of [MIT](LICENSE-MIT) or [Apache-2.0](LICENSE-APACHE) at your option.
+
+### Contribution
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
