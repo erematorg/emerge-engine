@@ -806,6 +806,8 @@ impl Simulation {
         // its own (`reference_offsets`); its particles' positions in space
         // are unchanged.
         let offsets = self.reference_offsets(&units, (&mass, &v0), settings);
+        // The positions in space, before the reference is offset.
+        let mut space = reference.clone();
         for (p, at) in reference.iter_mut().enumerate().take(n) {
             if let Some(&c) = offsets.get(&self.particles.user_tag[p])
                 && c != Vec2::ZERO
@@ -855,6 +857,7 @@ impl Simulation {
                         .expect("a body has particles"),
                 );
                 reference.push(at);
+                space.push(units.position(q));
                 v.push(DVec2::ZERO);
                 f.push(DMat2::IDENTITY);
                 mass.push(0.0);
@@ -883,7 +886,7 @@ impl Simulation {
             settings,
         );
         v[n..].copy_from_slice(&field[n..]);
-        let x = reference.clone();
+        let x = space;
         let mut state = TotalLagrangianState {
             reference,
             x,
