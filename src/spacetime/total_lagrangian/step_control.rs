@@ -454,6 +454,50 @@ pub enum Estimator {
     Acary,
 }
 
+/// A try that failed at the estimator's floor (`controlled_step`): its
+/// solve did not converge or its contact passes did not settle, and no
+/// shorter step is left. The step stops there, reported, instead of keeping
+/// a state that does not solve the step's equations.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Stall {
+    /// The step's length (s), at the floor.
+    pub dt: f64,
+    /// The failed try's pieces, and the first failed piece (from 0).
+    pub pieces: usize,
+    pub piece: usize,
+    /// That piece's contact passes, Newton iterations and contacts.
+    pub passes: u32,
+    pub newton: u32,
+    pub contacts: usize,
+}
+
+/// The first piece that failed among `tries`, each a try's reports.
+fn stall(dt: f64, tries: &[&[StepReport]]) -> Stall {
+    tries
+        .iter()
+        .flat_map(|reports| {
+            reports
+                .iter()
+                .enumerate()
+                .map(|(piece, r)| (reports.len(), piece, r))
+        })
+        .find(|(_, _, r)| !r.converged && !r.stagnated)
+        .map_or(
+            Stall {
+                dt,
+                ..Stall::default()
+            },
+            |(pieces, piece, r)| Stall {
+                dt,
+                pieces,
+                piece,
+                passes: r.passes,
+                newton: r.newton,
+                contacts: r.contacts,
+            },
+        )
+}
+
 /// What one controlled step did: the time it covered, the substeps kept
 /// (their reports, `dt / substeps` each), how many tries were rejected,
 /// how many steps were solved in all, its error over the tolerance's
@@ -495,6 +539,38 @@ pub struct ControlledStep {
     /// physical answer, not built; until then the body stops, reported,
     /// instead of halving its step to the floor (no shorter step cures it).
     pub model_gap: bool,
+    /// A try failed at the floor (`Stall`): nothing kept, `dt` 0.
+    pub stall: Option<Stall>,
+}
+
+impl ControlledStep {
+    /// A step that keeps nothing: stopped on a stall, else on a model gap.
+    fn stopped(
+        timing: Timing,
+        (rejected, unconverged, solves): (u32, u32, u32),
+        next: f64,
+        stall: Option<Stall>,
+    ) -> Self {
+        ControlledStep {
+            timing,
+            dt: 0.0,
+            kept: Vec::new(),
+            rejected,
+            solves,
+            error: 0.0,
+            contact: false,
+            next,
+            at_floor: stall.is_some(),
+            error_parts: (0.0, 0.0),
+            unconverged,
+            stagnated: 0,
+            reaching: false,
+            model_gap: stall.is_none(),
+            stall,
+            #[cfg(all(test, feature = "experimental"))]
+            ledger_breaches: 0,
+        }
+    }
 }
 
 /// A state's kinetic, stored and potential energy, as the frame's ledger
@@ -845,24 +921,7 @@ pub fn controlled_step(
         && c.damage.is_some()
         && !c.holds_matter(mass, v0)
     {
-        return ControlledStep {
-            timing: Timing::default(),
-            dt: 0.0,
-            kept: Vec::new(),
-            rejected: 0,
-            solves: 0,
-            error: 0.0,
-            contact: false,
-            next: *tau,
-            at_floor: false,
-            error_parts: (0.0, 0.0),
-            unconverged: 0,
-            stagnated: 0,
-            reaching: false,
-            model_gap: true,
-            #[cfg(all(test, feature = "experimental"))]
-            ledger_breaches: 0,
-        };
+        return ControlledStep::stopped(Timing::default(), (0, 0, 0), *tau, None);
     }
     // That estimator's points read the plane's stress, with no hoop.
     #[cfg(all(test, feature = "experimental"))]
@@ -2144,24 +2203,12 @@ pub fn controlled_step(
                     // The last accepted state stays: its cache (heat not yet
                     // taken, grid, damage field) goes back to the caller.
                     *cache = start.cache;
-                    return ControlledStep {
+                    return ControlledStep::stopped(
                         timing,
-                        dt: 0.0,
-                        kept: Vec::new(),
-                        rejected,
-                        solves,
-                        error: 0.0,
-                        contact: false,
-                        next: dt,
-                        at_floor: false,
-                        error_parts: (0.0, 0.0),
-                        unconverged,
-                        stagnated: 0,
-                        reaching: false,
-                        model_gap: true,
-                        #[cfg(all(test, feature = "experimental"))]
-                        ledger_breaches: 0,
-                    };
+                        (rejected, unconverged, solves),
+                        dt,
+                        None,
+                    );
                 }
                 keep_factors(&mut start, [&whole, &halves]);
                 rejected += 1;
@@ -2169,6 +2216,16 @@ pub fn controlled_step(
                 *tau = (0.5 * dt).max(floor);
                 kept_half = fresh_half;
                 continue;
+            }
+            if failed {
+                timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
+                *cache = start.cache;
+                return ControlledStep::stopped(
+                    timing,
+                    (rejected + 1, unconverged + 1, solves),
+                    dt,
+                    Some(stall(dt, &[&whole_reports, &halves_reports])),
+                );
             }
             if error <= target || at_floor {
                 #[cfg(all(test, feature = "experimental"))]
@@ -2261,6 +2318,7 @@ pub fn controlled_step(
                     stagnated: stalled,
                     reaching,
                     model_gap: false,
+                    stall: None,
                     #[cfg(all(test, feature = "experimental"))]
                     ledger_breaches: u32::from(breach.is_some()),
                 };
@@ -2337,6 +2395,7 @@ pub fn controlled_step(
             .iter()
             .chain(&second_reports)
             .any(|r| !r.converged && !r.stagnated);
+        let failed_pair = unestimated.then(|| stall(dt, &[&first_reports, &second_reports]));
         let (kept, reports, error, ratio, contact, parts) = if !contact {
             // Eqs. 33 and 42.
             let difference = combine(1.0, &second, -1.0, &second_two);
@@ -2501,29 +2560,28 @@ pub fn controlled_step(
                 timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
                 // The last accepted state stays (as above).
                 *cache = start.cache;
-                return ControlledStep {
-                    timing,
-                    dt: 0.0,
-                    kept: Vec::new(),
-                    rejected,
-                    solves,
-                    error: 0.0,
-                    contact: false,
-                    next: dt,
-                    at_floor: false,
-                    error_parts: (0.0, 0.0),
-                    unconverged,
-                    stagnated: 0,
-                    reaching: false,
-                    model_gap: true,
-                    #[cfg(all(test, feature = "experimental"))]
-                    ledger_breaches: 0,
-                };
+                return ControlledStep::stopped(timing, (rejected, unconverged, solves), dt, None);
             }
             rejected += 1;
             unconverged += 1;
             *tau = (0.5 * dt).max(floor);
             continue;
+        }
+        let failed = failed_pair.or_else(|| {
+            reports
+                .iter()
+                .any(|r| !r.converged && !r.stagnated)
+                .then(|| stall(dt, &[&reports]))
+        });
+        if let Some(failed) = failed {
+            timing.controller = controlling.elapsed().as_secs_f64() - trying.get();
+            *cache = start.cache;
+            return ControlledStep::stopped(
+                timing,
+                (rejected + 1, unconverged + 1, solves),
+                dt,
+                Some(failed),
+            );
         }
         if error <= target || at_floor {
             #[cfg(all(test, feature = "experimental"))]
@@ -2573,6 +2631,7 @@ pub fn controlled_step(
                 stagnated: stalled,
                 reaching: false,
                 model_gap: false,
+                stall: None,
                 #[cfg(all(test, feature = "experimental"))]
                 ledger_breaches: u32::from(breach.is_some()),
             };

@@ -1,6 +1,6 @@
 //! What a frame on the total Lagrangian path reports to its caller.
 
-use crate::spacetime::total_lagrangian::Timing;
+use crate::spacetime::total_lagrangian::{Stall, Timing};
 use glam::DVec2;
 
 /// What the last frame did, for the caller's checks: the controlled steps
@@ -114,6 +114,11 @@ pub struct TotalLagrangianFrame {
     /// a fully broken zone crushed through zero volume. Set from that frame
     /// on; the precise path no longer steps until crack faces carry contact.
     pub model_gap: bool,
+    /// The time (s) at which a try failed at the estimator's floor, and that
+    /// try (`ControlledStep::stall`). Set from that frame on: the precise
+    /// path no longer steps rather than keep a state that does not solve the
+    /// step's equations.
+    pub stall: Option<(f64, Stall)>,
     pub relaxation_strain: f64,
     pub relaxation_beyond: u32,
     /// The most iterations Norton's return took at a particle in the

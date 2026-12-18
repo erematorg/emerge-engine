@@ -36,8 +36,8 @@ use crate::spacetime::solver::config::SpawnRegion;
 use crate::spacetime::solver::config::SpawnShape;
 use crate::spacetime::total_lagrangian::{
     ActiveFiber, ConservingSettings, ContactKey, ContactSet, Elastic, Enclosure, Estimator,
-    Friction, GridLayout, LagrangianCache, Modes, Particles, Plane, Setae, StepControl, body_modes,
-    contact_grid, controlled_step, start_velocity_field, tolerance_energy,
+    Friction, GridLayout, LagrangianCache, Modes, Particles, Plane, Setae, Stall, StepControl,
+    body_modes, contact_grid, controlled_step, start_velocity_field, tolerance_energy,
 };
 use crate::spacetime::transfer::friction_heat::MIN_APPLIED_TEMPERATURE_RISE_K;
 
@@ -195,6 +195,8 @@ pub(crate) struct TotalLagrangianState {
     /// The precise path stopped on a gap of the model
     /// (`TotalLagrangianFrame::model_gap`).
     model_gap: bool,
+    /// The precise path stopped on a failed try (`TotalLagrangianFrame::stall`).
+    stall: Option<(f64, Stall)>,
     /// The work of the impulses given from outside since the start
     /// (`kick_total_lagrangian_body`).
     external_work: f64,
@@ -904,6 +906,7 @@ impl Simulation {
             active_work: 0.0,
             crack_energy: 0.0,
             model_gap: false,
+            stall: None,
             external_work: 0.0,
             start_energy: 0.0,
             tolerance_energy: 0.0,
@@ -1195,7 +1198,10 @@ impl Simulation {
             flown_change += change;
             remaining = now + length - reach;
         }
-        while !state.model_gap && remaining > 4.0 * f64::EPSILON * f64::from(self.config.dt) {
+        while !state.model_gap
+            && state.stall.is_none()
+            && remaining > 4.0 * f64::EPSILON * f64::from(self.config.dt)
+        {
             // A step cut short to end on the frame's time says nothing
             // about the step the solution allows: kept at its first try,
             // the next proposal is never below the one it was cut from
@@ -1295,6 +1301,11 @@ impl Simulation {
             }
             if step.model_gap {
                 state.model_gap = true;
+                frame.rejected += step.rejected;
+                break;
+            }
+            if let Some(stall) = step.stall {
+                state.stall = Some((now + length - remaining, stall));
                 frame.rejected += step.rejected;
                 break;
             }
@@ -1495,6 +1506,7 @@ impl Simulation {
         frame.external_total = state.external_work;
         frame.crack_total = state.crack_energy;
         frame.model_gap = state.model_gap;
+        frame.stall = state.stall;
         frame.balance = frame.energy + frame.heat
             - frame.start_energy
             - frame.active_total
