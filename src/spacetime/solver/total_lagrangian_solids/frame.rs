@@ -1,6 +1,6 @@
 //! What a frame on the total Lagrangian path reports to its caller.
 
-use crate::spacetime::total_lagrangian::Timing;
+use crate::spacetime::total_lagrangian::{Stall, Timing};
 use glam::DVec2;
 
 /// What the last frame did, for the caller's checks: the controlled steps
@@ -114,6 +114,11 @@ pub struct TotalLagrangianFrame {
     /// a fully broken zone crushed through zero volume. Set from that frame
     /// on; the precise path no longer steps until crack faces carry contact.
     pub model_gap: bool,
+    /// The time (s) at which a try failed at the estimator's floor, and that
+    /// try (`ControlledStep::stall`). Set from that frame on: the precise
+    /// path no longer steps rather than keep a state that does not solve the
+    /// step's equations.
+    pub stall: Option<(f64, Stall)>,
     pub relaxation_strain: f64,
     pub relaxation_beyond: u32,
     /// The most iterations Norton's return took at a particle in the
@@ -250,9 +255,9 @@ pub(super) fn particle_energy(
 
 /// Work counts over a run's frames, for the speed levers' predictions
 /// (test builds): frames' steps, rejected tries, passes, Newton
-/// iterations, stagnated solves and modal frames and refusals, plus the
-/// hooks' line-search trials, pass split and modal budgets, taken at the
-/// end.
+/// iterations, stagnated solves, modal flight and rest frames and
+/// refusals, plus the hooks' line-search trials, pass split and modal
+/// budgets, taken at the end.
 #[cfg(all(test, feature = "experimental"))]
 #[derive(Default)]
 pub(crate) struct LeverCounts {
@@ -294,7 +299,7 @@ impl LeverCounts {
         let [first, first_newton, later, later_newton] = hooks::take_pass_newton();
         let (solved, read) = hooks::take_response_use();
         format!(
-            "lever counts {label}: frames {} steps {} rejected {} passes {} newton {} stagnated {} | evaluations by kind {:?} (3 full trials, 4 halved) | passes first {first} ({:.2} newton each), later {later} ({:.2} newton each) | modal frames {} hand-backs {} refused law {} yielded {} bound {} | modal segments judged {judged}, kept under (rho tol)^2 E0 {kept}, under the derived bound {derived} | responses solved {solved} read {read}",
+            "lever counts {label}: frames {} steps {} rejected {} passes {} newton {} stagnated {} | evaluations by kind {:?} (3 full trials, 4 halved) | passes first {first} ({:.2} newton each), later {later} ({:.2} newton each) | modal frames {} hand-backs {} refused law {} yielded {} bound {} | rest frames {} hand-backs {} refused {} | modal segments judged {judged}, kept under (rho tol)^2 E0 {kept}, under the derived bound {derived} | responses solved {solved} read {read}",
             self.frames,
             self.steps,
             self.rejected,
@@ -308,7 +313,10 @@ impl LeverCounts {
             last.hand_backs,
             last.modal_refused_law,
             last.modal_refused_yielded,
-            last.modal_refused_bound
+            last.modal_refused_bound,
+            last.modal_rest_frames,
+            last.rest_hand_backs,
+            last.modal_rest_refused
         )
     }
 }

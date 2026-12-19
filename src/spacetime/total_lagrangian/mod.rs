@@ -426,10 +426,11 @@ pub struct StepReport {
     /// The walls' and pairs' net push over the unknowns per axis, N/m, from the
     /// same reading: zero when every pair's two sides push equal and opposite.
     pub contact_net_force: DVec2,
-    /// The most work the contacts' normal forces can do over the step,
-    /// `sum_v lambda_v a_v` with `a_v` each condition's tolerance on the
-    /// gap it leaves (`step_total_lagrangian_contact`): held in velocity,
-    /// they would do none.
+    /// The most work the contacts' normal forces, and the sticking ones'
+    /// friction, can do over the step, `sum_v lambda_v a_v` with `a_v` each
+    /// condition's tolerance on the gap it leaves
+    /// (`step_total_lagrangian_contact`): held in velocity, they would do
+    /// none.
     pub contact_work_bound: f64,
     pub converged: bool,
     /// Newton stopped on a residual that no longer decreased (`solve`):
@@ -488,8 +489,10 @@ pub struct StepReport {
     /// The walls' total push at the step's end, the sum of their
     /// multipliers, per unit density (`step_total_lagrangian_contact`).
     pub push: f64,
-    /// The heat friction made over the step, the opposite of its work,
-    /// per unit density (`step_total_lagrangian_contact`).
+    /// The heat friction made over the step, the opposite of the sliding
+    /// contacts' friction work, per unit density
+    /// (`step_total_lagrangian_contact`); a sticking contact's is in
+    /// `contact_work_bound`.
     pub friction: f64,
     /// The energy the solids' Kelvin-Voigt dashpots dissipated over the
     /// step, turned into heat with friction's

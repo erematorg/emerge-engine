@@ -37,14 +37,6 @@ impl ContactFriction {
             },
         }
     }
-
-    /// The one coefficient, when every pair has the same.
-    pub(super) fn uniform(&self) -> Option<f64> {
-        match self {
-            Self::Uniform(mu) => Some(*mu),
-            Self::Pairs { .. } => None,
-        }
-    }
 }
 
 impl Simulation {

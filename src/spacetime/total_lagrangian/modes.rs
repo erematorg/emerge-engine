@@ -83,6 +83,63 @@ fn stiffness_times(grid: &Grid, d: &[f64], (v0, solids): (&[f64], &[Elastic])) -
     out
 }
 
+/// The internal force's derivative at a loaded state, `K_s d = sum_p V0_p
+/// dP : grad N` with `dP = H S_s + F_s dS`, `H = grad_X d`, `S_s` the
+/// corotated law's second Piola-Kirchhoff stress at `C_s = F_s^T F_s` and
+/// `dS` its tangent along `dC = H^T F_s + F_s^T H` (the moduli
+/// `stiffness_times` takes); and the constant `c_s = sum_p V0_p (P(F_s) -
+/// dP(F_s)[F_s - I]) : grad N`, so that `f(u) = K_s u + c_s` to first order
+/// about the state (the grid stays on the reference, so `F = I + grad_X u`
+/// is linear in `u` and `F_s - I` is the state's own `grad_X u_s`). Both on
+/// `unknowns`; `loaded` is each particle's `F_s`.
+pub(crate) fn loaded_stiffness(
+    grid: &Grid,
+    unknowns: &[usize],
+    (v0, solids): (&[f64], &[Elastic]),
+    loaded: &[DMat2],
+) -> (Vec<f64>, Vec<f64>) {
+    use crate::matter::materials::solid::corotated::stress::corotated_second_pk;
+    let n = unknowns.len();
+    let derivative = |p: usize, h: DMat2| -> DMat2 {
+        let (solid, f) = (&solids[p], loaded[p]);
+        let (lambda, mu) = (solid.bulk - solid.mu, solid.mu);
+        let c = f.transpose() * f;
+        let ds = corotated_second_pk_tangent(c, h.transpose() * f + f.transpose() * h, lambda, mu);
+        h * corotated_second_pk(c, lambda, mu) + f * ds
+    };
+    let force_of = |stress: &dyn Fn(usize) -> DMat2| -> Vec<f64> {
+        let mut out = vec![0.0; grid.len];
+        for (p, &volume) in v0.iter().enumerate().take(loaded.len()) {
+            if volume <= 0.0 {
+                continue;
+            }
+            let s = stress(p);
+            for a in 0..2 {
+                let row = DVec2::new(s.x_axis[a], s.y_axis[a]);
+                grid.visit(p, a, |k, _, grad| out[k] += volume * row.dot(grad));
+            }
+        }
+        out
+    };
+    let mut k = vec![0.0; n * n];
+    for (j, &column) in unknowns.iter().enumerate() {
+        let mut unit = vec![0.0; grid.len];
+        unit[column] = 1.0;
+        let out = force_of(&|p| derivative(p, gradient(grid, &unit, p)));
+        for (i, &row) in unknowns.iter().enumerate() {
+            k[i * n + j] = out[row];
+        }
+    }
+    symmetrise(&mut k, n);
+    let constant = force_of(&|p| {
+        let (solid, f) = (&solids[p], loaded[p]);
+        let c = f.transpose() * f;
+        f * corotated_second_pk(c, solid.bulk - solid.mu, solid.mu)
+            - derivative(p, f - DMat2::IDENTITY)
+    });
+    (k, unknowns.iter().map(|&u| constant[u]).collect())
+}
+
 /// Mirrors the upper triangle's mean into both halves (round-off only).
 pub(crate) fn symmetrise(a: &mut [f64], n: usize) {
     for i in 0..n {
@@ -186,6 +243,68 @@ pub(crate) fn eigen_pairs(m: Vec<f64>, k: &[f64], n: usize) -> Option<(Vec<f64>,
         .map(|ij| phi[ij / n * n + order[ij % n]])
         .collect();
     Some((squared, sorted, shift))
+}
+
+/// `eigen_pairs` by Cholesky and Householder: `m = L L^T`, the standard
+/// problem `C y = omega^2 y` with `C = L^-1 k L^-T`, `y = L^T phi`, so
+/// `phi^T m phi = y^T y = 1`; `C` by `householder_ql_eigen_symmetric`. The
+/// route of Bowdler, Martin, Reinsch and Wilkinson 1968 (sec. 5 and Table 3:
+/// `reduc1`, `tred2`, `tql2`, `rebak a` for `F x = lambda G x`); the
+/// reduction's procedures (Martin and Wilkinson, Numer. Math. 11, 99-110)
+/// are not held, so the three triangular solves are written from the
+/// identity above. The third value is `||C||_2`, the scale of tql2's
+/// eigenvalue errors (its sec. 6). `None` when `m` is not definite or an
+/// eigenvalue does not converge.
+pub(crate) fn eigen_pairs_householder(
+    m: &[f64],
+    k: &[f64],
+    n: usize,
+) -> Option<(Vec<f64>, Vec<f64>, f64)> {
+    let l = crate::tensor_algebra::dense::cholesky(m, n)?;
+    // Row `i` of `L^-1 b` from the rows before it: forward substitution on
+    // whole rows (contiguous).
+    let forward = |b: &[f64]| -> Vec<f64> {
+        let mut x = b.to_vec();
+        for i in 0..n {
+            let (done, rest) = x.split_at_mut(i * n);
+            let row = &mut rest[..n];
+            for kk in 0..i {
+                let lik = l[i * n + kk];
+                for (r, d) in row.iter_mut().zip(&done[kk * n..kk * n + n]) {
+                    *r -= lik * d;
+                }
+            }
+            let pivot = l[i * n + i];
+            for r in row.iter_mut() {
+                *r /= pivot;
+            }
+        }
+        x
+    };
+    let half = forward(k);
+    let half_t: Vec<f64> = (0..n * n).map(|ij| half[ij % n * n + ij / n]).collect();
+    let mut c = forward(&half_t);
+    symmetrise(&mut c, n);
+    let (lambda, y) =
+        crate::tensor_algebra::symmetric_eigen::householder_ql_eigen_symmetric(&c, n)?;
+    // `phi = L^-T y`: back substitution on whole rows.
+    let mut phi = y;
+    for i in (0..n).rev() {
+        let (head, done) = phi.split_at_mut((i + 1) * n);
+        let row = &mut head[i * n..];
+        for kk in i + 1..n {
+            let lki = l[kk * n + i];
+            for (r, d) in row.iter_mut().zip(&done[(kk - i - 1) * n..(kk - i) * n]) {
+                *r -= lki * d;
+            }
+        }
+        let pivot = l[i * n + i];
+        for r in row.iter_mut() {
+            *r /= pivot;
+        }
+    }
+    let scale = lambda.iter().fold(0.0f64, |s, v| s.max(v.abs()));
+    Some((lambda, phi, scale))
 }
 
 /// A grid field's values at every point and its material gradients at the

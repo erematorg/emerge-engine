@@ -377,3 +377,84 @@ fn change_norm(a: &TotalLagrangianState, b: &TotalLagrangianState) -> f64 {
         .max(0.0)
         .sqrt()
 }
+
+#[cfg(all(test, feature = "experimental"))]
+impl Simulation {
+    /// Measurement only: the loaded equilibrium nearest the running state,
+    /// by the static mode of the path's solve from it (velocities zeroed,
+    /// full weight in one increment, the frame's walls, friction and
+    /// body-body outlines). Returns each particle's `F` there, whether the
+    /// solve converged, and its residual over its scale.
+    pub(crate) fn total_lagrangian_loaded_equilibrium(&self) -> (Vec<DMat2>, bool, f64) {
+        self.loaded_equilibrium_of(self.total_lagrangian.as_ref().expect("running"))
+    }
+
+    /// The same from a given state (the frame's, during its step).
+    pub(crate) fn loaded_equilibrium_of(
+        &self,
+        state: &TotalLagrangianState,
+    ) -> (Vec<DMat2>, bool, f64) {
+        let path = self.config.total_lagrangian.expect("the path is on");
+        let mut s = state.clone();
+        s.v.iter_mut().for_each(|v| *v = DVec2::ZERO);
+        let planes = self.total_lagrangian_planes();
+        let friction = self.total_lagrangian_friction(&s);
+        let layout = self.total_lagrangian_layout();
+        let gravity = self.total_lagrangian_gravity();
+        let dt = f64::from(self.config.dt);
+        let mut report = None;
+        let mut residuals = Vec::new();
+        for _ in 0..50 {
+            s.v.iter_mut().for_each(|v| *v = DVec2::ZERO);
+            let r = contact_step(
+                &layout,
+                Particles {
+                    x: &mut s.x,
+                    v: &mut s.v,
+                    f: &mut s.f,
+                    mass: &s.mass,
+                    v0: &s.v0,
+                },
+                (&s.reference, &s.solids),
+                (dt, ContactMode::Velocity, gravity, true, None),
+                (
+                    ContactSet {
+                        planes: &planes,
+                        pairs: &[],
+                        outlines: &s.outlines,
+                        corners: &s.corners,
+                        friction: friction.view(),
+                        enclosures: &s.enclosures,
+                        applied: &[],
+                    },
+                    &s.penalty,
+                    &path.settings,
+                ),
+                &mut s.cache,
+            );
+            residuals.push(r.residual);
+            // No equilibrium near (a free body falls): stop once
+            // five solves have not halved the residual.
+            let stuck = residuals.len() >= 5 && r.residual > 0.5 * residuals[0];
+            let done = r.converged || stuck;
+            report = Some(r);
+            if done {
+                break;
+            }
+        }
+        println!(
+            "loaded equilibrium: static solves' residuals {}",
+            residuals
+                .iter()
+                .map(|r| format!("{r:.3e}"))
+                .collect::<Vec<_>>()
+                .join(" ")
+        );
+        let report = report.expect("one solve");
+        (
+            s.f[..s.particles].to_vec(),
+            report.converged,
+            report.residual,
+        )
+    }
+}

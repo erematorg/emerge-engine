@@ -36,8 +36,8 @@ use crate::spacetime::solver::config::SpawnRegion;
 use crate::spacetime::solver::config::SpawnShape;
 use crate::spacetime::total_lagrangian::{
     ActiveFiber, ConservingSettings, ContactKey, ContactSet, Elastic, Enclosure, Estimator,
-    Friction, GridLayout, LagrangianCache, Modes, Particles, Plane, Setae, StepControl, body_modes,
-    contact_grid, controlled_step, start_velocity_field, tolerance_energy,
+    Friction, GridLayout, LagrangianCache, Modes, Particles, Plane, Setae, Stall, StepControl,
+    body_modes, contact_grid, controlled_step, start_velocity_field, tolerance_energy,
 };
 use crate::spacetime::transfer::friction_heat::MIN_APPLIED_TEMPERATURE_RISE_K;
 
@@ -195,6 +195,8 @@ pub(crate) struct TotalLagrangianState {
     /// The precise path stopped on a gap of the model
     /// (`TotalLagrangianFrame::model_gap`).
     model_gap: bool,
+    /// The precise path stopped on a failed try (`TotalLagrangianFrame::stall`).
+    stall: Option<(f64, Stall)>,
     /// The work of the impulses given from outside since the start
     /// (`kick_total_lagrangian_body`).
     external_work: f64,
@@ -235,6 +237,16 @@ pub(crate) struct TotalLagrangianState {
     /// The entry projection's loss of the rest started this frame, J/m
     /// (`Rest::entry_loss`), until the frame reports it.
     rest_entry_loss: f64,
+    /// The last controlled step's mean velocity per particle, its
+    /// displacement over its length, m/s; empty unless the rest enters on it
+    /// (`Rest::start`). The midpoint rule holds a held point's mean velocity,
+    /// its end velocity flips (`v_n+1 = 2 u / dt - v_n`): the mean is the
+    /// velocity the step resolves (Laursen and Love, IJNME 53 (2002), sec.
+    /// 4.1, judge contact velocities by `v_n+1/2`).
+    step_mean_velocity: Vec<DVec2>,
+    /// The loaded equilibrium the rest basis expands about, per particle
+    /// `F_s` (`rest::Basis::build`); `None`: about the reference.
+    loaded: Option<Vec<DMat2>>,
     /// The stepped frames, in a row, that started and ended on the same
     /// held set (`rest_dissipation`'s stable time, in frames).
     held_stable_frames: u64,
@@ -804,6 +816,8 @@ impl Simulation {
         // its own (`reference_offsets`); its particles' positions in space
         // are unchanged.
         let offsets = self.reference_offsets(&units, (&mass, &v0), settings);
+        // The positions in space, before the reference is offset.
+        let mut space = reference.clone();
         for (p, at) in reference.iter_mut().enumerate().take(n) {
             if let Some(&c) = offsets.get(&self.particles.user_tag[p])
                 && c != Vec2::ZERO
@@ -853,6 +867,7 @@ impl Simulation {
                         .expect("a body has particles"),
                 );
                 reference.push(at);
+                space.push(units.position(q));
                 v.push(DVec2::ZERO);
                 f.push(DMat2::IDENTITY);
                 mass.push(0.0);
@@ -881,7 +896,7 @@ impl Simulation {
             settings,
         );
         v[n..].copy_from_slice(&field[n..]);
-        let x = reference.clone();
+        let x = space;
         let mut state = TotalLagrangianState {
             reference,
             x,
@@ -904,6 +919,7 @@ impl Simulation {
             active_work: 0.0,
             crack_energy: 0.0,
             model_gap: false,
+            stall: None,
             external_work: 0.0,
             start_energy: 0.0,
             tolerance_energy: 0.0,
@@ -928,6 +944,8 @@ impl Simulation {
             rest_entry_loss: 0.0,
             held_stable_frames: 0,
             rest_waiting: 0,
+            step_mean_velocity: Vec::new(),
+            loaded: None,
             held_since_flight: false,
             frame: TotalLagrangianFrame::default(),
             #[cfg(all(test, feature = "experimental"))]
@@ -1122,26 +1140,49 @@ impl Simulation {
             frame.modal_energy_bound += flight_budget;
         }
         let now = state.time;
-        // The rest basis takes one friction coefficient for its cone
-        // (`rest::Basis`): with a coefficient per pair the rest is not
-        // carried, and counted (kind: scope; why: the basis's cone is one
-        // coefficient's; removal: each held contact's own coefficient in
-        // the basis).
-        let rest_friction = friction.uniform();
-        if config.modal_rest && !frame.modal && carried && rest_friction.is_none() {
-            state.modal_rest_refused += 1;
+        // Test-only opt-in `EMERGE_PROBE_REST_LOADED`: before a basis is built
+        // for a new held set, the loaded equilibrium it expands about.
+        #[cfg(all(test, feature = "experimental"))]
+        if std::env::var_os("EMERGE_PROBE_REST_LOADED").is_some()
+            && !frame.modal
+            && config.modal_rest
+            && state.rest.is_none()
+        {
+            let keys = rest::held_keys(&state);
+            // `EMERGE_PROBE_REST_LOADED_EVERY=k`: also every `k` stable
+            // frames, the equilibrium recomputed and the basis rebuilt.
+            let every = std::env::var("EMERGE_PROBE_REST_LOADED_EVERY")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok());
+            if every.is_some_and(|k| {
+                state.held_stable_frames > 0 && state.held_stable_frames.is_multiple_of(k)
+            }) {
+                state.rest_basis = None;
+            }
+            let built = state.rest_basis.as_ref().is_some_and(|b| b.keys == keys);
+            if !keys.is_empty()
+                && keys == state.last_held
+                && !built
+                && rest::every_body_held(&state)
+            {
+                let clock = std::time::Instant::now();
+                let (fs, converged, residual) = self.loaded_equilibrium_of(&state);
+                println!(
+                    "loaded equilibrium for the rest: converged {converged}, residual {residual:.3e}, {:.2} s",
+                    clock.elapsed().as_secs_f64()
+                );
+                state.loaded = converged.then_some(fs);
+            }
         }
         frame.modal_rest = !frame.modal
             && config.modal_rest
             && carried
-            && rest_friction.is_some_and(|mu| {
-                rest::rest_frame(
-                    &mut state,
-                    (&planes, mu, gravity),
-                    (now, length, control.tolerance),
-                    config.rest_dissipation,
-                )
-            });
+            && rest::rest_frame(
+                &mut state,
+                (&planes, friction.view(), gravity),
+                (now, length, control.tolerance),
+                config.rest_dissipation,
+            );
         // A damped rest's heat (`Rest::carry_branches`), deposited like the
         // step's.
         if frame.modal_rest
@@ -1195,7 +1236,10 @@ impl Simulation {
             flown_change += change;
             remaining = now + length - reach;
         }
-        while !state.model_gap && remaining > 4.0 * f64::EPSILON * f64::from(self.config.dt) {
+        while !state.model_gap
+            && state.stall.is_none()
+            && remaining > 4.0 * f64::EPSILON * f64::from(self.config.dt)
+        {
             // A step cut short to end on the frame's time says nothing
             // about the step the solution allows: kept at its first try,
             // the next proposal is never below the one it was cut from
@@ -1250,7 +1294,20 @@ impl Simulation {
             };
             #[cfg(all(test, feature = "experimental"))]
             let energy_before = solids_energy(&state, gravity) + pending(&state);
+            // Test-only opt-in: `EMERGE_PROBE_REST_MEAN_VELOCITY`.
+            #[cfg(all(test, feature = "experimental"))]
+            let step_start = std::env::var_os("EMERGE_PROBE_REST_MEAN_VELOCITY")
+                .is_some()
+                .then(|| state.x[..state.particles].to_vec());
             let step = take(&mut state, &config.settings);
+            #[cfg(all(test, feature = "experimental"))]
+            if let Some(start) = step_start {
+                state.step_mean_velocity = start
+                    .iter()
+                    .zip(&state.x)
+                    .map(|(a, b)| (*b - *a) / step.dt)
+                    .collect();
+            }
             #[cfg(all(test, feature = "experimental"))]
             if step_ledger {
                 let change = solids_energy(&state, gravity) + pending(&state) - energy_before;
@@ -1295,6 +1352,11 @@ impl Simulation {
             }
             if step.model_gap {
                 state.model_gap = true;
+                frame.rejected += step.rejected;
+                break;
+            }
+            if let Some(stall) = step.stall {
+                state.stall = Some((now + length - remaining, stall));
                 frame.rejected += step.rejected;
                 break;
             }
@@ -1495,6 +1557,7 @@ impl Simulation {
         frame.external_total = state.external_work;
         frame.crack_total = state.crack_energy;
         frame.model_gap = state.model_gap;
+        frame.stall = state.stall;
         frame.balance = frame.energy + frame.heat
             - frame.start_energy
             - frame.active_total
@@ -2101,6 +2164,10 @@ mod enclosure_tests;
 #[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/damped_rest_tests.rs"]
 mod damped_rest_tests;
+
+#[cfg(all(test, feature = "experimental"))]
+#[path = "total_lagrangian_solids/probes/contact_gallery_tests.rs"]
+mod contact_gallery_tests;
 
 #[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/impact_anatomy_probes.rs"]

@@ -1209,7 +1209,7 @@ pub(crate) fn contact_step(
             deepest = deepest.max(-g / scale);
             let mu = friction.of(c, used, shares[0].normal.perp());
             let g_t = if mu.frictional() {
-                contact_tangential_gap(grid, &solution.u, &shares)
+                contact_tangential_gap(grid, x, &solution.u, &shares)
             } else {
                 0.0
             };
@@ -1432,7 +1432,7 @@ pub(crate) fn contact_step(
                 let (g, shares) = contact_geometry(grid, x, used, &solution.u, c);
                 let friction = friction.of(c, used, shares[0].normal.perp());
                 let g_t = if friction.frictional() {
-                    contact_tangential_gap(grid, &solution.u, &shares)
+                    contact_tangential_gap(grid, x, &solution.u, &shares)
                 } else {
                     0.0
                 };
@@ -1466,7 +1466,7 @@ pub(crate) fn contact_step(
                 // The heat the step books for this contact (its updated
                 // tangential multiplier times the friction motion) against the
                 // work of the traction it applied over the same motion.
-                let motion = contact_friction_motion(grid, x, &solution.u, &shares);
+                let motion = contact_tangential_gap(grid, x, &solution.u, &shares);
                 let booked = -c.tangential * motion;
                 let applied_work = -t_force * motion;
                 // The bound the applied force's sense reaches.
@@ -1581,15 +1581,30 @@ pub(crate) fn contact_step(
     cached_planes.clear();
     cached_planes.extend_from_slice(used);
     report.passes = passes;
-    // Each condition ended within its tolerance, `|g_v| <= a_v` (the gap
-    // past it, or the complementarity residual `k |g_v|` past `k a_v`,
-    // kept the passes going), so its work `lambda_v g_v` is at most
-    // `lambda_v a_v` (`StepReport::contact_work_bound`).
-    report.contact_work_bound = contacts
+    // Which contacts end sliding, their force on the Coulomb bound (the
+    // passes' own test): only their friction dissipates. A sticking one
+    // held its tangential gap within the normal gap's tolerance, so its
+    // work is a constraint's, bounded below.
+    let sliding: Vec<bool> = contacts
         .iter()
         .map(|c| {
             let (_, shares) = contact_geometry(grid, x, used, &u, c);
-            c.multiplier.abs()
+            let mu = friction.of(c, used, shares[0].normal.perp());
+            mu.frictional() && !mu.sticks(c.tangential, c.multiplier)
+        })
+        .collect();
+    // Each condition ended within its tolerance, `|g_v| <= a_v` (the gap
+    // past it, or the complementarity residual `k |g_v|` past `k a_v`,
+    // kept the passes going), so its work `lambda_v g_v` is at most
+    // `lambda_v a_v` (`StepReport::contact_work_bound`); a sticking
+    // contact's tangential work likewise.
+    report.contact_work_bound = contacts
+        .iter()
+        .zip(&sliding)
+        .map(|(c, &slides)| {
+            let (_, shares) = contact_geometry(grid, x, used, &u, c);
+            let held_tangent = if slides { 0.0 } else { c.tangential.abs() };
+            (c.multiplier.abs() + held_tangent)
                 * contact_allowance(
                     grid,
                     (x, v),
@@ -1631,15 +1646,22 @@ pub(crate) fn contact_step(
     );
     report.multiplier_steps = newton_steps;
     report.push = contacts.iter().map(|c| c.multiplier).sum();
-    // The friction's work, `sum lambda_T g_T`, never positive (Acary and
-    // Collins-Craft eq. 73): the mechanical energy friction turns into
-    // heat, reported as the heat.
-    report.friction = -contacts
+    // The sliding contacts' friction work, `sum lambda_T g_T`, never
+    // positive (Acary and Collins-Craft eq. 73; maximal dissipation, the
+    // force at the Coulomb bound opposing the slip): the mechanical energy
+    // friction turns into heat, reported as the heat. Every contact's
+    // friction work stays in the step's work (`report.work`).
+    let friction_work: Vec<f64> = contacts
         .iter()
         .map(|c| {
             let (_, shares) = contact_geometry(grid, x, used, &u, c);
-            c.tangential * contact_friction_motion(grid, x, &u, &shares)
+            c.tangential * contact_tangential_gap(grid, x, &u, &shares)
         })
+        .collect();
+    report.friction = -friction_work
+        .iter()
+        .zip(&sliding)
+        .filter_map(|(&w, &slides)| slides.then_some(w))
         .sum::<f64>();
     // Where that heat goes: each contact point's share to the faces of
     // lattice 0 the point reaches, then to the particles in proportion to the mass each
@@ -1666,7 +1688,7 @@ pub(crate) fn contact_step(
             }
         }
         let mut nodes = vec![0.0; faces];
-        for c in contacts.iter() {
+        for (c, _) in contacts.iter().zip(&sliding).filter(|&(_, &slides)| slides) {
             let (_, shares) = contact_geometry(grid, x, used, &u, c);
             for share in &shares {
                 let point = share.point;
@@ -1935,7 +1957,7 @@ pub(crate) fn contact_step(
                         .sum::<f64>()
             })
             .sum::<f64>()
-            - report.friction,
+            + friction_work.iter().sum::<f64>(),
         updates,
     );
     let dv: Vec<f64> = (0..grid.len)
