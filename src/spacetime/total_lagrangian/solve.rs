@@ -1117,7 +1117,7 @@ pub(crate) fn solve(
             let (g, shares) = contact_geometry(grid, x, planes, u, c);
             let mu = friction.of(c, planes, shares[0].normal.perp());
             let g_t = if mu.frictional() {
-                contact_tangential_gap(grid, u, &shares)
+                contact_tangential_gap(grid, x, u, &shares)
             } else {
                 0.0
             };
@@ -1557,7 +1557,7 @@ pub(crate) fn solve(
                 let (g, shares) = contact_geometry(grid, x, planes, u, c);
                 let mu = friction.of(c, planes, shares[0].normal.perp());
                 let g_t = if mu.frictional() {
-                    contact_tangential_gap(grid, u, &shares)
+                    contact_tangential_gap(grid, x, u, &shares)
                 } else {
                     0.0
                 };

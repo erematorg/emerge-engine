@@ -50,7 +50,7 @@ pub(crate) fn newton_on_multipliers(
         let (g, shares) = contact_geometry(grid, x, planes, u, c);
         if r.tangential {
             if friction.frictional(c, planes) {
-                contact_tangential_gap(grid, u, &shares)
+                contact_tangential_gap(grid, x, u, &shares)
             } else {
                 0.0
             }

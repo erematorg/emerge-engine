@@ -342,22 +342,15 @@ pub(crate) fn contact_geometry(
     (gap, shares)
 }
 
-/// A contact's tangential gap, its points' weighted (`tangential_gap`).
-pub(crate) fn contact_tangential_gap(grid: &Grid, u: &[f64], shares: &[Share]) -> f64 {
-    shares
-        .iter()
-        .map(|s| s.weight * tangential_gap(grid, u, s.normal, &s.spread))
-        .sum()
-}
-
-/// The tangential motion a contact's friction works against, its points'
-/// weighted (`friction_motion`).
-pub(crate) fn contact_friction_motion(
-    grid: &Grid,
-    x: &[DVec2],
-    u: &[f64],
-    shares: &[Share],
-) -> f64 {
+/// A contact's tangential gap: the motion its friction force works on, its
+/// points' weighted (`friction_motion`). The force `T` acts through the
+/// spread and the couple (`push_with`), so its work over the step is `T`
+/// times this gap: the stick condition holds the same motion the force
+/// works on, and the slip it lets through is what the force dissipates.
+/// Source: Franke, Hesch and Betsch, IJNME 2013, the tangential traction
+/// conjugate to the convective coordinate's change with its gap term (eqs.
+/// 44, 46), the stick trial on that same change (eq. B.3).
+pub(crate) fn contact_tangential_gap(grid: &Grid, x: &[DVec2], u: &[f64], shares: &[Share]) -> f64 {
     shares
         .iter()
         .map(|s| s.weight * friction_motion(grid, x, u, &s.point, s.normal, &s.spread))
@@ -400,21 +393,29 @@ pub(crate) fn tangential_gap(
 
 /// Friction between two bodies turns them as well as slowing them: the
 /// tangential force pushes the point one way and the segment's closest
-/// point the other, and while a gap `g` remains between them (along the
-/// normal, at the step's midpoint) the pair makes a couple `g f`, which
-/// would change the angular momentum. The consistent variation of the
-/// closest point's coordinate adds a term that cancels it.
+/// point the other, and while a gap `g` remains between them the pair
+/// makes a couple `g f`. The consistent variation of the closest point's
+/// coordinate adds a term that cancels it.
 /// Source: Franke, Hesch and Betsch, IJNME 2013, doi 10.1002/nme.4466,
-/// eq. 29 (`delta xi = A^-1 [(delta phi1 - delta phi2) . a + g n . delta
-/// phi2,xi]`; their remark after eq. 66: without the `g` term angular
-/// momentum is kept only at zero gap). On a straight segment of length `L`
-/// that term is the force `f g / L` along `n` on its second end and the
-/// opposite on its first: a pure couple. Adaptation: written as the
-/// couple that cancels the pair's moment, `c = -f (lever x t) / (side x
-/// n)` per unit `f`, which is their `g / L` when the normal is the
-/// segment's and also holds with the point's nodal normal (Puso et al.
-/// 2024, not perpendicular to the segment). Returns the segment's ends and
-/// `c`, evaluated at the step's midpoint configuration (their eq. 75).
+/// eqs. 20-29 (`delta xi = A^-1 [(delta phi1 - delta phi2) . a + g n .
+/// delta phi2,xi]`, `n` the segment's normal; their remark after eq. 66).
+/// On a straight segment of length `L` that term is the force `f g / L` on
+/// its second end and the opposite on its first. Returns the ends and
+/// `c = g / L` per unit `f`, at the step's midpoint (their eq. 75).
+/// Adaptation: `g` is measured along the point's nodal normal (Puso,
+/// Porter and Slavik 2024), the friction acts in that normal's tangent
+/// (Puso and Laursen, LLNL UCRL-JRNL-200667) and so do the couple's
+/// forces. Dividing by `side x n = L cos theta` instead (`theta` between
+/// the nodal and the segment's normals) is not theirs and vanishes on a
+/// segment parallel to the nodal normal, a corner point facing the other
+/// body's side, where it froze frictional contact at first touch.
+/// Declared residual: the couple cancels the pair's moment only to
+/// `f g (1 - cos theta)`; measured, the block's angular momentum in a 1 cm
+/// frictional landing stays below 3.4e-5 kg m^2/s per metre of depth.
+/// Removal criterion: the couple's forces along the segment's normal
+/// cancel it for any `theta`, but moved a block's slide by 0.25 mm through
+/// the same near-parallel pairs; it goes once the pairing no longer admits
+/// them.
 pub(crate) fn friction_couple(
     grid: &Grid,
     x: &[DVec2],
@@ -428,11 +429,11 @@ pub(crate) fn friction_couple(
     let (a, b) = (middle(first), middle(second));
     let xi = -spread[2].1;
     let lever = middle(c.particle) - (a + xi * (b - a));
-    let turning = (b - a).perp_dot(normal);
-    if turning.abs() <= f64::MIN_POSITIVE {
+    let length = (b - a).length();
+    if length <= f64::MIN_POSITIVE {
         return None;
     }
-    Some((first, second, -lever.perp_dot(normal.perp()) / turning))
+    Some((first, second, lever.dot(normal) / length))
 }
 
 /// The tangential motion friction works against over the step: the
