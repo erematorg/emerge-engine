@@ -106,6 +106,8 @@ struct Landing {
     /// (the wall's push then moves it).
     momentum: Option<(f64, f64)>,
     steps: Vec<u32>,
+    /// The domain's width, m: the largest a stored position gets.
+    extent: f64,
     /// The particles' positions and speeds, bit for bit.
     hash: u64,
 }
@@ -241,6 +243,7 @@ fn land(scene: Scene) -> Landing {
         gravity: g,
         momentum,
         steps,
+        extent: config.grid_res as f64 * f64::from(cell),
         hash,
     }
 }
@@ -396,9 +399,17 @@ fn pinned(cell: &str, landing: &Landing) {
         .expect("a pinned cell")
         .1;
     let crossing = landing.first_touch_gap.unwrap_or(0.0);
-    // Regression pin, not a correctness claim.
+    // Regression pin, not a correctness claim. The pins were taken on
+    // Windows; Ubuntu crosses 2.8e-17 m deeper on the off-grid and six-cell
+    // pins (1.6e-14 relative, measured on CI). Allowance `eps / 2 (steps +
+    // 1) extent`: the stored-position rounding bound of
+    // `TotalLagrangianFrame::push_round_off`, adapted to a gap read from two
+    // stored positions, with the domain's width as their largest size. The
+    // measured difference is far inside it.
+    let steps: u32 = landing.steps.iter().sum();
+    let round_off = 0.5 * f64::EPSILON * f64::from(steps + 1) * landing.extent;
     assert!(
-        crossing >= pin,
+        crossing >= pin - round_off,
         "{cell}: the first touch crossed {crossing:e} m, past its pin {pin:e} m"
     );
 }
