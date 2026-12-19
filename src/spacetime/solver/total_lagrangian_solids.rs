@@ -2118,6 +2118,10 @@ mod enclosure_tests;
 mod damped_rest_tests;
 
 #[cfg(all(test, feature = "experimental"))]
+#[path = "total_lagrangian_solids/probes/contact_gallery_tests.rs"]
+mod contact_gallery_tests;
+
+#[cfg(all(test, feature = "experimental"))]
 #[path = "total_lagrangian_solids/probes/impact_anatomy_probes.rs"]
 mod impact_anatomy_probes;
 

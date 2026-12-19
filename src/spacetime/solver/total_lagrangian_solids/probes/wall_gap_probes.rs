@@ -159,6 +159,22 @@ pub(super) fn before_step(state: &TotalLagrangianState, planes: &[Plane]) {
     let cache = state.cache.as_ref().expect("measured above");
     let held: Vec<ContactKey> = cache.contacts.iter().map(|c| c.key).collect();
     let find = |key: ContactKey| all.iter().find(|m| m.0 == key);
+    // The bodies' held conditions and the real overlap of their
+    // surfaces (`real_overlap`).
+    if let Some((least, most)) = super::multi_body_probes::real_overlap(state) {
+        let bodies: Vec<String> = cache
+            .contacts
+            .iter()
+            .filter(|c| c.key.0 == 4)
+            .map(|c| format!("{:?} {:+.3e}", c.key, c.multiplier))
+            .collect();
+        trace(|| {
+            format!(
+                "bodies: real gap least {least:+.4e} m, most {most:+.4e} m; held {} {bodies:?}",
+                bodies.len()
+            )
+        });
+    }
     for c in &cache.contacts {
         if let Some(line) = in_patch_bound(state, planes, c.key) {
             trace(|| line);

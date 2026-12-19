@@ -659,7 +659,35 @@ fn probe_block_on_soil() {
     let cell = 0.01 * coarse as f32;
     println!("knobs: block_on_soil, cell {cell} m, tolerance 1e-2");
     let mut config = SimConfig::earth((48 / coarse) as usize, cell, FRAME_S as f32);
-    config.total_lagrangian = Some(TotalLagrangianConfig::new(1e-2));
+    // `EMERGE_PROBE_SOIL_TOLERANCE=t`: the step tolerance (default 1e-2).
+    let tolerance: f64 = std::env::var("EMERGE_PROBE_SOIL_TOLERANCE")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(1e-2);
+    config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance));
+    if std::env::var_os("EMERGE_PROBE_SOIL_MODAL_REST").is_some() {
+        config.total_lagrangian = Some(TotalLagrangianConfig::new(tolerance).with_modal_rest());
+    }
+    // `EMERGE_PROBE_SOIL_REST_DISSIPATION`: the rest entered with the
+    // decayed modes' content turned into heat (`rest_dissipation`).
+    if std::env::var_os("EMERGE_PROBE_SOIL_REST_DISSIPATION").is_some() {
+        config.total_lagrangian =
+            Some(TotalLagrangianConfig::new(tolerance).with_rest_dissipation());
+    }
+    // `EMERGE_PROBE_SOIL_GRAVITY_SCALE=s`: gravity times `s` (load scaling).
+    if let Some(scale) = std::env::var("EMERGE_PROBE_SOIL_GRAVITY_SCALE")
+        .ok()
+        .and_then(|v| v.parse::<f32>().ok())
+    {
+        config.gravity *= scale;
+        println!("knob: gravity times {scale}");
+    }
+    // `EMERGE_PROBE_SOIL_GAP_CM=g`: the block's bottom `g` cm above the soil
+    // (default 2).
+    let gap: f32 = std::env::var("EMERGE_PROBE_SOIL_GAP_CM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(2.0);
     let mut sim = Simulation::empty(config);
     let mut material = CorotatedMaterial::from_physical(&record.relaxed, &config);
     material.relaxation = Some(record.spectrum);
@@ -676,23 +704,199 @@ fn probe_block_on_soil() {
             .mass_from(&record.relaxed, &config),
     );
     let soil_count = sim.particles().x.len();
-    // The block: 6 cm by 4, its bottom 2 cm above the soil.
-    let _block = sim.add_body(
-        SpawnRegion::for_sim(&config)
-            .box_of(IVec2::new(6 / coarse, 4 / coarse))
-            .at(Vec2::new(24.0 / c, floor + (6.0 + 2.0 + 2.0) / c))
-            .spacing(0.5)
-            .material(id)
-            .mass_from(&record.relaxed, &config),
-    );
+    // The block: 6 cm by 4, its bottom 2 cm above the soil
+    // (`EMERGE_PROBE_SOIL_ALONE`: no block, the soil alone).
+    let alone = std::env::var_os("EMERGE_PROBE_SOIL_ALONE").is_some();
+    let _block = (!alone).then(|| {
+        sim.add_body(
+            SpawnRegion::for_sim(&config)
+                .box_of(IVec2::new(6 / coarse, 4 / coarse))
+                .at(Vec2::new(24.0 / c, floor + (6.0 + gap + 2.0) / c))
+                .spacing(0.5)
+                .material(id)
+                .mass_from(&record.relaxed, &config),
+        )
+    });
+    // `EMERGE_PROBE_SOIL_CENTRED`: the block moved, before the first frame,
+    // so its centre is above the soil's (the spawn's box placement leaves it
+    // off-centre). `EMERGE_PROBE_SOIL_FRICTION=mu`: Coulomb friction between
+    // the two bodies (one material).
+    if std::env::var_os("EMERGE_PROBE_SOIL_CENTRED").is_some() {
+        let xs = &sim.particles().x;
+        let mean = |r: &[Vec2]| r.iter().map(|x| x.x).sum::<f32>() / r.len() as f32;
+        let shift = mean(&xs[..soil_count]) - mean(&xs[soil_count..]);
+        for x in &mut sim.particles_mut().x[soil_count..] {
+            x.x += shift;
+        }
+        println!("soil probe: block moved by {shift} cells to the soil's centre");
+    }
+    if let Some(mu) = std::env::var("EMERGE_PROBE_SOIL_FRICTION")
+        .ok()
+        .and_then(|v| v.parse::<f64>().ok())
+    {
+        let surface = crate::boundary::Surface::Material(id);
+        sim.set_surface_friction(surface, surface, mu);
+        println!("soil probe: friction {mu} between the bodies");
+    }
+    let mut previous: Option<(f64, f64, Vec<f64>)> = None;
     let _ = hooks::take_exact_factors();
     let mut allowed = 0.0f64;
     let mut total = 0.0f64;
     let mut counts = super::frame::LeverCounts::start();
+    let mut energy_sums = [0.0f64; 4];
+    // `EMERGE_PROBE_SOIL_GEOMETRY`: the bodies' surfaces at the start (the
+    // spawn outlines and particles) and at the end (`surfaces`).
+    let geometry = std::env::var_os("EMERGE_PROBE_SOIL_GEOMETRY").is_some();
+    if geometry {
+        let m = f64::from(cell);
+        let range = |ys: &mut dyn Iterator<Item = f64>| {
+            ys.fold((f64::MAX, f64::MIN, 0.0, 0usize), |(lo, hi, sum, k), y| {
+                (lo.min(y), hi.max(y), sum + y, k + 1)
+            })
+        };
+        let px = &sim.particles().x;
+        for (b, body) in sim.total_lagrangian_outlines.iter().enumerate() {
+            let (lo, hi, _, _) = range(&mut body.outline.0.iter().map(|q| f64::from(q.y) * m));
+            let ps = if b == 0 {
+                0..soil_count
+            } else {
+                soil_count..px.len()
+            };
+            let (plo, phi, sum, k) = range(&mut px[ps].iter().map(|q| f64::from(q.y) * m));
+            println!(
+                "start body {b}: outline y {lo:.6e} to {hi:.6e} m (height {:.6e}), particles y {plo:.6e} to {phi:.6e} m, particle mean y {:.6e} m",
+                hi - lo,
+                sum / k as f64
+            );
+        }
+    }
     for frame in 1..=frames() {
         let clock = std::time::Instant::now();
         sim.step();
         let wall = clock.elapsed().as_secs_f64();
+        // `EMERGE_PROBE_SOIL_ENERGY`: the ledger's parts and the dissipations
+        // summed, to check the heat against the drop's energy.
+        if std::env::var_os("EMERGE_PROBE_SOIL_ENERGY").is_some() {
+            let f = sim.total_lagrangian_frame().expect("the path is on");
+            energy_sums[0] += f.friction_work;
+            energy_sums[1] += f.dissipated;
+            energy_sums[2] += f.relaxation_heat;
+            energy_sums[3] += f.contact_work;
+            let s = sim.total_lagrangian.as_ref().expect("running");
+            let n = s.particles;
+            let (m, my) = (soil_count..n).fold((0.0, 0.0), |(m, my), p| {
+                (m + s.mass[p], my + s.mass[p] * s.x[p].y)
+            });
+            let (sm, sy, low) = (0..soil_count).fold((0.0, 0.0, f64::MAX), |(m, my, low), p| {
+                (m + s.mass[p], my + s.mass[p] * s.x[p].y, low.min(s.x[p].y))
+            });
+            println!(
+                "soil {frame}: mass {sm:.6e} kg/m, centre y {:.6e} m, lowest particle y {low:.6e} m; boundary thickness {} cells",
+                sy / sm.max(f64::MIN_POSITIVE),
+                config.boundary_thickness
+            );
+            println!(
+                "energy {frame}: start {:.6e} kinetic {:.6e} stored {:.6e} gravity {:.6e} heat {:.6e} | sums friction {:.6e} dashpot {:.6e} relaxation {:.6e} contact {:.6e} | block mass {m:.6e} kg/m, centre y {:.6e} m",
+                f.start_energy,
+                f.parts[0],
+                f.parts[1],
+                f.parts[2],
+                f.heat,
+                energy_sums[0],
+                energy_sums[1],
+                energy_sums[2],
+                energy_sums[3],
+                my / m.max(f64::MIN_POSITIVE)
+            );
+        }
+        // `EMERGE_PROBE_SOIL_DRIFT`: the bodies' motion per frame, to name a
+        // slow drift (slip, creep or an undamped cycle).
+        if std::env::var_os("EMERGE_PROBE_SOIL_DRIFT").is_some() {
+            let s = sim.total_lagrangian.as_ref().expect("running");
+            let n = s.particles;
+            let body = |range: std::ops::Range<usize>| {
+                let m: f64 = s.mass[range.clone()].iter().sum();
+                let c = range
+                    .clone()
+                    .fold(glam::DVec2::ZERO, |c, p| c + s.mass[p] * s.x[p])
+                    / m;
+                let v = range
+                    .clone()
+                    .fold(glam::DVec2::ZERO, |c, p| c + s.mass[p] * s.v[p])
+                    / m;
+                let kinetic: f64 = range
+                    .clone()
+                    .map(|p| 0.5 * s.mass[p] * s.v[p].length_squared())
+                    .sum();
+                let turn = range
+                    .clone()
+                    .map(|p| {
+                        (s.f[p].x_axis.y - s.f[p].y_axis.x).atan2(s.f[p].x_axis.x + s.f[p].y_axis.y)
+                    })
+                    .fold(0.0f64, |a, b| if b.abs() > a.abs() { b } else { a });
+                let lowest = range
+                    .clone()
+                    .map(|p| s.x[p].y)
+                    .fold(f64::INFINITY, f64::min);
+                (c, v, kinetic, turn, lowest)
+            };
+            let (sc, sv, sk, st, _) = body(0..soil_count);
+            let (bc, bv, bk, bt, bl) = body(soil_count..n);
+            // The stored velocity against the displacement's rate over the
+            // frame: the soil's and block's centres, and the soil's floor row
+            // (its particles lowest at the start).
+            let floor_row: Vec<usize> = {
+                let low = (0..soil_count)
+                    .map(|p| s.reference[p].y)
+                    .fold(f64::INFINITY, f64::min);
+                (0..soil_count)
+                    .filter(|&p| s.reference[p].y <= low + 1e-9)
+                    .collect()
+            };
+            let row_y: Vec<f64> = floor_row.iter().map(|&p| s.x[p].y).collect();
+            let row_v = floor_row.iter().map(|&p| s.v[p].y).sum::<f64>() / floor_row.len() as f64;
+            let momentum_y: f64 = (0..n).map(|p| s.mass[p] * s.v[p].y).sum();
+            if let Some((soil_y, block_y, row_before)) = &previous {
+                let rate_row = row_y
+                    .iter()
+                    .zip(row_before)
+                    .map(|(a, b)| a - b)
+                    .sum::<f64>()
+                    / row_y.len() as f64
+                    / FRAME_S;
+                println!(
+                    "ghost frame {frame}: soil v_y {:+.4e} rate {:+.4e}; block v_y {:+.4e} rate {:+.4e}; floor row v_y {:+.4e} rate {:+.4e}; momentum_y {:+.4e}",
+                    sv.y,
+                    (sc.y - soil_y) / FRAME_S,
+                    bv.y,
+                    (bc.y - block_y) / FRAME_S,
+                    row_v,
+                    rate_row,
+                    momentum_y
+                );
+            }
+            previous = Some((sc.y, bc.y, row_y));
+            let f = sim.total_lagrangian_frame().expect("on");
+            println!(
+                "drift frame {frame}: block centre ({:+.6e}, {:+.6e}) m v ({:+.3e}, {:+.3e}) K {:.3e} turn {:+.4e} lowest {:+.6e}; soil centre y {:+.6e} v ({:+.3e}, {:+.3e}) K {:.3e} turn {:+.4e}; heat {:.6e} balance {:+.3e} steps {} rejected {}",
+                bc.x,
+                bc.y,
+                bv.x,
+                bv.y,
+                bk,
+                bt,
+                bl,
+                sc.y,
+                sv.x,
+                sv.y,
+                sk,
+                st,
+                f.heat,
+                f.balance,
+                f.steps,
+                f.rejected
+            );
+        }
         total += wall;
         let f = sim.total_lagrangian_frame().expect("the path is on");
         counts.add(&f);
@@ -724,6 +928,9 @@ fn probe_block_on_soil() {
         }
     }
     println!("soil total: {total:.2} s over {} frames", frames());
+    if geometry {
+        surfaces(sim.total_lagrangian.as_ref().expect("running"));
+    }
     println!(
         "{}",
         counts.line(
@@ -768,4 +975,96 @@ fn probe_block_on_soil() {
                 .collect();
         std::fs::write(path, lines).expect("the dump is written");
     }
+}
+
+/// The block's bottom against the soil's top as the outlines sit (the real
+/// surfaces, not the contact's sampled gaps): each body's surface as the
+/// polyline of its outline points on the side facing the other, each
+/// point's signed distance along y to the other's polyline at its x.
+fn surfaces(s: &super::TotalLagrangianState) {
+    let side = |b: usize, top: bool| -> Vec<DVec2> {
+        let points: Vec<DVec2> = s.outlines[b].iter().map(|&q| s.x[q]).collect();
+        let centre = points.iter().map(|p| p.y).sum::<f64>() / points.len() as f64;
+        let mut chosen: Vec<DVec2> = points
+            .into_iter()
+            .filter(|p| (p.y > centre) == top)
+            .collect();
+        chosen.sort_by(|a, b| a.x.total_cmp(&b.x));
+        chosen
+    };
+    let at = |line: &[DVec2], x: f64| -> Option<f64> {
+        line.windows(2).find_map(|w| {
+            (w[0].x <= x && x <= w[1].x && w[1].x > w[0].x)
+                .then(|| w[0].y + (x - w[0].x) / (w[1].x - w[0].x) * (w[1].y - w[0].y))
+        })
+    };
+    let (soil_top, block_bottom) = (side(0, true), side(1, false));
+    let (x0, x1) = (block_bottom[0].x, block_bottom[block_bottom.len() - 1].x);
+    let block_gaps: Vec<f64> = block_bottom
+        .iter()
+        .filter_map(|p| at(&soil_top, p.x).map(|y| p.y - y))
+        .collect();
+    let soil_gaps: Vec<f64> = soil_top
+        .iter()
+        .filter(|p| p.x >= x0 && p.x <= x1)
+        .filter_map(|p| at(&block_bottom, p.x).map(|y| y - p.y))
+        .collect();
+    let least = |g: &[f64]| g.iter().copied().fold(f64::MAX, f64::min);
+    println!(
+        "end surfaces: block bottom points {} from x {x0:.6e} to {x1:.6e} m, least gap to the soil's top {:+.4e} m; soil top points under the block {}, least gap to the block's bottom {:+.4e} m",
+        block_gaps.len(),
+        least(&block_gaps),
+        soil_gaps.len(),
+        least(&soil_gaps)
+    );
+    println!(
+        "end block bottom y: {:?}",
+        block_bottom.iter().map(|p| (p.x, p.y)).collect::<Vec<_>>()
+    );
+    let near: Vec<(f64, f64)> = soil_top
+        .iter()
+        .filter(|p| p.x >= x0 - 0.04 && p.x <= x1 + 0.04)
+        .map(|p| (p.x, p.y))
+        .collect();
+    let far = soil_top
+        .iter()
+        .filter(|p| p.x < x0 - 0.08 || p.x > x1 + 0.08)
+        .map(|p| p.y)
+        .fold((f64::MAX, f64::MIN), |(a, b), y| (a.min(y), b.max(y)));
+    println!(
+        "end soil top y within 4 cm of the block: {near:?}; far from it from {:.6e} to {:.6e} m",
+        far.0, far.1
+    );
+}
+
+/// The least real gap of the block's bottom to the soil's top (`surfaces`),
+/// or none without two outlines.
+pub(super) fn real_overlap(s: &super::TotalLagrangianState) -> Option<(f64, f64)> {
+    if s.outlines.len() < 2 {
+        return None;
+    }
+    let side = |b: usize, top: bool| -> Vec<DVec2> {
+        let points: Vec<DVec2> = s.outlines[b].iter().map(|&q| s.x[q]).collect();
+        let centre = points.iter().map(|p| p.y).sum::<f64>() / points.len() as f64;
+        let mut chosen: Vec<DVec2> = points
+            .into_iter()
+            .filter(|p| (p.y > centre) == top)
+            .collect();
+        chosen.sort_by(|a, b| a.x.total_cmp(&b.x));
+        chosen
+    };
+    let (soil_top, block_bottom) = (side(0, true), side(1, false));
+    let at = |line: &[DVec2], x: f64| -> Option<f64> {
+        line.windows(2).find_map(|w| {
+            (w[0].x <= x && x <= w[1].x && w[1].x > w[0].x)
+                .then(|| w[0].y + (x - w[0].x) / (w[1].x - w[0].x) * (w[1].y - w[0].y))
+        })
+    };
+    let gaps: Vec<f64> = block_bottom
+        .iter()
+        .filter_map(|p| at(&soil_top, p.x).map(|y| p.y - y))
+        .collect();
+    let least = gaps.iter().copied().fold(f64::MAX, f64::min);
+    let most = gaps.iter().copied().fold(f64::MIN, f64::max);
+    Some((least, most))
 }

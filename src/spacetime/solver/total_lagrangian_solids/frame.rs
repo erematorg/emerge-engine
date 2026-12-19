@@ -255,9 +255,9 @@ pub(super) fn particle_energy(
 
 /// Work counts over a run's frames, for the speed levers' predictions
 /// (test builds): frames' steps, rejected tries, passes, Newton
-/// iterations, stagnated solves and modal frames and refusals, plus the
-/// hooks' line-search trials, pass split and modal budgets, taken at the
-/// end.
+/// iterations, stagnated solves, modal flight and rest frames and
+/// refusals, plus the hooks' line-search trials, pass split and modal
+/// budgets, taken at the end.
 #[cfg(all(test, feature = "experimental"))]
 #[derive(Default)]
 pub(crate) struct LeverCounts {
@@ -299,7 +299,7 @@ impl LeverCounts {
         let [first, first_newton, later, later_newton] = hooks::take_pass_newton();
         let (solved, read) = hooks::take_response_use();
         format!(
-            "lever counts {label}: frames {} steps {} rejected {} passes {} newton {} stagnated {} | evaluations by kind {:?} (3 full trials, 4 halved) | passes first {first} ({:.2} newton each), later {later} ({:.2} newton each) | modal frames {} hand-backs {} refused law {} yielded {} bound {} | modal segments judged {judged}, kept under (rho tol)^2 E0 {kept}, under the derived bound {derived} | responses solved {solved} read {read}",
+            "lever counts {label}: frames {} steps {} rejected {} passes {} newton {} stagnated {} | evaluations by kind {:?} (3 full trials, 4 halved) | passes first {first} ({:.2} newton each), later {later} ({:.2} newton each) | modal frames {} hand-backs {} refused law {} yielded {} bound {} | rest frames {} hand-backs {} refused {} | modal segments judged {judged}, kept under (rho tol)^2 E0 {kept}, under the derived bound {derived} | responses solved {solved} read {read}",
             self.frames,
             self.steps,
             self.rejected,
@@ -313,7 +313,10 @@ impl LeverCounts {
             last.hand_backs,
             last.modal_refused_law,
             last.modal_refused_yielded,
-            last.modal_refused_bound
+            last.modal_refused_bound,
+            last.modal_rest_frames,
+            last.rest_hand_backs,
+            last.modal_rest_refused
         )
     }
 }

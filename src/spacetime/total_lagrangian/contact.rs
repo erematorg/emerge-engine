@@ -492,6 +492,24 @@ pub(crate) fn nodal_line(
     at(next) - at(previous)
 }
 
+/// Test-only opt-in `EMERGE_PROBE_TRUE_CLOSEST`: every segment contact on the
+/// segment's own normal and unclamped closest point, the vertex's gap
+/// vector outside past an end (test builds; always off otherwise). Not a
+/// solved contact: its release reads the weighted gap, which jumps when the
+/// facing set changes, so a block landing on soil at 2 cm cells with
+/// friction stays 5 to 11 mm inside the soil (measured); friction at 2 cm is
+/// not valid with it. The crossing missed by one free-fall step is not its
+/// doing (the same with the nodal normal).
+fn true_closest_point() -> bool {
+    #[cfg(all(test, feature = "experimental"))]
+    {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var_os("EMERGE_PROBE_TRUE_CLOSEST").is_some())
+    }
+    #[cfg(not(all(test, feature = "experimental")))]
+    false
+}
+
 /// A contact point's gap, its normal and how its push spreads over the
 /// particles (particle, weight), for the displacement `u` of the step:
 /// - against a plane, or a partner across it, the plane's own gap and
@@ -526,7 +544,8 @@ pub(crate) fn point_geometry(
             let (a, b) = (middle(first), middle(second));
             let side = b - a;
             let length = side.length().max(f64::MIN_POSITIVE);
-            let (xi, normal) = match c.nodal {
+            let nodal = if true_closest_point() { None } else { c.nodal };
+            let (xi, normal) = match nodal {
                 Some((previous, next)) => {
                     let along = nodal_line(grid, middle, c.particle, (previous, next));
                     let normal =
@@ -538,6 +557,19 @@ pub(crate) fn point_geometry(
                         0.5
                     };
                     (xi, normal)
+                }
+                None if true_closest_point() => {
+                    let raw = (middle(c.particle) - a).dot(side) / (length * length);
+                    let face = DVec2::new(side.y, -side.x) / length;
+                    let d = middle(c.particle) - (a + raw.clamp(0.0, 1.0) * side);
+                    if !(0.0..=1.0).contains(&raw) && d.dot(face) > 0.0 {
+                        // Outside, past an end: the closest point on the
+                        // surface is the vertex, the normal along the gap
+                        // vector (FHB eq. 14; Puso eq. 11 collinearity).
+                        (raw.clamp(0.0, 1.0), d.normalize())
+                    } else {
+                        (raw, face)
+                    }
                 }
                 None => (
                     ((middle(c.particle) - a).dot(side) / (length * length)).clamp(0.0, 1.0),
