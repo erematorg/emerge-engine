@@ -743,6 +743,8 @@ fn probe_block_on_soil() {
     let mut allowed = 0.0f64;
     let mut total = 0.0f64;
     let mut counts = super::frame::LeverCounts::start();
+    let loaded = std::env::var_os("EMERGE_PROBE_SOIL_LOADED").is_some();
+    let mut gradients: Vec<Vec<glam::DMat2>> = Vec::new();
     let mut energy_sums = [0.0f64; 4];
     // `EMERGE_PROBE_SOIL_GEOMETRY`: the bodies' surfaces at the start (the
     // spawn outlines and particles) and at the end (`surfaces`).
@@ -774,6 +776,10 @@ fn probe_block_on_soil() {
         let clock = std::time::Instant::now();
         sim.step();
         let wall = clock.elapsed().as_secs_f64();
+        if loaded {
+            let s = sim.total_lagrangian.as_ref().expect("running");
+            gradients.push(s.f[..s.particles].to_vec());
+        }
         // `EMERGE_PROBE_SOIL_ENERGY`: the ledger's parts and the dissipations
         // summed, to check the heat against the drop's energy.
         if std::env::var_os("EMERGE_PROBE_SOIL_ENERGY").is_some() {
@@ -928,6 +934,35 @@ fn probe_block_on_soil() {
         }
     }
     println!("soil total: {total:.2} s over {} frames", frames());
+    if loaded {
+        let (fs, converged, residual) = sim.total_lagrangian_loaded_equilibrium();
+        let norm = |m: glam::DMat2| (m.x_axis.length_squared() + m.y_axis.length_squared()).sqrt();
+        let angle = |m: glam::DMat2| (m.x_axis.y - m.y_axis.x).atan2(m.x_axis.x + m.y_axis.y);
+        let i = glam::DMat2::IDENTITY;
+        let (ref_worst, ref_p) = fs
+            .iter()
+            .enumerate()
+            .map(|(p, f)| (norm(*f - i), p))
+            .fold((0.0, 0), |a, b| if b.0 > a.0 { b } else { a });
+        println!(
+            "loaded equilibrium: converged {converged}, residual {residual:.3e}; its own worst |F - I| {ref_worst:.4e} at {ref_p} (rotation {:.4e} rad)",
+            angle(fs[ref_p])
+        );
+        for (k, g) in gradients.iter().enumerate() {
+            let (about, p) = g
+                .iter()
+                .zip(&fs)
+                .enumerate()
+                .map(|(p, (f, s))| (norm(*f * s.inverse() - i), p))
+                .fold((0.0, 0), |a, b| if b.0 > a.0 { b } else { a });
+            let reference = g.iter().map(|f| norm(*f - i)).fold(0.0, f64::max);
+            println!(
+                "loaded frame {}: max |F Fs^-1 - I| {about:.4e} at {p} (rotation {:.4e} rad), max |F - I| {reference:.4e}",
+                k + 1,
+                angle(g[p] * fs[p].inverse())
+            );
+        }
+    }
     if geometry {
         surfaces(sim.total_lagrangian.as_ref().expect("running"));
     }

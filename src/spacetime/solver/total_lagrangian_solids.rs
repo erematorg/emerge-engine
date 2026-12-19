@@ -237,6 +237,16 @@ pub(crate) struct TotalLagrangianState {
     /// The entry projection's loss of the rest started this frame, J/m
     /// (`Rest::entry_loss`), until the frame reports it.
     rest_entry_loss: f64,
+    /// The last controlled step's mean velocity per particle, its
+    /// displacement over its length, m/s; empty unless the rest enters on it
+    /// (`Rest::start`). The midpoint rule holds a held point's mean velocity,
+    /// its end velocity flips (`v_n+1 = 2 u / dt - v_n`): the mean is the
+    /// velocity the step resolves (Laursen and Love, IJNME 53 (2002), sec.
+    /// 4.1, judge contact velocities by `v_n+1/2`).
+    step_mean_velocity: Vec<DVec2>,
+    /// The loaded equilibrium the rest basis expands about, per particle
+    /// `F_s` (`rest::Basis::build`); `None`: about the reference.
+    loaded: Option<Vec<DMat2>>,
     /// The stepped frames, in a row, that started and ended on the same
     /// held set (`rest_dissipation`'s stable time, in frames).
     held_stable_frames: u64,
@@ -934,6 +944,8 @@ impl Simulation {
             rest_entry_loss: 0.0,
             held_stable_frames: 0,
             rest_waiting: 0,
+            step_mean_velocity: Vec::new(),
+            loaded: None,
             held_since_flight: false,
             frame: TotalLagrangianFrame::default(),
             #[cfg(all(test, feature = "experimental"))]
@@ -1128,26 +1140,49 @@ impl Simulation {
             frame.modal_energy_bound += flight_budget;
         }
         let now = state.time;
-        // The rest basis takes one friction coefficient for its cone
-        // (`rest::Basis`): with a coefficient per pair the rest is not
-        // carried, and counted (kind: scope; why: the basis's cone is one
-        // coefficient's; removal: each held contact's own coefficient in
-        // the basis).
-        let rest_friction = friction.uniform();
-        if config.modal_rest && !frame.modal && carried && rest_friction.is_none() {
-            state.modal_rest_refused += 1;
+        // Test-only opt-in `EMERGE_PROBE_REST_LOADED`: before a basis is built
+        // for a new held set, the loaded equilibrium it expands about.
+        #[cfg(all(test, feature = "experimental"))]
+        if std::env::var_os("EMERGE_PROBE_REST_LOADED").is_some()
+            && !frame.modal
+            && config.modal_rest
+            && state.rest.is_none()
+        {
+            let keys = rest::held_keys(&state);
+            // `EMERGE_PROBE_REST_LOADED_EVERY=k`: also every `k` stable
+            // frames, the equilibrium recomputed and the basis rebuilt.
+            let every = std::env::var("EMERGE_PROBE_REST_LOADED_EVERY")
+                .ok()
+                .and_then(|v| v.parse::<u64>().ok());
+            if every.is_some_and(|k| {
+                state.held_stable_frames > 0 && state.held_stable_frames.is_multiple_of(k)
+            }) {
+                state.rest_basis = None;
+            }
+            let built = state.rest_basis.as_ref().is_some_and(|b| b.keys == keys);
+            if !keys.is_empty()
+                && keys == state.last_held
+                && !built
+                && rest::every_body_held(&state)
+            {
+                let clock = std::time::Instant::now();
+                let (fs, converged, residual) = self.loaded_equilibrium_of(&state);
+                println!(
+                    "loaded equilibrium for the rest: converged {converged}, residual {residual:.3e}, {:.2} s",
+                    clock.elapsed().as_secs_f64()
+                );
+                state.loaded = converged.then_some(fs);
+            }
         }
         frame.modal_rest = !frame.modal
             && config.modal_rest
             && carried
-            && rest_friction.is_some_and(|mu| {
-                rest::rest_frame(
-                    &mut state,
-                    (&planes, mu, gravity),
-                    (now, length, control.tolerance),
-                    config.rest_dissipation,
-                )
-            });
+            && rest::rest_frame(
+                &mut state,
+                (&planes, friction.view(), gravity),
+                (now, length, control.tolerance),
+                config.rest_dissipation,
+            );
         // A damped rest's heat (`Rest::carry_branches`), deposited like the
         // step's.
         if frame.modal_rest
@@ -1259,7 +1294,20 @@ impl Simulation {
             };
             #[cfg(all(test, feature = "experimental"))]
             let energy_before = solids_energy(&state, gravity) + pending(&state);
+            // Test-only opt-in: `EMERGE_PROBE_REST_MEAN_VELOCITY`.
+            #[cfg(all(test, feature = "experimental"))]
+            let step_start = std::env::var_os("EMERGE_PROBE_REST_MEAN_VELOCITY")
+                .is_some()
+                .then(|| state.x[..state.particles].to_vec());
             let step = take(&mut state, &config.settings);
+            #[cfg(all(test, feature = "experimental"))]
+            if let Some(start) = step_start {
+                state.step_mean_velocity = start
+                    .iter()
+                    .zip(&state.x)
+                    .map(|(a, b)| (*b - *a) / step.dt)
+                    .collect();
+            }
             #[cfg(all(test, feature = "experimental"))]
             if step_ledger {
                 let change = solids_energy(&state, gravity) + pending(&state) - energy_before;

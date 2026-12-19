@@ -53,8 +53,8 @@
 //! heat split the same way (declared there).
 
 use crate::spacetime::total_lagrangian::{
-    Band, CarriedMemory, ContactKey, Elastic, ElasticLaw, Grid, JACOBI_TOLERANCE, Plane, System,
-    damped_propagator, damped_system, eigen_pairs, field_at, symmetrise,
+    Band, CarriedMemory, ContactKey, Elastic, ElasticLaw, Friction, Grid, JACOBI_TOLERANCE, Plane,
+    System, damped_propagator, damped_system, eigen_pairs, field_at, symmetrise,
 };
 use crate::tensor_algebra::symmetric_eigen::jacobi_eigen_symmetric_definite;
 use glam::{DMat2, DMat3, DVec2, DVec3};
@@ -89,6 +89,71 @@ fn transpose(a: &[f64], (rows, cols): (usize, usize)) -> Vec<f64> {
         .collect()
 }
 
+/// Test-only: the rest pair `(m, k)` solved by Jacobi and by Cholesky and
+/// Householder: build times, the largest eigenvalue difference against the
+/// largest eigenvalue, the Householder modes' `|Phi^T m Phi - I|`, and the
+/// modes matched up to sign (`|phi_h^T m phi_j|`, the least over modes
+/// whose eigenvalue is apart from its neighbours by more than `1e-6` of the
+/// scale).
+#[cfg(all(test, feature = "experimental"))]
+fn compare_eigen_pairs(m: &[f64], k: &[f64], r: usize) {
+    let clock = std::time::Instant::now();
+    let Some((wj, pj, _)) = eigen_pairs(m.to_vec(), k, r) else {
+        println!("eigen compare: jacobi failed");
+        return;
+    };
+    let jacobi = clock.elapsed().as_secs_f64();
+    let clock = std::time::Instant::now();
+    let Some((wh, ph, scale)) =
+        crate::spacetime::total_lagrangian::eigen_pairs_householder(m, k, r)
+    else {
+        println!("eigen compare: householder failed");
+        return;
+    };
+    let householder = clock.elapsed().as_secs_f64();
+    let value_error = wj
+        .iter()
+        .zip(&wh)
+        .map(|(a, b)| (a - b).abs())
+        .fold(0.0, f64::max)
+        / scale;
+    let mh = times(
+        &transpose(&ph, (r, r)),
+        (r, r),
+        &times(m, (r, r), &ph, r),
+        r,
+    );
+    let orthogonality = (0..r * r)
+        .map(|ij| (mh[ij] - if ij / r == ij % r { 1.0 } else { 0.0 }).abs())
+        .fold(0.0, f64::max);
+    let cross = times(
+        &transpose(&ph, (r, r)),
+        (r, r),
+        &times(m, (r, r), &pj, r),
+        r,
+    );
+    let (mut least, mut compared) = (f64::INFINITY, 0usize);
+    for e in 0..r {
+        let below = if e > 0 {
+            wh[e] - wh[e - 1]
+        } else {
+            f64::INFINITY
+        };
+        let above = if e + 1 < r {
+            wh[e + 1] - wh[e]
+        } else {
+            f64::INFINITY
+        };
+        if below.min(above) > 1e-6 * scale {
+            least = least.min(cross[e * r + e].abs());
+            compared += 1;
+        }
+    }
+    println!(
+        "eigen compare: r {r}, jacobi {jacobi:.2} s, householder {householder:.2} s, max |dw2| / scale {value_error:.2e} (scale {scale:.3e}), householder |Phi^T M Phi - I| {orthogonality:.2e}, same modes up to sign: least |overlap| {least:.12} over {compared} separated modes"
+    );
+}
+
 /// What a rest needs of its held set alone, built once per set and kept
 /// (`TotalLagrangianState`): the constrained modes and the multipliers'
 /// response to them.
@@ -120,7 +185,11 @@ pub(crate) struct Basis {
     /// The held conditions' count, and the walls' friction coefficient: with
     /// friction the rows are the normal ones, then the tangential ones.
     conditions: usize,
-    friction: f64,
+    /// Per held condition its friction coefficient, and the conditions
+    /// that stick (coefficient above zero), whose tangential rows follow
+    /// the normal ones in that order.
+    mus: Vec<f64>,
+    sticky: Vec<usize>,
     /// `G`, kept for the tests' check of the modes against it.
     #[cfg(all(test, feature = "experimental"))]
     g: Vec<f64>,
@@ -133,6 +202,11 @@ pub(crate) struct Basis {
     /// the step controller's, infinite (no gate) until `rest_frame` sets it.
     linearisation: Vec<f64>,
     pub(crate) tolerance: f64,
+    /// The expansion's state: per particle `F_s - I` (zero about the
+    /// reference), and the internal force's constant there on the unknowns,
+    /// `c_s` (`loaded_stiffness`; zero about the reference).
+    expansion: Vec<DMat2>,
+    offset: Vec<f64>,
     /// With `TotalLagrangianConfig::rest_dissipation`, the time the held
     /// set has been stable, s (`Rest::start`); `None` without.
     pub(crate) stable_time: Option<f64>,
@@ -249,37 +323,109 @@ impl Basis {
     /// The basis of the held set the last step ended on, or `None` when the
     /// body cannot rest by its modes: a law without modes, friction, a held
     /// condition not a wall's.
+    #[cfg(all(test, feature = "experimental"))]
     pub(crate) fn build(
         state: &TotalLagrangianState,
         (grid, planes, friction): (&Grid, &[Plane], f64),
     ) -> Option<Self> {
+        Self::build_with(state, (grid, planes, Friction::Uniform(friction)))
+    }
+
+    /// The same with each held contact's own coefficient.
+    pub(crate) fn build_with(
+        state: &TotalLagrangianState,
+        (grid, planes, friction): (&Grid, &[Plane], Friction<'_>),
+    ) -> Option<Self> {
         let cache = state.cache.as_ref()?;
-        if cache.contacts.is_empty() || state.outlines.len() != 1 {
+        if cache.contacts.is_empty() {
             return None;
         }
-        let trace = cache.traces.first()?;
-        let mut held = Vec::new();
+        // Each held condition's rows as (particle, axis, coefficient): the
+        // normal row, then the tangential one.
+        type Rows = (Vec<(usize, usize, f64)>, Vec<(usize, usize, f64)>);
+        // The (point, wall) pairs a held condition holds, for a wall's.
+        type Pairs = Option<Vec<(usize, usize)>>;
+        let mut offsets = Vec::new();
+        let mut total_functions = 0usize;
+        for trace in &cache.traces {
+            offsets.push(total_functions);
+            total_functions += trace.functions.len();
+        }
+        let zero = vec![0.0; grid.len];
+        let mut held: Vec<(ContactKey, Rows, Pairs)> = Vec::new();
         for contact in &cache.contacts {
             let (kind, function, plane) = contact.key;
-            if kind != 3 {
-                return None;
+            match kind {
+                3 => {
+                    let body = offsets.iter().rposition(|&o| o <= function)?;
+                    let members = cache.traces[body].functions.get(function - offsets[body])?;
+                    let total: f64 = members.iter().map(|&(_, w)| w).sum();
+                    if total <= 0.0 {
+                        return None;
+                    }
+                    let wall = *planes.get(plane)?;
+                    let mut rows: Rows = (Vec::new(), Vec::new());
+                    let mut pairs = Vec::new();
+                    for &(r, w) in members {
+                        let q = state.outlines[body][r];
+                        rows.0.push((q, wall.axis, w / total * wall.inward));
+                        rows.1.push((q, 1 - wall.axis, w / total));
+                        pairs.push((q, plane));
+                    }
+                    held.push((contact.key, rows, Some(pairs)));
+                }
+                4 => {
+                    let mut rows: Rows = (Vec::new(), Vec::new());
+                    for (point, w) in contact.points.iter() {
+                        let (_, normal, spread) =
+                            crate::spacetime::total_lagrangian::point_geometry(
+                                grid, &state.x, planes, &zero, point,
+                            );
+                        for &(q, c) in &spread {
+                            for a in 0..2 {
+                                rows.0.push((q, a, w * c * normal[a]));
+                                rows.1.push((q, a, w * c * normal.perp()[a]));
+                            }
+                        }
+                    }
+                    held.push((contact.key, rows, None));
+                }
+                _ => return None,
             }
-            let members = trace.functions.get(function)?;
-            let total: f64 = members.iter().map(|&(_, w)| w).sum();
-            if total <= 0.0 {
-                return None;
-            }
-            let points: Vec<(usize, f64)> = members
-                .iter()
-                .map(|&(r, w)| (state.outlines[0][r], w / total))
-                .collect();
-            held.push((contact.key, points, *planes.get(plane)?));
         }
         held.sort_by_key(|h| h.0);
+        // Each held condition's coefficient, one both ways (an anisotropic
+        // pair is not carried), and the conditions that stick: those with
+        // friction hold their tangential gap too.
+        let mut mus = Vec::with_capacity(held.len());
+        for (key, _, _) in &held {
+            let contact = cache.contacts.iter().find(|c| c.key == *key)?;
+            let bounds = friction.of(contact, &cache.planes, DVec2::X);
+            if bounds.negative != bounds.positive {
+                return None;
+            }
+            mus.push(bounds.negative);
+        }
+        let sticky: Vec<usize> = (0..held.len()).filter(|&h| mus[h] > 0.0).collect();
         let particles = state.particles;
         let points = state.x.len();
         let (System { unknowns, n, m, k }, memory, strain_limit) =
             damped_system(grid, (&state.mass, &state.v0, &state.solids), particles)?;
+        // About the loaded equilibrium when one is given
+        // (`TotalLagrangianState::loaded`): its tangent and the constant
+        // that makes the internal force `K_s u + c_s` to first order there.
+        let (k, offset, expansion) = match state.loaded.as_ref() {
+            Some(fs) if fs.len() == particles => {
+                let (ks, cs) = crate::spacetime::total_lagrangian::loaded_stiffness(
+                    grid,
+                    &unknowns,
+                    (&state.v0[..particles], &state.solids[..particles]),
+                    fs,
+                );
+                (ks, cs, fs.iter().map(|f| *f - DMat2::IDENTITY).collect())
+            }
+            _ => (k, vec![0.0; n], vec![DMat2::ZERO; particles]),
+        };
         let mut slot = vec![usize::MAX; grid.len];
         for (i, &u) in unknowns.iter().enumerate() {
             slot[u] = i;
@@ -287,23 +433,21 @@ impl Basis {
         // `G`: one row per held condition, `dg/du`; with friction, then one
         // per held condition along the wall, its tangential gap.
         let conditions = held.len();
-        let rows = if friction > 0.0 {
-            2 * conditions
-        } else {
-            conditions
-        };
+        let rows = conditions + sticky.len();
         let mut g = vec![0.0; rows * n];
-        for (h, (_, members, plane)) in held.iter().enumerate() {
-            for &(q, w) in members {
-                grid.visit(q, plane.axis, |kk, nn, _| {
+        for (h, (_, (normal_row, tangential_row), _)) in held.iter().enumerate() {
+            for &(q, a, w) in normal_row {
+                grid.visit(q, a, |kk, nn, _| {
                     if slot[kk] != usize::MAX {
-                        g[h * n + slot[kk]] += w * plane.inward * nn;
+                        g[h * n + slot[kk]] += w * nn;
                     }
                 });
-                if friction > 0.0 {
-                    grid.visit(q, 1 - plane.axis, |kk, nn, _| {
+            }
+            if let Some(j) = sticky.iter().position(|&c| c == h) {
+                for &(q, a, w) in tangential_row {
+                    grid.visit(q, a, |kk, nn, _| {
                         if slot[kk] != usize::MAX {
-                            g[(conditions + h) * n + slot[kk]] += w * nn;
+                            g[(conditions + j) * n + slot[kk]] += w * nn;
                         }
                     });
                 }
@@ -329,7 +473,22 @@ impl Basis {
             times(&zt, (r, n), &times(&m, (n, n), &z, r), r),
             times(&zt, (r, n), &times(&k, (n, n), &z, r), r),
         );
-        let (squared, psi, shift) = eigen_pairs(mz, &kz, r)?;
+        // Test-only: `EMERGE_PROBE_EIGEN_COMPARE` solves the pair both ways
+        // and prints the difference; `EMERGE_PROBE_REST_HOUSEHOLDER` keeps
+        // the Cholesky and Householder pairs.
+        #[cfg(all(test, feature = "experimental"))]
+        if std::env::var_os("EMERGE_PROBE_EIGEN_COMPARE").is_some() {
+            compare_eigen_pairs(&mz, &kz, r);
+        }
+        #[cfg(all(test, feature = "experimental"))]
+        let householder = std::env::var_os("EMERGE_PROBE_REST_HOUSEHOLDER").is_some();
+        #[cfg(not(all(test, feature = "experimental")))]
+        let householder = false;
+        let (squared, psi, shift) = if householder {
+            crate::spacetime::total_lagrangian::eigen_pairs_householder(&mz, &kz, r)?
+        } else {
+            eigen_pairs(mz, &kz, r)?
+        };
         // A zero mode: `omega^2` within the eigen-solve's own round-off of
         // its scale (Demmel and Veselic's relative accuracy).
         let floor = 64.0 * r as f64 * f64::EPSILON * shift.abs();
@@ -368,7 +527,7 @@ impl Basis {
             .unzip();
         let held_pairs = held
             .iter()
-            .flat_map(|(key, members, _)| members.iter().map(move |&(q, _)| (q, key.2)))
+            .flat_map(|(_, _, pairs)| pairs.iter().flatten().copied())
             .collect();
         let mut basis = Self {
             keys: held.iter().map(|(key, _, _)| *key).collect(),
@@ -387,11 +546,14 @@ impl Basis {
             coupling: Vec::new(),
             held_pairs,
             conditions,
-            friction,
+            mus,
+            sticky,
             #[cfg(all(test, feature = "experimental"))]
             g: g.clone(),
             linearisation: Vec::new(),
             tolerance: f64::INFINITY,
+            expansion,
+            offset,
             stable_time: None,
             memory,
             strain_limit,
@@ -435,14 +597,11 @@ impl Basis {
     /// condition's normal multiplier and, with friction, its cone faces `mu
     /// lambda_N + lambda_T` and `mu lambda_N - lambda_T`.
     pub(super) fn faces(&self, lambda: &[f64]) -> Vec<f64> {
-        if self.friction == 0.0 {
-            return lambda.to_vec();
-        }
         let (normal, tangential) = lambda.split_at(self.conditions);
         let mut faces = normal.to_vec();
-        for (&n, &t) in normal.iter().zip(tangential) {
-            faces.push(self.friction * n + t);
-            faces.push(self.friction * n - t);
+        for (&c, &t) in self.sticky.iter().zip(tangential) {
+            faces.push(self.mus[c] * normal[c] + t);
+            faces.push(self.mus[c] * normal[c] - t);
         }
         faces
     }
@@ -543,7 +702,16 @@ impl Rest {
             basis.unknowns.iter().map(|&u| full[u]).collect()
         };
         let u0 = project(&|p| state.x[p] - state.reference[p]);
-        let v0 = project(&|p| state.v[p]);
+        // The velocity the rest enters on: the last step's mean when kept
+        // (`TotalLagrangianState::step_mean_velocity`), else the end one.
+        let mean = state.step_mean_velocity.len() == particles;
+        let v0 = project(&|p| {
+            if mean {
+                state.step_mean_velocity[p]
+            } else {
+                state.v[p]
+            }
+        });
         let mut slot = vec![usize::MAX; grid.len];
         for (i, &u) in basis.unknowns.iter().enumerate() {
             slot[u] = i;
@@ -559,7 +727,12 @@ impl Rest {
                 });
             }
         }
-        let ku0 = times(&basis.k, (n, n), &u0, 1);
+        // The linear model's internal force at the start, `K u0 + c_s`.
+        let ku0: Vec<f64> = times(&basis.k, (n, n), &u0, 1)
+            .iter()
+            .zip(&basis.offset)
+            .map(|(ku, c)| ku + c)
+            .collect();
         let mv0 = times(&basis.m, (n, n), &v0, 1);
         let residual: Vec<f64> = load.iter().zip(&ku0).map(|(f, ku)| f - ku).collect();
         let forcing: Vec<f64> = basis.columns.iter().map(|c| dot(c, &residual)).collect();
@@ -693,7 +866,33 @@ impl Rest {
                 (t, length),
             )
         });
-        let mut entry_loss = 0.5 * dot(&v0, &mv0) - 0.5 * rate.iter().map(|r| r * r).sum::<f64>();
+        let modal_kinetic = 0.5 * rate.iter().map(|r| r * r).sum::<f64>();
+        // Entering on the mean, the loss is the ledger's kinetic energy (the
+        // end velocities') less the modes': the end velocity's flip at the
+        // held points (bounded by the step's error control: the controller's
+        // tries end on opposite parities of it, `held_rows_energy`) and the
+        // mean's part outside the constrained span.
+        let mut entry_loss = if mean {
+            (0..particles)
+                .map(|p| 0.5 * state.mass[p] * state.v[p].length_squared())
+                .sum::<f64>()
+                - modal_kinetic
+        } else {
+            0.5 * dot(&v0, &mv0) - modal_kinetic
+        };
+        #[cfg(all(test, feature = "experimental"))]
+        if mean {
+            let end: f64 = (0..particles)
+                .map(|p| 0.5 * state.mass[p] * state.v[p].length_squared())
+                .sum();
+            let mean_kinetic = 0.5 * dot(&v0, &mv0);
+            println!(
+                "rest entry on the mean velocity: end kinetic {end:.4e}, mean kinetic {mean_kinetic:.4e}, ghost (end - mean) {:.4e}, mean outside the span {:.4e}, modes {modal_kinetic:.4e}, tol^2 E0 / 4 = {:.4e}",
+                end - mean_kinetic,
+                mean_kinetic - modal_kinetic,
+                state.modal_tolerance * state.modal_tolerance * state.tolerance_energy / 4.0
+            );
+        }
         // The decayed modes' content turned into heat (`Basis::stable_time`):
         // over the time `t_s` the held set has been stable, the material's
         // exact flow keeps of each mode's state at most `|P_i(t_s)|`
@@ -729,8 +928,10 @@ impl Rest {
             damped.previous.clone_from(&damped.y);
             damped.entry_heat = heat;
         }
-        let free = state.outlines[0]
+        let free = state
+            .outlines
             .iter()
+            .flatten()
             .flat_map(|&q| (0..planes.len()).map(move |i| (q, i)))
             .filter(|pair| !basis.held_pairs.contains(pair))
             .map(|(q, i)| {
@@ -754,6 +955,24 @@ impl Rest {
             heat: Vec::new(),
             strain: 0.0,
         };
+        #[cfg(all(test, feature = "experimental"))]
+        super::handoff::trace(|| {
+            format!(
+                "rest: linear model's error {:.3e} against {:.3e}, worst (particle, constant, static |H|, modes' reach) {:?}, start |H| {:.3e}, rotation {:.3e} rad, strain |E| {:.3e}",
+                rest.linearisation_error(0.0),
+                rest.basis.tolerance,
+                rest.linearisation_parts(),
+                frobenius(rest.start_gradients[rest.linearisation_parts().0]),
+                {
+                    let f = rest.start_gradients[rest.linearisation_parts().0] + DMat2::IDENTITY;
+                    (f.x_axis.y - f.y_axis.x).atan2(f.x_axis.x + f.y_axis.y)
+                },
+                {
+                    let f = rest.start_gradients[rest.linearisation_parts().0] + DMat2::IDENTITY;
+                    0.5 * frobenius(f.transpose() * f - DMat2::IDENTITY)
+                }
+            )
+        });
         if rest.linearisation_error(0.0) > rest.basis.tolerance {
             return Err(Refused {
                 basis: Box::new(rest.basis),
@@ -786,14 +1005,10 @@ impl Rest {
         (0..self.start_gradients.len())
             .into_par_iter()
             .map(|p| {
-                let fixed = self
-                    .basis
-                    .gradients
-                    .iter()
-                    .zip(&modes)
-                    .fold(self.start_gradients[p], |g, (grad, &(centre, _))| {
-                        g + grad[p] * centre
-                    });
+                let fixed = self.basis.gradients.iter().zip(&modes).fold(
+                    self.start_gradients[p] - self.basis.expansion[p],
+                    |g, (grad, &(centre, _))| g + grad[p] * centre,
+                );
                 let b = frobenius(fixed)
                     + self
                         .basis
@@ -805,6 +1020,39 @@ impl Rest {
                 self.basis.linearisation[p] * b
             })
             .reduce(|| 0.0, f64::max)
+    }
+
+    /// Measurement only: the worst particle's (index, constant, static part,
+    /// modes' reach part) of `linearisation_error`.
+    #[cfg(all(test, feature = "experimental"))]
+    pub(crate) fn linearisation_parts(&self) -> (usize, f64, f64, f64) {
+        let modes: Vec<(f64, f64)> = (0..self.basis.omega.len())
+            .map(|i| match &self.damped {
+                Some(damped) if self.basis.omega[i] > 0.0 => (
+                    damped.offset[i],
+                    squared(&damped.y[i]).sqrt() / self.basis.omega[i],
+                ),
+                Some(_) => (0.0, self.reach(i, 0.0).1),
+                None => self.reach(i, 0.0),
+            })
+            .collect();
+        (0..self.start_gradients.len())
+            .map(|p| {
+                let fixed = self.basis.gradients.iter().zip(&modes).fold(
+                    self.start_gradients[p] - self.basis.expansion[p],
+                    |g, (grad, &(centre, _))| g + grad[p] * centre,
+                );
+                let spread: f64 = self
+                    .basis
+                    .gradients
+                    .iter()
+                    .zip(&modes)
+                    .map(|(grad, &(_, reach))| frobenius(grad[p]) * reach)
+                    .sum();
+                (p, self.basis.linearisation[p], frobenius(fixed), spread)
+            })
+            .max_by(|a, b| (a.1 * (a.2 + a.3)).total_cmp(&(b.1 * (b.2 + b.3))))
+            .unwrap_or_default()
     }
 
     /// Mode `i`'s coordinate and rate at `tau` after the start: a forced
@@ -847,14 +1095,12 @@ impl Rest {
     /// one inside the cone (empty without friction).
     #[cfg(all(test, feature = "experimental"))]
     pub(crate) fn cone_ratios(&self) -> Vec<f64> {
-        if self.basis.friction == 0.0 {
-            return Vec::new();
-        }
         let (normal, tangential) = self.multiplier.split_at(self.basis.conditions);
-        normal
+        self.basis
+            .sticky
             .iter()
             .zip(tangential)
-            .map(|(&n, &t)| t.abs() / (self.basis.friction * n))
+            .map(|(&c, &t)| t.abs() / (self.basis.mus[c] * normal[c]))
             .collect()
     }
 
@@ -1046,20 +1292,48 @@ pub(crate) fn held_keys(state: &TotalLagrangianState) -> Vec<ContactKey> {
     keys
 }
 
+/// Whether every body has a held contact: a body with none has no support,
+/// so under gravity it is in flight, not at rest.
+pub(crate) fn every_body_held(state: &TotalLagrangianState) -> bool {
+    let Some(cache) = state.cache.as_ref() else {
+        return false;
+    };
+    let mut held = vec![false; state.outlines.len()];
+    let body = |p: usize| state.outlines.iter().position(|o| o.contains(&p));
+    for contact in &cache.contacts {
+        for (point, _) in contact.points.iter() {
+            let segment = point.segment.map(|(a, _)| a);
+            for p in [Some(point.particle), point.partner, segment]
+                .into_iter()
+                .flatten()
+            {
+                if let Some(b) = body(p) {
+                    held[b] = true;
+                }
+            }
+        }
+    }
+    held.iter().all(|&h| h)
+}
+
 /// One frame of a lone body's rest carried by its constrained modes, when
 /// it may rest (`Rest`): the last two stepped frames ended on the same held
 /// set, and the bounds hold to the frame's end. False hands the frame to
 /// the step, the rest (if any) ended there.
 pub(crate) fn rest_frame(
     state: &mut TotalLagrangianState,
-    (planes, friction, gravity): (&[Plane], f64, DVec2),
+    (planes, friction, gravity): (&[Plane], Friction<'_>, DVec2),
     (t0, length, tolerance): (f64, f64, f64),
     dissipation: bool,
 ) -> bool {
     let t1 = t0 + length;
     if state.rest.is_none() {
         let keys = held_keys(state);
-        if keys.is_empty() || keys != state.last_held || state.flight.is_some() {
+        if keys.is_empty()
+            || keys != state.last_held
+            || state.flight.is_some()
+            || !every_body_held(state)
+        {
             #[cfg(all(test, feature = "experimental"))]
             super::handoff::trace(|| {
                 format!(
@@ -1078,7 +1352,7 @@ pub(crate) fn rest_frame(
         let kept = state.rest_basis.take();
         let basis = match kept {
             Some(basis) if basis.keys == keys => Some(basis),
-            _ => Basis::build(state, (&cache.grid, planes, friction)),
+            _ => Basis::build_with(state, (&cache.grid, planes, friction)),
         }
         .map(|mut basis| {
             basis.tolerance = tolerance;
@@ -1095,9 +1369,9 @@ pub(crate) fn rest_frame(
             let relaxing = state.solids[..state.particles]
                 .iter()
                 .any(|s| s.is_relaxing());
-            state.modal_rest_refused += u64::from(relaxing && friction == 0.0);
+            state.modal_rest_refused += u64::from(relaxing && !friction.any());
             #[cfg(all(test, feature = "experimental"))]
-            super::handoff::trace(|| format!("rest: refused, no basis (friction {friction})"));
+            super::handoff::trace(|| "rest: refused, no basis".to_string());
             return false;
         };
         let cache = state.cache.as_ref().expect("checked above");
