@@ -2,23 +2,25 @@
 
 A 2D physics engine for matter that flows, piles up, bends and breaks. Written in Rust.
 
-Soft and plastic solids, liquids, gas, snow, sand and soil. The laws come from published sources, cited in the code. emerge is a library, not a game engine: it moves matter, and the rest is up to your program.
+Soft and stiff solids, clay, liquids, gas, snow, sand and soil. The laws come from published sources, cited in the code. emerge is a library, not a game engine: it moves matter, and the rest is up to your program.
 
-It is under active development: there is no release yet, and the API can change. [VALIDATION.md](VALIDATION.md) lists what is tested and against what, [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) what is still wrong.
+It is under active development: there is no release yet, and the API will change. [CHANGELOG.md](CHANGELOG.md) says what breaks, [VALIDATION.md](VALIDATION.md) what is tested and against what, and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) what is still wrong.
 
 ## Try it
 
-With [Rust](https://rustup.rs) installed, from a clone of this repository:
+Install [Rust](https://rustup.rs), then:
 
 ```sh
+git clone https://github.com/erematorg/emerge-engine
+cd emerge-engine
 cargo run --example basic_sand --features render
 ```
 
-It opens a window with sand to push and pour. [examples/README.md](examples/README.md) lists the others.
+The first build takes a while, then a window opens with sand in it. The left mouse button pushes it, the right one pulls it, holding P pours more, and Escape quits. [examples/README.md](examples/README.md) lists the other scenes.
 
 ## Use it
 
-Clone the repository next to your project, then point Cargo at the folder:
+Put the clone next to your own project, then point Cargo at it in your `Cargo.toml`:
 
 ```toml
 [dependencies]
@@ -27,7 +29,7 @@ emerge = { package = "emerge-engine", path = "../emerge-engine" }
 
 A `git = ...` dependency does not work: Cargo cannot read SHA-256 repositories yet.
 
-[src/lib.rs](src/lib.rs) opens with a short example, and [ARCHITECTURE.md](ARCHITECTURE.md) explains its two solvers and the layout of the code.
+[src/lib.rs](src/lib.rs) opens with a short example, and [ARCHITECTURE.md](ARCHITECTURE.md) explains how the code is laid out.
 
 ## Take part
 
