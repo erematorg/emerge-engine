@@ -1,0 +1,4 @@
+[profile.ci]
+fail-fast = false
+# GPU tests need a real card: software adapters give other verdicts.
+default-filter = "not binary(gpu)"

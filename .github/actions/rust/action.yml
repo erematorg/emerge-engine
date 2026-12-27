@@ -1,0 +1,11 @@
+name: Rust
+description: The Rust version written in rust-toolchain.toml, and the build cache.
+runs:
+  using: composite
+  steps:
+    - run: rustup toolchain install
+      shell: bash
+    # Pull requests read the caches of main and save none: their space is limited.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      with:
+        save-if: ${{ github.ref == 'refs/heads/main' }}

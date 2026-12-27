@@ -5,183 +5,131 @@ on:
     branches: [main]
   pull_request:
 
-# A newer push to the same branch or pull request replaces the run in progress.
+# A newer push to a pull request replaces its run; every commit of main keeps its own.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
+  # Debug symbols are never read here; without them builds and archives are smaller.
+  CARGO_PROFILE_DEV_DEBUG: 0
+  CARGO_PROFILE_TEST_DEBUG: 0
 
 jobs:
   fmt:
     name: fmt
     runs-on: ubuntu-latest
+    timeout-minutes: 10
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
-          components: rustfmt
+          persist-credentials: false
+      - run: rustup toolchain install
       - run: cargo fmt --check
-      - name: every test file is run by a job or listed as run by hand
-        run: |
-          by_hand="contact_rebuild gpu gpu_parity parallel_scaling plastic_slab realtime_profile replay_ledger settled_slab wave_front_speed"
-          missing=0
-          for f in tests/*.rs; do
-            n=$(basename "$f" .rs)
-            grep -qE -- "--test $n( |\"|$)" .github/workflows/ci.yml && continue
-            case " $by_hand " in *" $n "*) continue ;; esac
-            echo "$n is run by no job"
-            missing=1
-          done
-          exit $missing
 
   clippy:
     name: clippy
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
-          components: clippy
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo clippy --all-targets --all-features -- -D warnings
+          persist-credentials: false
+      - uses: $/.github/actions/rust
+      - run: cargo clippy --keep-going --all-targets --all-features -- -D warnings
       # --all-features hides code that only builds with the default set.
-      - run: cargo clippy --all-targets -- -D warnings
+      - run: cargo clippy --keep-going --all-targets -- -D warnings
 
-  # Documentation examples, which `--lib` and `--test` skip, and the wave speed
-  # checks.
-  docs-and-waves:
-    name: docs and waves
+  # The examples written in the documentation.
+  docs:
+    name: docs
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - run: cargo test --all-features -j 2 --doc
-      - run: cargo test --all-features -j 2 --test wave_transit_density
+          persist-credentials: false
+      - uses: $/.github/actions/rust
+      - run: cargo test --all-features --doc
 
-  # Slow long-horizon tests are ignored here and run on demand by
-  # slow-tests.yml.
-  #
-  # Split by test target instead of one sequential run of all 24 test
-  # binaries. Previously a single job ran `cargo test` then
-  # `cargo test --all-features` back to back, i.e. every binary twice, in
-  # series -- measured at ~2h50m and FAILING on both platforms (run
-  # 32179465407). The suite genuinely is slow: several
-  # long-horizon stability tests run 60s+ each in debug on purpose (they are
-  # real correctness checks, not benchmarks). The fix is to stop running
-  # them end to end -- these shards run concurrently, so wall-clock is
-  # bounded by the SLOWEST shard rather than their sum.
-  #
-  # `--no-fail-fast` so one slow shard failing still reports the others.
-  test:
-    name: test ${{ matrix.shard }} (${{ matrix.os }})
+  # Every test is built once per system, then shared out between machines: a new
+  # test file needs no change here. Tests marked slow run in slow-tests.yml.
+  build-tests:
+    name: build tests (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
     strategy:
-      # Report every shard's real result rather than cancelling siblings on
-      # the first failure -- with physics suites, knowing WHICH ones broke is
-      # most of the diagnosis.
       fail-fast: false
       matrix:
         os: [ubuntu-latest, windows-latest]
-        shard:
-          # The two known-heaviest suites get their own shard each: measured
-          # locally at ~20 min (lib) and 13+ min (grains_grid_coupling), with
-          # accuracy longer still.
-          - lib
-          - accuracy
-          - physics
-          - grains
-          - rods
-          - precise
-          - norton
-          - rest
-        include:
-          - shard: lib
-            args: "--lib"
-          - shard: accuracy
-            args: "--test accuracy"
-          - shard: physics
-            args: "--test physics_correctness --test solver --test implicit_corotated_substep"
-          - shard: grains
-            args: >-
-              --test grains_grid_coupling --test grains_repose_angle
-              --test grains_pi_collisions --test grain_newtons_cradle
-          - shard: rods
-            args: >-
-              --test rod_gravitropism --test rod_gravitropism_whole_organ
-              --test rod_grid_coupling --test rod_growth
-              --test rod_network_branching --test rod_network_rigid_joints
-              --test rod_phototropism --test rod_plasticity_integration
-              --test rod_sleep_wake --test rod_soil_anchorage
-          # The total Lagrangian solver, the engine's target path. Norton is the
-          # slowest of them (measured locally at ~14 min), so it runs alone.
-          - shard: precise
-            args: >-
-              --test total_lagrangian_path --test modal_flight
-              --test kelvin_voigt_bar --test liquid_water --test zener
-          - shard: norton
-            args: "--test norton"
-          - shard: rest
-            args: >-
-              --test autonomous_locomotion --test diagnostics
-              --test extensibility --test orbital_mechanics
-              --test particle_neighbor_momentum_transfer
-              --test perf_particle_scaling --test self_gravitating_body
-              --test stress --test spawn_contract --test orbital_laws
-              --test subsystem_time_steps
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      # No GPU tests here: software adapters (lavapipe, D3D12 WARP) disagree
-      # with real GPUs, so the GPU suite runs by hand on real hardware (see
-      # CONTRIBUTING.md, "Tests the CI does not run").
-      # -j 2: building every integration test binary against
-      # gpu+render+experimental at full parallelism can exhaust available
-      # memory and crash the linker (STATUS_STACK_BUFFER_OVERRUN, confirmed
-      # reproducible and confirmed fixed by capping parallelism -- not a code
-      # bug, see CONTRIBUTING.md).
-      - name: test (${{ matrix.shard }}, all features)
-        run: cargo test --all-features -j 2 --no-fail-fast ${{ matrix.args }}
+          persist-credentials: false
+      - uses: $/.github/actions/rust
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest
+      - run: cargo nextest archive --all-features --archive-file tests.tar.zst
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tests-${{ matrix.os }}
+          path: tests.tar.zst
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
 
-  # The no-features (CPU-only) path still needs real coverage, but running the
-  # WHOLE suite twice was half the original cost. The default-feature build is
-  # about proving the CPU-only path compiles and its core physics runs -- the
-  # exhaustive per-suite coverage above already runs with all features on.
+  test:
+    name: test ${{ matrix.part }} (${{ matrix.os }})
+    needs: build-tests
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        part: [1/6, 2/6, 3/6, 4/6, 5/6, 6/6]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          persist-credentials: false
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: tests-${{ matrix.os }}
+      # Called by its own name, nextest needs no Rust toolchain to run an archive.
+      - run: >-
+          cargo-nextest nextest run --archive-file tests.tar.zst --workspace-remap .
+          --profile ci --partition slice:${{ matrix.part }}
+
+  # The default features alone: the engine builds and runs without the GPU code.
   test-no-features:
     name: test (no features, CPU-only path)
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          persist-credentials: false
+      - uses: $/.github/actions/rust
       - run: cargo test --lib --test solver --test diagnostics --test extensibility
 
   publish-dry-run:
     name: publish dry-run
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+          persist-credentials: false
+      - uses: $/.github/actions/rust
       - run: cargo publish --dry-run
 
   # The one check a pull request needs to be merged: every job above passed. A
@@ -190,8 +138,9 @@ jobs:
     name: all checks passed
     # A skipped check counts as passed, so this one always runs.
     if: always()
-    needs: [fmt, clippy, docs-and-waves, test, test-no-features, publish-dry-run]
+    needs: [fmt, clippy, docs, build-tests, test, test-no-features, publish-dry-run]
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     steps:
       - env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
