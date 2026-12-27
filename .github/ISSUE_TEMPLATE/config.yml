@@ -1,3 +1,6 @@
-# Questions are welcome (see CONTRIBUTING.md) and no form covers them,
-# so a blank issue stays available.
+# Nothing has to fit a form, so a blank issue stays available.
 blank_issues_enabled: true
+contact_links:
+  - name: Question, idea or show and tell
+    url: https://github.com/erematorg/emerge-engine/discussions
+    about: Anything open-ended goes in the discussions.

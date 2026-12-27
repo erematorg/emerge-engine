@@ -99,18 +99,6 @@ impl StomakhinMaterial {
         let (lambda, mu) = lame_from_young(young_modulus, poisson_ratio);
         Self::new(lambda, mu, 10.0, 0.025, 0.0075, 0.6, 20.0)
     }
-
-    /// Low cohesion: ξ=5, tight compression (θ_c=0.01), tight stretch (θ_s=0.003). Loose powder regime.
-    pub fn low_cohesion(young_modulus: f32, poisson_ratio: f32) -> Self {
-        let (lambda, mu) = lame_from_young(young_modulus, poisson_ratio);
-        Self::new(lambda, mu, 5.0, 0.01, 0.003, 0.5, 20.0)
-    }
-
-    /// High cohesion: ξ=15, relaxed compression (θ_c=0.04), minimal stretch (θ_s=0.005). Packed/wet regime.
-    pub fn high_cohesion(young_modulus: f32, poisson_ratio: f32) -> Self {
-        let (lambda, mu) = lame_from_young(young_modulus, poisson_ratio);
-        Self::new(lambda, mu, 15.0, 0.04, 0.005, 0.6, 20.0).with_cohesion(800.0)
-    }
 }
 
 impl FromSI<SnowProps> for StomakhinMaterial {

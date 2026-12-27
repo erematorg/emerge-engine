@@ -65,7 +65,7 @@ pub use gravitropism::{
 };
 pub use growth::{Growth, GrowthResistance, apply_growth};
 pub use implicit::{RodImplicitStepParams, step_rod_implicit};
-pub use integrator::{apply_mass_scaling_for_target_dt, rod_cfl_dt, step_rod};
+pub use integrator::{rod_cfl_dt, step_rod};
 pub use network::{
     NetworkBendingVertex, NetworkEdge, RodNetwork, YBranchSpec, build_y_branch,
     compute_network_internal_forces, network_cfl_dt, step_network,

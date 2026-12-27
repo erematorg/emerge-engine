@@ -1,0 +1,10 @@
+cff-version: 1.2.0
+message: If you use emerge in your work, please cite it.
+title: emerge
+type: software
+authors:
+  - name: Eremat
+repository-code: https://github.com/erematorg/emerge-engine
+license:
+  - MIT
+  - Apache-2.0

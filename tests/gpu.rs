@@ -1499,8 +1499,7 @@ mod gpu_tests {
             return;
         }
         // `adaptive_timestep: false` forces exactly one substep of size `dt` on
-        // both backends (the convention `SimConfig::unsafe_defaults()` uses for
-        // exact-deterministic tests). With adaptive stepping, CPU and GPU pick
+        // both backends. With adaptive stepping, CPU and GPU pick
         // different substep counts for this scene (cpu=2, gpu=1), a separate
         // CFL-selection difference outside this test's scope, which checks the
         // shock-viscosity term itself.

@@ -102,7 +102,7 @@ pub struct BinghamFluidMaterial {
 
 impl BinghamFluidMaterial {
     /// Construct directly from grid-native parameters -- NOT SI units.
-    /// Prefer [`Self::low_yield`]/[`Self::medium_yield`]/[`Self::high_yield`]
+    /// Prefer [`Self::low_yield`]/[`Self::high_yield`]
     /// for a mud/viscoplastic-fluid preset.
     pub const fn new(
         rest_density: f32,
@@ -134,19 +134,9 @@ impl BinghamFluidMaterial {
         Self::new(rest_density, 0.5, eos_stiffness, 7.0, 100.0)
     }
 
-    /// High yield stress, high viscosity: τ₀=1000 Pa, η=500 Pa·s. Basaltic lava regime.
-    pub fn viscous_high_yield(rest_density: f32, eos_stiffness: f32) -> Self {
-        Self::new(rest_density, 500.0, eos_stiffness, 7.0, 1000.0)
-    }
-
     /// Low yield stress, low viscosity: τ₀=1 Pa, η=0.01 Pa·s. Biological cytoplasm regime.
     pub fn low_yield(rest_density: f32, eos_stiffness: f32) -> Self {
         Self::new(rest_density, 0.01, eos_stiffness, 7.0, 1.0)
-    }
-
-    /// Medium yield stress, medium viscosity: τ₀=10 Pa, η=0.1 Pa·s. Dense biological fluid regime.
-    pub fn medium_yield(rest_density: f32, eos_stiffness: f32) -> Self {
-        Self::new(rest_density, 0.1, eos_stiffness, 7.0, 10.0)
     }
 
     /// Compute deviatoric Bingham stress from the APIC velocity gradient C.

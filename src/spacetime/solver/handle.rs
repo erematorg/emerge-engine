@@ -1,7 +1,5 @@
 //! Typed handles for materials and particle groups.
 
-use crate::solver::body_state::BodyState;
-
 /// Typed handle for a registered material.
 ///
 /// Wraps a `u32` material ID. Use instead of raw integers to prevent
@@ -91,10 +89,4 @@ impl std::fmt::Display for ParticleGroup {
             None => write!(f, "group(tag={})", self.tag),
         }
     }
-}
-
-/// Aggregate BodyState for a tag -- delegates to Simulation::group_state.
-/// Kept here for callers that hold a ParticleGroup and want a one-liner.
-pub const fn group_state_of(_group: ParticleGroup, state: BodyState) -> BodyState {
-    state
 }

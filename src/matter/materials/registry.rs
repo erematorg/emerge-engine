@@ -1,10 +1,10 @@
 use glam::Mat2;
 
 use crate::materials::{
-    BinghamFluidMaterial, ConstitutiveModel, CorotatedMaterial, DruckerPragerMaterial,
-    GranularFluidMaterial, MaterialModel, MaterialParams, MuIRheologyMaterial, NaccMaterial,
-    NeoHookeanMaterial, NewtonianFluidMaterial, NoCompressionMaterial, RankineMaterial,
-    StomakhinMaterial, ViscoelasticMaterial, VonMisesMaterial,
+    BinghamFluidMaterial, CorotatedMaterial, DruckerPragerMaterial, GranularFluidMaterial,
+    MaterialModel, MaterialParams, MuIRheologyMaterial, NaccMaterial, NeoHookeanMaterial,
+    NewtonianFluidMaterial, NoCompressionMaterial, RankineMaterial, StomakhinMaterial,
+    ViscoelasticMaterial, VonMisesMaterial,
 };
 use crate::particle::Particles;
 
@@ -436,11 +436,6 @@ impl MaterialRegistry {
     ) -> Option<f32> {
         self.get(material_id)
             .current_friction_coefficient(particles, i)
-    }
-
-    /// Returns the constitutive model for the given material ID.
-    pub fn constitutive_model_of(&self, material_id: u32) -> ConstitutiveModel {
-        self.get(material_id).constitutive_model()
     }
 
     /// Bitmask of the constitutive models present (bit `m` set when some registered

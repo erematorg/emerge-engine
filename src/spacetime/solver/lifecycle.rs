@@ -348,16 +348,6 @@ impl Simulation {
         MaterialHandle(id)
     }
 
-    /// Builder variant of `register_material` -- chains with other `.with_*` calls.
-    /// Note: returns `(Self, MaterialHandle)` so the handle is accessible.
-    pub fn with_registered_material(
-        mut self,
-        material: Box<dyn MaterialModel>,
-    ) -> (Self, MaterialHandle) {
-        let handle = self.register_material(material);
-        (self, handle)
-    }
-
     pub fn with_material(mut self, material_id: u32, material: Box<dyn MaterialModel>) -> Self {
         self.set_material(material_id, material);
         self

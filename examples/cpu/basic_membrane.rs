@@ -126,11 +126,10 @@ const MEMBRANE_YOUNG_MODULUS_PA: f32 = 5.0e4;
 // Undocumented against this specific tissue (Swartz's own papers report
 // the modulus, not a Poisson ratio) -- 0.45 matches this engine's existing
 // convention for soft, near-incompressible biological tissue (see
-// `physical_props.rs`'s `SOFT_ELASTIC`/`cytoplasmic_preset`, both 0.45).
+// `physical_props.rs`'s `SOFT_ELASTIC`, 0.45).
 const MEMBRANE_POISSON_RATIO: f32 = 0.45;
 // Live skin/collagen-elastin tissue density -- same order as this engine's
-// other soft-tissue presets (`SOFT_VISCOELASTIC` 1100, `cytoplasmic_preset`
-// 1050 kg/m3), close to water as real soft tissue generally is.
+// `SOFT_VISCOELASTIC` (1100 kg/m3), close to water as real soft tissue generally is.
 const MEMBRANE_DENSITY_KG_M3: f32 = 1100.0;
 
 /// SI -> grid Lamé conversion; `config` must carry the `dx_meters` this
