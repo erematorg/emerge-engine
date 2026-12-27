@@ -51,6 +51,17 @@ pub use kinematic_obstacle::KinematicCircleBoundary;
 pub use slip::SlipBoundary;
 pub use static_box::StaticBoxBoundary;
 
+/// A wall, a floor or an obstacle.
+///
+/// Implement it on your own type and hand it to
+/// [`Simulation::add_boundary_condition`](crate::Simulation::add_boundary_condition).
+/// Two methods are required: `apply_to_grid_velocity`, the physics of the
+/// contact, and `clamp_particle_position`, the last resort that keeps particles
+/// on the grid. `tests/extensibility.rs` holds complete walls written outside
+/// the crate.
+///
+/// The precise path reads `domain_walls` only, and refuses a boundary without
+/// them.
 pub trait BoundaryCondition: Send + Sync + core::fmt::Debug {
     /// Correct one grid node's velocity, returning the specific kinetic
     /// energy this correction DISSIPATED as friction (grid velocity-squared

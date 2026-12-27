@@ -202,19 +202,32 @@ impl<T: core::any::Any> AsAny for T {
     }
 }
 
+/// A constitutive law: the stress a particle's state gives.
+///
+/// Implement it on your own type and hand it to
+/// [`Simulation::register_material`](crate::Simulation::register_material).
+/// Every method has a default. An elastic law writes `kirchhoff_stress` and
+/// `timestep_bound`: the default bound is infinite, so a stiff law without its
+/// own is stepped too far. A law with memory, plastic for example, also writes
+/// `update_particle`. `tests/extensibility.rs` holds a complete law written
+/// outside the crate.
+///
+/// The explicit solver runs any such law. The precise path does not yet: it
+/// refuses a material it does not know.
 pub trait MaterialModel: Send + Sync + core::fmt::Debug + AsAny {
     /// Which constitutive law this material implements.
     /// Used by the GPU shader to select the correct stress branch per particle.
     fn constitutive_model(&self) -> ConstitutiveModel {
         ConstitutiveModel::Fallback
     }
-    // Returns the Kirchhoff-like stress used by the transfer kernel.
-    // The kernel applies geometry/time factors (dt, kernel_d_inverse, cell_dist, weight).
+
+    /// The Kirchhoff stress of particle `i`, in the grid's units. The transfer
+    /// to the grid applies the geometry and time factors.
     fn kirchhoff_stress(&self, _particles: &Particles, _i: usize) -> Mat2 {
         Mat2::ZERO
     }
 
-    // Returns the particle volume used in the stress contribution.
+    /// The volume the stress of particle `i` acts on.
     fn stress_volume(&self, particles: &Particles, i: usize) -> f32 {
         particles.initial_volume[i]
     }
