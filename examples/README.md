@@ -1,7 +1,8 @@
 # Examples
 
 Run every command from the repository root. A debug build is enough to read the
-code. For smoother frames, add `--profile quick`.
+code. For smoother frames, add `--profile quick`. The window examples draw with
+wgpu and winit directly.
 
 The files in `gui_common/` and `scenes/`, and `cpu/bingham_slump_scene.rs` and
 `cpu/vonmises_clay_scene.rs`, are shared code. They are not examples.

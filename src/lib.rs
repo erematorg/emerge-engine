@@ -33,8 +33,8 @@
 //! let frame = sim.total_lagrangian_frame().expect("the path is on");
 //! ```
 //!
-//! The explicit solver's quick start is in the root `README.md`. Each top-level module is one
-//! domain of physics, and each folder has a `README.md` that says what it owns:
+//! The explicit solver's quick start is in `src/spacetime/solver/README.md`. Each top-level
+//! module is one domain of physics, and each folder has a `README.md` that says what it owns:
 //!
 //! - `matter`: what a substance is: particle state and constitutive laws
 //! - `forces`: what acts on matter from outside, and the laws of walls and contact
