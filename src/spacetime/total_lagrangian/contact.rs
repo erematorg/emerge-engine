@@ -185,7 +185,7 @@ pub(crate) fn tangential_penalty(
         .iter()
         .map(|row| row.iter().map(|e| e.abs()).sum::<f64>())
         .fold(0.0f64, f64::max);
-    (largest > 0.0).then(|| 1.0 / largest)
+    (largest > 0.0).then_some(1.0 / largest)
 }
 
 /// A contact's tolerance on the gap it leaves at the step's end: a
