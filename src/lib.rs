@@ -11,7 +11,8 @@
 //!
 //! Quick start on the precise path (`examples/cpu/tl_live.rs` is the full program):
 //!
-//! ```text
+//! ```rust
+//! # extern crate emerge_engine as emerge;
 //! use emerge::prelude::*;
 //!
 //! let config = SimConfig::earth(40, 0.01, 1.0 / 60.0)

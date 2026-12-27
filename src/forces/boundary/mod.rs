@@ -57,11 +57,54 @@ pub use static_box::StaticBoxBoundary;
 /// [`Simulation::add_boundary_condition`](crate::Simulation::add_boundary_condition).
 /// Two methods are required: `apply_to_grid_velocity`, the physics of the
 /// contact, and `clamp_particle_position`, the last resort that keeps particles
-/// on the grid. `tests/extensibility.rs` holds complete walls written outside
-/// the crate.
+/// on the grid.
 ///
 /// The precise path reads `domain_walls` only, and refuses a boundary without
 /// them.
+///
+/// # Examples
+///
+/// A floor without friction, at a height in cells.
+///
+/// ```rust
+/// # extern crate emerge_engine as emerge;
+/// use emerge::prelude::*;
+///
+/// #[derive(Debug)]
+/// struct Floor {
+///     height: usize,
+/// }
+///
+/// impl BoundaryCondition for Floor {
+///     // Nothing moves down through it. It does not rub, so it makes no heat.
+///     fn apply_to_grid_velocity(&self, cell: usize, grid_res: usize, v: &mut Vec2) -> f32 {
+///         if cell % grid_res <= self.height {
+///             v.y = v.y.max(0.0);
+///         }
+///         0.0
+///     }
+///
+///     fn clamp_particle_position(&self, x: Vec2, grid_res: usize) -> Vec2 {
+///         let far = grid_res as f32 - 2.0;
+///         x.clamp(Vec2::new(2.0, self.height as f32), Vec2::splat(far))
+///     }
+/// }
+///
+/// let config = SimConfig::earth(32, 0.01, 1.0 / 60.0);
+/// let mut sim = Simulation::empty(config);
+/// sim.add_boundary_condition(Box::new(Floor { height: 8 }));
+/// let (lambda, mu) = config.lame_from_si(1.0e5, 0.3);
+/// let soft = sim.register_material(Box::new(NeoHookeanMaterial::new(lambda, mu)));
+/// sim.add_body(
+///     SpawnRegion::for_sim(&config)
+///         .box_of(IVec2::splat(6))
+///         .at(Vec2::splat(16.0))
+///         .spacing(0.5)
+///         .material(soft.id()),
+/// );
+/// sim.step_n(20);
+/// assert!(sim.particles().x.iter().all(|x| x.y >= 8.0));
+/// ```
 pub trait BoundaryCondition: Send + Sync + core::fmt::Debug {
     /// Correct one grid node's velocity, returning the specific kinetic
     /// energy this correction DISSIPATED as friction (grid velocity-squared

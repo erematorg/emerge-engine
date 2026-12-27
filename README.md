@@ -31,6 +31,8 @@ A `git = ...` dependency does not work: Cargo cannot read SHA-256 repositories y
 
 [src/lib.rs](src/lib.rs) opens with a short example, and [ARCHITECTURE.md](ARCHITECTURE.md) explains how the code is laid out.
 
+You can bring your own material, force or wall without changing the engine: [plug in your own code](src/spacetime/solver/README.md#extension-seams).
+
 ## Take part
 
 Questions and ideas go in the [discussions](https://github.com/erematorg/emerge-engine/discussions), problems in the [issues](https://github.com/erematorg/emerge-engine/issues). [CONTRIBUTING.md](CONTRIBUTING.md) says how to start.

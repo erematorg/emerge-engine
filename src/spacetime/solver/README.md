@@ -104,6 +104,7 @@ not carry, with the reason.
 | Phase change | phase rules (`Fn(&Particle) -> Option<u32>`) | per substep |
 | Observation | `DiagnosticsRegistry` plugins | when the caller collects |
 
+`MaterialModel`, `Field` and `BoundaryCondition` each open with a short example to copy.
 `tests/extensibility.rs` implements a `MaterialModel`, a `Field`, a
 `BoundaryCondition`, a `DiagnosticsPlugin` and a phase rule from outside the crate,
 against `emerge::prelude::*` alone.

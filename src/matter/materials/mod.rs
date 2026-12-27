@@ -209,11 +209,55 @@ impl<T: core::any::Any> AsAny for T {
 /// Every method has a default. An elastic law writes `kirchhoff_stress` and
 /// `timestep_bound`: the default bound is infinite, so a stiff law without its
 /// own is stepped too far. A law with memory, plastic for example, also writes
-/// `update_particle`. `tests/extensibility.rs` holds a complete law written
-/// outside the crate.
+/// `update_particle`.
 ///
 /// The explicit solver runs any such law. The precise path does not yet: it
 /// refuses a material it does not know.
+///
+/// # Examples
+///
+/// A rubber block falls on the floor. The law is the compressible neo-Hookean
+/// solid of Simo and Pister, `tau = mu (F F^T - I) + lambda ln J I`.
+///
+/// ```rust
+/// # extern crate emerge_engine as emerge;
+/// use emerge::prelude::*;
+///
+/// #[derive(Debug)]
+/// struct Rubber {
+///     lambda: f32,
+///     mu: f32,
+/// }
+///
+/// impl MaterialModel for Rubber {
+///     fn kirchhoff_stress(&self, particles: &Particles, i: usize) -> Mat2 {
+///         let f = particles.deformation_gradient[i];
+///         (f * f.transpose() - Mat2::IDENTITY) * self.mu
+///             + Mat2::IDENTITY * (self.lambda * f.determinant().ln())
+///     }
+///
+///     // A step is shorter than the time a pressure wave takes to cross a cell.
+///     fn timestep_bound(&self, density: f32, _: f32, cell: f32, cfl: f32, _: f32) -> f32 {
+///         cfl * cell * (density / (self.lambda + 2.0 * self.mu)).sqrt()
+///     }
+/// }
+///
+/// // 32 cells of 1 cm, 60 frames a second, and a rubber of 100 kPa.
+/// let config = SimConfig::earth(32, 0.01, 1.0 / 60.0);
+/// let (lambda, mu) = config.lame_from_si(1.0e5, 0.3);
+///
+/// let mut sim = Simulation::empty(config);
+/// let rubber = sim.register_material(Box::new(Rubber { lambda, mu }));
+/// sim.add_body(
+///     SpawnRegion::for_sim(&config)
+///         .box_of(IVec2::splat(6))
+///         .at(Vec2::splat(16.0))
+///         .spacing(0.5)
+///         .material(rubber.id()),
+/// );
+/// sim.step_n(10);
+/// assert!(sim.particles().x.iter().all(|x| x.is_finite() && x.y < 19.0));
+/// ```
 pub trait MaterialModel: Send + Sync + core::fmt::Debug + AsAny {
     /// Which constitutive law this material implements.
     /// Used by the GPU shader to select the correct stress branch per particle.
