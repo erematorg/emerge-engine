@@ -183,3 +183,18 @@ jobs:
           toolchain: stable
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
       - run: cargo publish --dry-run
+
+  # The one check a pull request needs to be merged: every job above passed. A
+  # new job must be added to `needs`, or it is not waited for.
+  passed:
+    name: all checks passed
+    # A skipped check counts as passed, so this one always runs.
+    if: always()
+    needs: [fmt, clippy, docs-and-waves, test, test-no-features, publish-dry-run]
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
