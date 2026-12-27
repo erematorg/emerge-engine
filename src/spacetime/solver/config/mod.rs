@@ -485,19 +485,6 @@ impl SimConfig {
         }
     }
 
-    /// Stripped-down config with adaptive timestepping and state projection disabled.
-    ///
-    /// Use only for: unit tests that need exact deterministic substeps, benchmarks
-    /// where you want to measure a fixed workload, or comparing against an external reference.
-    /// Never use for real simulations -- J can go negative and NaN-cascade.
-    pub fn unsafe_defaults() -> Self {
-        Self {
-            adaptive_timestep: false,
-            project_invalid_state: false,
-            ..Self::default()
-        }
-    }
-
     /// Earth-scale simulation preset.
     ///
     /// Sets gravity and the unit scale from the cell size, so materials built

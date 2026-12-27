@@ -99,8 +99,7 @@ pub fn rod_cfl_dt(rod: &RodPoints, material: &RodMaterial, fraction: f32) -> f32
 }
 
 /// Point `i`'s Gershgorin row sums of the linearised stiffness `K` (N/m) and
-/// damping `C` (N s/m), about the straight rest state, shared by
-/// `rod_cfl_dt` and `apply_mass_scaling_for_target_dt`.
+/// damping `C` (N s/m), about the straight rest state, used by `rod_cfl_dt`.
 ///
 /// Axial: each edge is a spring `EA / l0` and a dashpot `c_a` along it, a
 /// 2x2 block `[[1, -1], [-1, 1]]`, so each adjacent edge adds twice its
@@ -152,32 +151,6 @@ fn point_stability_sums(rod: &RodPoints, material: &RodMaterial, i: usize) -> (f
         c_sum += material.bending_damping * row;
     }
     (k_sum, c_sum)
-}
-
-/// Mass scaling (a standard explicit-dynamics technique, e.g. LS-DYNA's own
-/// `*CONTROL_TIMESTEP` option): raise a point's own inertia just enough
-/// that `rod_cfl_dt` reaches `target_dt` at `fraction`. Only ever raises
-/// mass, and changes real dynamics (gravity, wind, push response), so it is
-/// an opt-in call, never applied silently.
-///
-/// From `rod_cfl_dt`: with `tau = target_dt / fraction`, `omega^2 = K / m`
-/// and `b = C / m`, `4 / (b + sqrt(b^2 + 4 omega^2)) >= tau` exactly when
-/// `m >= (K tau^2 + 2 C tau) / 4`.
-pub fn apply_mass_scaling_for_target_dt(
-    rod: &mut RodPoints,
-    material: &RodMaterial,
-    fraction: f32,
-    target_dt: f32,
-) {
-    let tau = target_dt / fraction;
-    for i in 0..rod.len() {
-        if rod.pinned[i] != 0 {
-            continue;
-        }
-        let (k, c) = point_stability_sums(rod, material, i);
-        let m_required = (k * tau * tau + 2.0 * c * tau) / 4.0;
-        rod.mass[i] = rod.mass[i].max(m_required);
-    }
 }
 
 #[cfg(test)]

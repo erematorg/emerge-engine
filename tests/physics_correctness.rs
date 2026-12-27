@@ -1636,7 +1636,7 @@ fn bingham_lava_stable() {
 }
 
 /// Violent impact for the preset `bingham_lava_stable` settles gently. Uses
-/// `viscous_high_yield(2700.0, 1.0e5)`, the combination shown stable in this file, not
+/// 1000 Pa of yield stress and 500 Pa s, the combination shown stable in this file, not
 /// `high_yield(1500.0, 1.0e4)`, which shows an unresolved deep instability in
 /// `bingham_mud_stable_under_gravity`/`bingham_j_positive` (see their `#[ignore]`
 /// reasons). Same template as `fluid_impact_shows_real_free_surface_splash_separation`.
@@ -3795,7 +3795,7 @@ fn pressure_trends_upward_with_depth<M: MaterialModel + Clone + 'static>(materia
 }
 
 /// Self-caught correction: the first version used `yield_stress=5.0`
-/// (this material's own `medium_yield`-class magnitude) and the trend came
+/// (between the material's `low_yield` and `high_yield`) and the trend came
 /// out INVERTED (shallow=36.6 > deep=29.5) -- at these particle-scale shear
 /// stresses that yield stress was high enough to keep the column behaving as
 /// a near-rigid plug (Bingham's own defining behavior below yield), which
@@ -3957,14 +3957,14 @@ fn nacc_preconsolidates_more_under_deeper_self_weight() {
 /// loose powder under the same load.
 ///
 /// Single-variable design: both piles use the same base material (same lambda/mu and
-/// plasticity); only `cohesion_coeff` differs (0.0 vs 800.0, `high_cohesion`'s value).
+/// plasticity); only `cohesion_coeff` differs (0.0 vs 800.0).
 /// The angle of repose is not measured here (see the sand repose-angle tests).
 #[test]
 fn snow_compacts_and_hardens_under_self_weight_and_cohesion_resists_compaction() {
     // Snow stiffness as in the other snow tests here (e.g.
     // `StomakhinMaterial::new(38_889.0, 58_333.0, ...)`, from Stomakhin 2013's
-    // canonical E=1.4e5, nu=0.2). `cohesion_coeff=800.0` (`high_cohesion`'s
-    // value) is calibrated against this stiffness: against ~50x softer values
+    // canonical E=1.4e5, nu=0.2). `cohesion_coeff=800.0`
+    // is calibrated against this stiffness: against ~50x softer values
     // (lambda=1000/mu=800) the cohesive term overwhelms the elastic restoring
     // force and mean_jp rises to 1.78 instead of compacting.
     let lambda = 38_889.0f32;

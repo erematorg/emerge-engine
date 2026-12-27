@@ -98,11 +98,6 @@ impl ViscoelasticMaterial {
     pub fn moderately_compressible(young_modulus: f32, viscosity: f32) -> Self {
         Self::from_young_modulus(young_modulus, 0.40, viscosity)
     }
-
-    /// Dense rubber-like material (e.g. intervertebral disc): ν=0.45.
-    pub fn rubber_damper(young_modulus: f32, viscosity: f32) -> Self {
-        Self::from_young_modulus(young_modulus, 0.45, viscosity)
-    }
 }
 
 impl FromSI<Viscoelastic> for ViscoelasticMaterial {

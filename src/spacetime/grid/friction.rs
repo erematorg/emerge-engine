@@ -10,8 +10,7 @@ use super::{FxU32BuildHasher, Grid, flat_index};
 /// `contact::ContactCell`'s own already-proven shape: a sparse side
 /// map keyed the same way as the main `cells`, only ever allocated at
 /// nodes a friction-reporting particle actually touches, with its own
-/// dirty list so `has_friction_activity()` gates every extra cost to zero
-/// for a scene with no granular material.
+/// dirty list, so averaging visits only those nodes.
 ///
 /// `friction_mass` is tracked SEPARATELY from `Cell::mass` (not reused) --
 /// a mixed-material node (e.g. sand sharing a node with an elastic solid)
@@ -125,14 +124,6 @@ impl Grid {
             .get(&(idx as u32))
             .filter(|c| c.friction_mass > 0.0)
             .map(|c| c.friction)
-    }
-
-    /// True if any friction-reporting particle touched the grid this
-    /// substep. Gates the extra MIBF work in P2G/boundary application --
-    /// when false (every scene with no granular material active), those
-    /// paths run their original, unmodified logic.
-    pub const fn has_friction_activity(&self) -> bool {
-        !self.friction_dirty.is_empty()
     }
 
     /// Same as `active_cells_with_index_mut`, additionally yielding each

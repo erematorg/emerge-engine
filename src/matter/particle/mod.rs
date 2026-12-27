@@ -167,17 +167,6 @@ impl Particle {
         }
     }
 
-    /// Recompute volume and density from a known elastic Jacobian `J=det(F)`.
-    ///
-    /// Used by generic solid/plastic material updates. Strict WC-MPM liquids
-    /// own `V=V0 J` and `rho=rho0/J` through their continuity update and do
-    /// not call this clamping helper.
-    #[inline]
-    pub fn sync_volume_and_density(&mut self, j: f32) {
-        self.volume = (self.initial_volume * j).max(1.0e-6);
-        self.density = self.mass / self.volume;
-    }
-
     /// View a particle slice as raw bytes for wgpu buffer upload.
     ///
     /// Byte view of a particle slice -- zero-cost, safe via `bytemuck::Pod`.

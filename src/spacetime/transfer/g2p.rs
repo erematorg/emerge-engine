@@ -301,7 +301,7 @@ pub fn gather_grid_to_particles(
     // SAFETY: `(0..active_count).into_par_iter()` is an IndexedParallelIterator
     // -- every index in range is visited by exactly one task, so every pointer
     // offset below is to a distinct particle's own memory. Same
-    // "unique indices never alias" argument `Grid::active_cells_mut` already
+    // "unique indices never alias" argument `Grid::active_cells_with_index_mut` already
     // uses for the identical problem (many disjoint mutable borrows driven by
     // a known-unique index set).
     let ptrs = MutFieldPtrs {

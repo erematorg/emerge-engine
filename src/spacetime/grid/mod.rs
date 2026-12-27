@@ -631,26 +631,14 @@ impl Grid {
         })
     }
 
-    /// Iterate active cells mutably.
-    pub fn active_cells_mut(&mut self) -> impl Iterator<Item = &mut Cell> {
-        let (dirty, cells) = (&self.dirty, &mut self.cells);
-        // SAFETY: dirty contains unique indices (enforced at insertion), each yielding
-        // a distinct &mut Cell. HashMap does not reallocate during iteration here since
-        // no inserts occur between clear() and the next add_mass_momentum() call.
-        let ptr = cells as *mut CellMap;
-        dirty.iter().filter_map(move |idx| {
-            // SAFETY: each idx is unique in dirty, so no two iterations alias.
-            unsafe { (*ptr).get_mut(idx) }
-        })
-    }
-
     /// Iterate active cells with flat index: `(flat_idx, &mut Cell)`.
     /// `flat_idx = x * resolution + y` -- same convention used by boundary conditions.
     pub fn active_cells_with_index_mut(&mut self) -> impl Iterator<Item = (usize, &mut Cell)> {
         let (dirty, cells) = (&self.dirty, &mut self.cells);
         let ptr = cells as *mut CellMap;
         dirty.iter().filter_map(move |&idx| {
-            // SAFETY: same as active_cells_mut -- unique indices, no concurrent inserts.
+            // SAFETY: `dirty` holds unique indices (enforced at insertion), so no two
+            // borrows alias, and nothing is inserted while the iterator lives.
             unsafe { (*ptr).get_mut(&idx).map(|cell| (idx as usize, cell)) }
         })
     }

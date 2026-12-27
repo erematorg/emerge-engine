@@ -37,8 +37,6 @@
 //! once it is large enough to survive. This is ordinary compensated
 //! summation, not a fudge: no energy is discarded, it is only held briefly.
 
-use glam::Vec2;
-
 use crate::energy::thermodynamics::{
     specific_energy_grid_to_si, temperature_rise_from_dissipation,
 };
@@ -127,24 +125,6 @@ pub fn gather_friction_heat_to_particles(
         }
     }
     delivered_j
-}
-
-/// Kinetic energy, in the grid's own units, held by every active node --
-/// `sum_i 0.5 * m_i * |v_i|^2`.
-///
-/// Exists so an energy audit can measure what a boundary pass actually
-/// removed, rather than trusting that the boundaries reported it correctly.
-/// `friction_energy_is_conserved_through_the_stencil` uses it.
-pub fn grid_kinetic_energy(grid: &Grid) -> f32 {
-    grid.active_cells()
-        .map(|cell| 0.5 * cell.mass * velocity_of(cell).length_squared())
-        .sum()
-}
-
-fn velocity_of(cell: &crate::grid::Cell) -> Vec2 {
-    // After `normalize_velocities`, `momentum` holds the velocity itself --
-    // see `Cell::momentum`'s own dual-phase doc.
-    cell.momentum
 }
 
 #[cfg(test)]

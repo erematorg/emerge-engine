@@ -40,8 +40,8 @@ Main constructors and presets:
 | `CorotatedMaterial` | `from_young_modulus(E, nu)` |
 | `ViscoelasticMaterial` | `near_incompressible(E, viscosity)`, `moderately_compressible(E, viscosity)` |
 | `NewtonianFluidMaterial` | `low_viscosity(density, stiffness)` |
-| `BinghamFluidMaterial` | `low_yield`, `medium_yield`, `high_yield`, each `(density, stiffness)` |
-| `StomakhinMaterial` | `from_young_modulus(E, nu)`, `low_cohesion(E, nu)` |
+| `BinghamFluidMaterial` | `low_yield`, `high_yield`, each `(density, stiffness)` |
+| `StomakhinMaterial` | `from_young_modulus(E, nu)` |
 | `DruckerPragerMaterial` | `cohesionless`, `low_friction`, `dilatant`, each `(E, nu)` |
 | `MuIRheologyMaterial` | `small_grain(E, nu)`, `dense_packed(E, nu)` |
 | `VonMisesMaterial` | `from_young_modulus(E, nu, yield_stress)` |

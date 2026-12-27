@@ -115,11 +115,6 @@ impl VonMisesMaterial {
         }
     }
 
-    /// Soft ductile: yield_stress = E/200. Low yield-to-stiffness ratio. Remoulded clay regime.
-    pub fn soft_ductile(young_modulus: f32, poisson_ratio: f32) -> Self {
-        Self::from_young_modulus(young_modulus, poisson_ratio, young_modulus * 0.005)
-    }
-
     /// The yield surface after `kappa` of accumulated equivalent plastic
     /// strain: `yield_stress + hardening_modulus * kappa`.
     pub fn yield_surface(&self, kappa: f32) -> f32 {

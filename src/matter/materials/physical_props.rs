@@ -248,53 +248,6 @@ impl FluidGranular {
             hardening_exponent: 5.0,
         }
     }
-
-    /// Consolidated clay -- stiffer shear, slow plastic creep.
-    ///
-    /// `rho_kg_m3 = 2000` is above loose clay but right for the stiff
-    /// overconsolidated clay the name implies: Rouainia et al. describe London
-    /// Clay as "very stiff and heavily overconsolidated" with a bulk unit
-    /// weight of 20 kN/m3 at Denmark Place (~2040 kg/m3), and the British
-    /// Geological Survey compiles London Clay bulk densities of 1.83-2.35
-    /// Mg/m3. `e_pa`/`bulk_modulus_pa`/`nu` are not tied to a measurement, as in
-    /// `saturated_loam`.
-    /// Sources: Rouainia et al., "A pressuremeter-based evaluation of structure
-    /// in London Clay using a kinematic hardening constitutive model", Acta
-    /// Geotechnica 15 (2020), doi:10.1007/s11440-020-00940-w; British Geological
-    /// Survey, "Geology of London", Table 23d.
-    pub const fn consolidated_clay_preset() -> Self {
-        Self {
-            rho_kg_m3: 2000.0,
-            bulk_modulus_pa: 8.0e5,
-            e_pa: 2.0e4,
-            nu: 0.35,
-            compression_limit: 0.3,
-            stretch_limit: 0.01,
-            hardening_exponent: 3.0,
-        }
-    }
-
-    /// Cytoplasmic matrix -- very soft elastic, near-fluid, large yield surface.
-    ///
-    /// AFM cell mechanics reports cell moduli from ~100 Pa to 100 kPa, the
-    /// ~100 Pa end for the actin cortex at small deformation (PMC5377332, "On
-    /// the determination of elastic moduli of cells by AFM based
-    /// indentation"); `e_pa = 500` sits toward the soft end, cytoplasm rather
-    /// than cortex. `rho_kg_m3 = 1050` is close to water, as cytoplasm is.
-    /// `bulk_modulus_pa`/`nu`/plasticity parameters are not tied to a
-    /// measurement.
-    /// Source: [On the determination of elastic moduli of cells by AFM based indentation](https://www.ncbi.nlm.nih.gov/pmc/articles/PMC5377332/).
-    pub const fn cytoplasmic_preset() -> Self {
-        Self {
-            rho_kg_m3: 1050.0,
-            bulk_modulus_pa: 2.0e4,
-            e_pa: 500.0,
-            nu: 0.45,
-            compression_limit: 0.6,
-            stretch_limit: 0.05,
-            hardening_exponent: 1.0,
-        }
-    }
 }
 
 /// Viscous fluid (Tait EOS + shear viscosity).
