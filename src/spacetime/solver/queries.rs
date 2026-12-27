@@ -67,6 +67,7 @@ impl Simulation {
 
     /// Set `activation` uniformly on all particles with `tag`. O(group_size).
     pub fn set_group_activation(&mut self, tag: u32, value: f32) {
+        self.note_host_write();
         if let Some(indices) = self.tag_index.get(&tag) {
             for &i in indices {
                 self.particles.activation[i] = value.clamp(0.0, 1.0);
@@ -76,6 +77,7 @@ impl Simulation {
 
     /// Set `activation` per particle using a spatial function. O(group_size).
     pub fn set_group_activation_fn(&mut self, tag: u32, f: impl Fn(glam::Vec2) -> f32) {
+        self.note_host_write();
         if let Some(indices) = self.tag_index.get(&tag) {
             for &i in indices {
                 self.particles.activation[i] = f(self.particles.x[i]).clamp(0.0, 1.0);
@@ -85,6 +87,7 @@ impl Simulation {
 
     /// Set `temperature` uniformly on all particles with `tag`. O(group_size).
     pub fn set_group_temperature(&mut self, tag: u32, value: f32) {
+        self.note_host_write();
         if let Some(indices) = self.tag_index.get(&tag) {
             for &i in indices {
                 self.particles.temperature[i] = value;
@@ -156,6 +159,7 @@ impl Simulation {
     /// against everything else, instead of MPM's default infinite-friction
     /// stick. O(group_size).
     pub fn set_group_contact_group(&mut self, tag: u32, contact_group: u32) {
+        self.note_host_write();
         if let Some(indices) = self.tag_index.get(&tag) {
             for &i in indices {
                 self.particles.contact_group[i] = contact_group;

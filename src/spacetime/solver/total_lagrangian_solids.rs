@@ -24,7 +24,7 @@
 //! particles' APIC affine velocity is zeroed here, as this path does not
 //! use it, and the explicit path's position residuals are not this one's).
 
-use glam::{DMat2, DVec2, Mat2, Vec2};
+use glam::{DMat2, DVec2, Vec2};
 
 use super::Simulation;
 use super::grid_units::GridUnits;
@@ -187,6 +187,8 @@ pub(crate) struct TotalLagrangianState {
     cache: Option<LagrangianCache>,
     step_length: f64,
     heat_debt: Vec<f32>,
+    /// What tells a host's write into the particles from this state.
+    host: host_writes::HostGuard,
     heat: f64,
     /// The work the active fibers did since the start (`StepReport::active`).
     active_work: f64,
@@ -793,23 +795,8 @@ impl Simulation {
             .map(|&m| units.deformation(m))
             .collect();
         let mut mass: Vec<f64> = self.particles.mass.iter().map(|&m| units.mass(m)).collect();
-        // Each particle's reference area is its mass over its material's
-        // density, `V0 = m / rho` (what the particle stands for), not the
-        // explicit path's packing estimate: that one grows up to 2.56 times
-        // the lattice area on a body's free surface, and a thin body's
-        // stiffness with it (measured: a 2-cell-thick bar's mean 0.36 cell^2
-        // against its lattice 0.25, its first mode 18 percent above `pi c /
-        // L`; issue #41). A material built from grid units declares no
-        // density: `SimConfig::grid_density` then.
         let mut v0: Vec<f64> = (0..n)
-            .map(|p| {
-                let density = self
-                    .materials
-                    .get(self.particles.material_id[p])
-                    .rest_density()
-                    .unwrap_or(self.config.grid_density);
-                units.area(self.particles.mass[p] / density)
-            })
+            .map(|p| self.total_lagrangian_reference_area(&units, p))
             .collect();
         let mut solids: Vec<Elastic> = (0..n).map(|p| self.total_lagrangian_solid(p)).collect();
         // Each body's reference placed where the grid keeps it a system of
@@ -915,6 +902,7 @@ impl Simulation {
             cache: None,
             step_length: f64::from(self.config.dt),
             heat_debt: vec![0.0; n],
+            host: self.total_lagrangian_host_guard(),
             heat: 0.0,
             active_work: 0.0,
             crack_energy: 0.0,
@@ -1053,10 +1041,13 @@ impl Simulation {
                 self.total_lagrangian =
                     Some(self.build_total_lagrangian_state((&config.settings, config.modal_flight)))
             }
-            Some(state) => assert!(
-                state.particles == self.particles.len(),
-                "the total Lagrangian solid path does not support adding bodies after its first frame (its reference configuration is the bodies' start)"
-            ),
+            Some(state) => {
+                assert!(
+                    state.particles == self.particles.len(),
+                    "the total Lagrangian solid path does not support adding bodies after its first frame (its reference configuration is the bodies' start)"
+                );
+                self.assert_total_lagrangian_unwritten(state);
+            }
         }
         let planes = self.total_lagrangian_planes();
         let layout = self.total_lagrangian_layout();
@@ -1077,6 +1068,7 @@ impl Simulation {
         );
         let gravity = self.total_lagrangian_gravity();
         let mut state = self.total_lagrangian.take().expect("built above");
+        state.host.written = false;
         let friction = self.total_lagrangian_friction(&state);
         // A muscle puts energy in: the modal flight and rest, which carry a
         // free body's own modes, are left to the step while any fiber pulls.
@@ -1665,16 +1657,23 @@ impl Simulation {
     fn write_total_lagrangian_particles(&mut self, state: &TotalLagrangianState) {
         let units = GridUnits::of(&self.config);
         for p in 0..state.particles {
-            let f = state.f[p];
-            self.particles.x[p] = units.position_to_grid(state.x[p]);
-            self.particles.position_residual[p] = Vec2::ZERO;
-            self.particles.v[p] = units.velocity_to_grid(state.v[p]);
-            self.particles.velocity_gradient[p] = Mat2::ZERO;
-            self.particles.deformation_gradient[p] = f.as_mat2();
-            let volume = state.v0[p] * f.determinant();
-            self.particles.volume[p] = units.area_to_grid(volume);
-            if volume > 0.0 {
-                self.particles.density[p] = units.density_to_grid(state.mass[p] / volume);
+            let host_writes::Written {
+                x,
+                position_residual,
+                v,
+                velocity_gradient,
+                deformation_gradient,
+                volume,
+                density,
+            } = host_writes::written_particle(&units, state, p);
+            self.particles.x[p] = x;
+            self.particles.position_residual[p] = position_residual;
+            self.particles.v[p] = v;
+            self.particles.velocity_gradient[p] = velocity_gradient;
+            self.particles.deformation_gradient[p] = deformation_gradient;
+            self.particles.volume[p] = volume;
+            if let Some(density) = density {
+                self.particles.density[p] = density;
             }
         }
     }
@@ -1908,6 +1907,10 @@ impl Simulation {
             kicks.iter().all(|&(p, _)| p < self.particles.len()),
             "a kicked particle must exist"
         );
+        // A write made before this kick is judged on the state it was made on.
+        if let Some(state) = &self.total_lagrangian {
+            self.assert_total_lagrangian_unwritten(state);
+        }
         let layout = self.total_lagrangian_layout();
         let settings = self
             .config
@@ -1938,6 +1941,17 @@ impl Simulation {
                 own += 0.5 * state.mass[p] * dv.length_squared();
             }
             state.v[p] += dv;
+        }
+        // The particles' copies follow at once, as the frame writes them.
+        let units = GridUnits::of(&self.config);
+        for (p, v) in self
+            .particles
+            .v
+            .iter_mut()
+            .enumerate()
+            .take(state.particles)
+        {
+            *v = host_writes::written_particle(&units, state, p).v;
         }
         state.external_work += work;
         // The kick's own kinetic energy, `sum_p m_p |dv|^2 / 2` (invariant
@@ -2093,6 +2107,7 @@ mod equilibrium;
 pub use equilibrium::{AtRest, SettleRefused};
 mod flight;
 mod handoff;
+mod host_writes;
 mod walls;
 use flight::Flight;
 mod rest;

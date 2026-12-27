@@ -9,7 +9,7 @@ use super::*;
 /// in parallel (shear and bulk viscosity; zero, none), and the measured
 /// relaxation branches on the law's parts (`relaxation`; empty, none), and
 /// an active muscle fiber (`active`; none, passive).
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Elastic {
     pub mu: f64,
     pub bulk: f64,

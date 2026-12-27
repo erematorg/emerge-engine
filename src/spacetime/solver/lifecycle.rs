@@ -342,6 +342,7 @@ impl Simulation {
     }
 
     pub fn register_material(&mut self, material: Box<dyn MaterialModel>) -> MaterialHandle {
+        self.note_host_write();
         let id = self.materials.next_id();
         self.materials.insert(id, material);
         MaterialHandle(id)
@@ -417,13 +418,31 @@ impl Simulation {
     /// next substep recomputes its CFL bound from the altered state; callers
     /// must keep values finite and use physically meaningful forcing.
     /// Safe uses: writing non-velocity fields (temperature, activation, user_tag, material_id).
+    ///
+    /// On the precise (total Lagrangian) path, after its first frame, the path
+    /// holds the bodies' state itself. `temperature`, `activation` and
+    /// `activation_dir` are read each frame, and `material_id` may change to a
+    /// material with the same law and rest density. A change of anything the
+    /// path holds or fixed at its first frame makes the next step panic, with
+    /// the field's name; for a velocity change use
+    /// `kick_total_lagrangian_each`.
     pub const fn particles_mut(&mut self) -> &mut Particles {
+        self.note_host_write();
         &mut self.particles
     }
 
     /// Remove particles where `pred` returns `false`, keeping `active_count` and
     /// tag index in sync. Use instead of `particles_mut().retain()` directly.
+    ///
+    /// # Panics
+    ///
+    /// When it would remove a particle after the precise (total Lagrangian)
+    /// path has run its first frame, as `remove_particles` does.
     pub fn retain_particles<F: Fn(&Particle) -> bool>(&mut self, pred: F) {
+        assert!(
+            self.total_lagrangian.is_none() || self.particles.iter().all(|p| pred(&p)),
+            "retain_particles is not supported on the precise path after its first frame: its reference configuration is the bodies' start"
+        );
         self.particles.retain(pred);
         let new_len = self.particles.len();
         self.active_count = new_len;
@@ -458,6 +477,16 @@ impl Simulation {
     /// variable) to turn accumulated fracture damage into actual visible breakage instead of
     /// an invisible internal number.
     pub fn split_particles<F: Fn(&Particle) -> bool>(&mut self, should_split: F, jitter: f32) {
+        assert!(
+            self.total_lagrangian.is_none()
+                || !self
+                    .particles
+                    .iter()
+                    .take(self.active_count)
+                    .any(|p| should_split(&p)),
+            "split_particles is not supported on the precise path after its first frame: its reference configuration is the bodies' start"
+        );
+        self.note_host_write();
         let mut rng = LcgRng::new(0xC0FF_EE11);
         let n = self.particles.len();
         let mut new_particles = Particles::from(Vec::with_capacity(n));
@@ -517,6 +546,7 @@ impl Simulation {
     /// or after `with_default_material` when the first spawn happened before material
     /// registration. Materials that don't override `init_particle` are a no-op.
     pub fn reinit_all_particle_state(&mut self) {
+        self.note_host_write();
         for i in 0..self.particles.len() {
             let mut p = self.particles.get(i);
             seed_from_material(self.materials.get(p.material_id), &mut p);
@@ -533,6 +563,7 @@ impl Simulation {
     }
 
     pub fn set_default_material(&mut self, material: Box<dyn MaterialModel>) {
+        self.note_host_write();
         self.materials.set_default(material);
         if let Some((_, id)) = self.initial_body_pending
             && !self.materials.is_registered(id)
@@ -543,6 +574,7 @@ impl Simulation {
     }
 
     pub fn set_material(&mut self, material_id: u32, material: Box<dyn MaterialModel>) {
+        self.note_host_write();
         self.materials.insert(material_id, material);
         if self
             .initial_body_pending
