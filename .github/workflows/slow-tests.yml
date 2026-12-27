@@ -1,10 +1,7 @@
 name: slow tests
 
-# Long-horizon correctness tests that would push a regular CI shard past its
-# 45-minute limit in the debug profile. They are ignored in the regular suite
-# (`#[ignore = "slow: ..."]`) and run here, in the quick profile.
-# Keep each list in sync with the tests marked slow in its file.
-# Runs every Monday, and on demand.
+# The tests whose mark starts with "slow:" (`#[ignore = "slow: ..."]`): too long
+# for every pull request. Every Monday, and on demand.
 on:
   schedule:
     - cron: "0 3 * * 1"
@@ -15,48 +12,28 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
 
 jobs:
   slow:
-    name: slow tests (${{ matrix.suite }})
+    name: slow tests ${{ matrix.part }}
     runs-on: ubuntu-latest
     timeout-minutes: 240
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - suite: accuracy
-            target: accuracy
-            tests: >-
-              mu_i_rheology_column_collapse_natural_arrest_check
-              post_event_relax_constant_damping_from_start_no_switch
-              sand_pile_built_by_slow_pour_with_phase_gated_damping
-              sand_preshaped_pile_at_30deg_holds_its_slope
-              unconfined_pile_with_cundall_damping_reaches_real_repose_angle
-              confined_pile_with_cundall_damping_reaches_real_repose_angle
-              sand_collapse_with_phase_gated_relaxation_after_dynamics
-              sand_column_collapse_runout_against_lube_2005
-          - suite: physics
-            target: physics_correctness
-            tests: >-
-              drucker_prager_volumetric_floor_holds_over_long_passive_settle
-              drucker_prager_volumetric_floor_holds_under_active_locomotion_at_larger_scale
-              drucker_prager_volumetric_floor_holds_under_heavy_impact_and_long_settle
-              neohookean_viscosity_prevents_compaction_ratchet
-              j_stays_positive_granular_fluid
-              diag_stress_test_all_real_interaction_scenarios
-              diag_push_weights_sweep_real_lift_within_ui_range
-              granular_fluid_survives_hard_impact
-              diag_elastic_viscosity_effect_on_active_dry_flow_speed
-              diag_wet_sand_push_combined_never_tested_before
-              no_compression_tendon_hangs_taut_survives_pull_and_extreme_impulse
+        part: [1/2, 2/2]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
-      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: stable
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: test (${{ matrix.suite }}, slow set)
-        run: >-
-          cargo test --profile quick --all-features -j 2 --test ${{ matrix.target }}
-          -- --ignored --exact ${{ matrix.tests }}
+          persist-credentials: false
+      - uses: $/.github/actions/rust
+      - uses: taiki-e/install-action@fa9a24974447b01f323a039fb99616ba813a2037 # v2.91.10
+        with:
+          tool: nextest
+      - run: |
+          names=$(grep -rhA3 '#\[ignore = "slow:' src tests | sed -nE 's/^ *fn ([a-z0-9_]+).*/\1/p' | paste -sd '|')
+          echo "$names"
+          cargo nextest run --cargo-profile quick --all-features --profile ci \
+            --run-ignored only --partition slice:${{ matrix.part }} \
+            -E "test(/(^|::)($names)\$/)"
