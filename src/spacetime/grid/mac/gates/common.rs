@@ -99,7 +99,7 @@ pub(super) struct Probe {
 pub(super) fn surface_height(phi: &Field2, i: usize, floor_cell: usize) -> Option<f32> {
     (floor_cell + 1..phi.nj()).find_map(|j| {
         let (below, above) = (phi.get(i, j - 1), phi.get(i, j));
-        (below < 0.0 && above >= 0.0).then(|| (j as f32 - 0.5) + below / (below - above))
+        (below < 0.0 && above >= 0.0).then_some((j as f32 - 0.5) + below / (below - above))
     })
 }
 

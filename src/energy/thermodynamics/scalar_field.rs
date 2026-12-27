@@ -201,7 +201,7 @@ impl ScalarDiffusionField {
     /// it is applied by its exact solution.
     pub fn stable_step_limit(&self) -> Option<f32> {
         (self.config.diffusivity > 0.0)
-            .then(|| super::stencil::FIVE_POINT_STABILITY_LIMIT / self.config.diffusivity)
+            .then_some(super::stencil::FIVE_POINT_STABILITY_LIMIT / self.config.diffusivity)
     }
 
     /// Advances the field by `dt`, of any length, in as many equal passes

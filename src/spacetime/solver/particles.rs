@@ -83,6 +83,7 @@ impl Simulation {
     ///
     /// Call it after spawning and before the first step.
     pub fn settle_hydrostatic(&mut self) {
+        self.note_host_write();
         let gravity_magnitude = self.config.gravity.length();
         if gravity_magnitude <= 0.0 {
             return;
@@ -220,6 +221,10 @@ impl Simulation {
     /// model is configured (`with_thermal`/`set_thermal`), debits `temperature` by
     /// `latent_heat / heat_capacity` for every transitioned particle -- see
     /// `MaterialModel::latent_heat` for the sign convention.
+    ///
+    /// On the precise (total Lagrangian) path, after its first frame, the
+    /// next step panics on a change of law, or on a strain the transition
+    /// restarted; to change only a surface, write `material_id`.
     pub fn phase_transition<F>(&mut self, predicate: F, new_material_id: u32)
     where
         F: Fn(&Particle) -> bool,
@@ -229,6 +234,7 @@ impl Simulation {
             "phase_transition: material_id {new_material_id} is not registered -- \
              call solver.with_material({new_material_id}, ...) first"
         );
+        self.note_host_write();
         for i in 0..self.particles.len() {
             let p = self.particles.get(i);
             if predicate(&p) {
@@ -345,6 +351,7 @@ impl Simulation {
     }
 
     pub fn recompute_initial_volumes(&mut self) {
+        self.note_host_write();
         estimate_particle_volumes(
             &mut self.particles,
             &mut self.grid,
@@ -545,6 +552,10 @@ impl Simulation {
 
     /// Wake all particles belonging to `tag`. O(group_size · log group_size).
     pub fn wake_tag(&mut self, tag: u32) {
+        assert!(
+            self.config.total_lagrangian.is_none(),
+            "wake_tag is not supported on the precise path: waking reorders the particles, and the path holds its state by particle index"
+        );
         // Snapshot sleeping indices, then wake ascending.
         // wake_particle(i) swaps i↔first_sleeping (low end of sleeping zone).
         // Ascending order: each displacement lands at an already-processed lower position,
@@ -567,6 +578,10 @@ impl Simulation {
 
     /// Sleep all particles belonging to `tag`. O(group_size · log group_size).
     pub fn sleep_tag(&mut self, tag: u32) {
+        assert!(
+            self.config.total_lagrangian.is_none(),
+            "sleep_tag is not supported on the precise path: sleeping reorders the particles, and the path holds its state by particle index"
+        );
         // Snapshot active indices, then sleep descending.
         // sleep_particle(i) swaps i↔last_active (high end of active zone).
         // Descending order: each displacement lands at an already-processed higher position.

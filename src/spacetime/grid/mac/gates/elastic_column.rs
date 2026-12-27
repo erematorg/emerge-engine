@@ -152,7 +152,7 @@ fn gate_shear_wave() {
     let half = 0.25 * kick;
     let arrival = history.windows(2).find_map(|pair| {
         let ((t0, v0), (t1, v1)) = (pair[0], pair[1]);
-        (v0 < half && v1 >= half).then(|| t0 + (t1 - t0) * (half - v0) / (v1 - v0))
+        (v0 < half && v1 >= half).then_some(t0 + (t1 - t0) * (half - v0) / (v1 - v0))
     });
     let plateau = history
         .iter()
