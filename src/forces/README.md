@@ -15,18 +15,29 @@ enforces these laws on its discrete unknowns belongs to `spacetime`.
   - `gyration_rate`: a force that turns the velocity without doing work
     (`dv/dt = omega J v`). The solver integrates it with the Boris rotation so
     it cannot create energy (see `fields::gyroscopic`).
-- Fields:
+- Nine force fields, all optional:
   - gravity: `NBodyGravityField` (Barnes-Hut, quadrupole), `GravityWellField`;
   - electromagnetism: `CoulombField`, `UniformElectricField` (F = qE),
     `UniformMagneticField` (magnetic Lorentz force, gyroscopic);
-  - rotating frame: `CoriolisField` (gyroscopic);
-  - surrounding medium: `BuoyancyField`, `LinearDragField`, `SpatialDragField`.
-- `BoundaryCondition` trait: walls. `SlipBoundary`, `FrictionBoundary`,
-  `RatchetFrictionBoundary`, `HeightmapBoundary`, `KinematicCircleBoundary`,
-  `StaticBoxBoundary`. A wall removes the velocity that would enter it at the
-  grid nodes inside it (grid node `i` sits at `i + 0.5`) and applies Coulomb
-  friction to the tangential part. Each reports the energy its friction
-  dissipates, which `energy::thermodynamics::frictional_heating` turns into heat.
+  - rotating frame: `CoriolisField` (rotating planet, gyroscopic);
+  - surrounding medium: `BuoyancyField`, `LinearDragField` (drag towards a fixed
+    velocity: wind, current), `SpatialDragField` (flow that varies in space).
+- Chemotaxis is sensing, not a force: see `ChemotaxisSensor` in
+  `information/`.
+- `BoundaryCondition` trait: walls. Six are provided:
+  - `SlipBoundary`: the default domain walls;
+  - `FrictionBoundary`;
+  - `RatchetFrictionBoundary`: friction that depends on the direction;
+  - `HeightmapBoundary`: a terrain profile;
+  - `StaticBoxBoundary`: a solid rectangle inside the domain (a ridge, a sill,
+    the wall of a beaker);
+  - `KinematicCircleBoundary`: a moving circle, with two-way momentum exchange.
+
+  A wall removes the velocity that would enter it at the grid nodes inside it
+  (grid node `i` sits at `i + 0.5`); the walls with friction apply Coulomb's law
+  to the tangential part and report the energy it dissipates, which
+  `energy::thermodynamics::frictional_heating` turns into heat. Strict liquids
+  accept `SlipBoundary`, `StaticBoxBoundary` and `KinematicCircleBoundary`.
 - Friction laws: `apply_coulomb_wall` (isotropic) and
   `apply_anisotropic_coulomb_wall` (forward/backward coefficients, Hu et al.
   2009), shared by the walls and by `DirectionalContactGrip`, the directional

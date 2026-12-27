@@ -12,7 +12,8 @@ What senses, decides, and remembers **in** the simulated world -- not tooling th
 
 ## Core API
 
-- `control::Lnn` -- Liquid Time-constant Network locomotion controller. A genome/weight vector is itself information; this is a real in-world decision-making system, not an authoring tool.
+- `control::Lnn` -- Liquid Time-constant Network locomotion controller ([Hasani et al.](https://arxiv.org/abs/2006.04439), arXiv 2020, AAAI 2021). A genome/weight vector is itself information; this is a real in-world decision-making system, not an authoring tool. It is not part of the substep loop: the caller integrates it between steps and writes its output into `Particle::activation` / `activation_dir` (`examples/cpu/basic_creature.rs`).
+- `control::ChemotaxisSensor` -- reads a chemical gradient and returns the Keller-Segel drift velocity a controller can steer toward. Sensing, not a force.
 - `measures` [feature = "experimental"] -- discrete Shannon entropy of spatial, kinetic and phase distributions, local mutual information between two phases, and KL divergence, Jensen-Shannon divergence, cross-entropy and total variation between distributions. All histogram-based, O(N); there is no continuous (k-NN) estimator.
 
 ## Scope & Limits
