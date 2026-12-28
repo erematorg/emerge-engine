@@ -1,6 +1,6 @@
 # Architecture
 
-This page describes how the source tree is laid out, what each folder owns, which solver paths exist and where new code goes. Each folder under `src/` has a `README.md` with its details. Read it before adding code there.
+This page describes how `src/` is laid out, what each folder owns, which solver paths exist and where new code goes. Each folder directly under `src/` has a `README.md` with its details; the folders below it are described there and at the head of their `mod.rs`. Read it before adding code there.
 
 ## Layout
 
@@ -45,7 +45,7 @@ src/
 
 `tensor_algebra` is private to the crate. Features: `gpu`, `render` (requires `gpu`), `experimental` and `research-diagnostics`.
 
-Every domain root is a `mod.rs` inside its own folder (`energy/mod.rs`, not a sibling `energy.rs`). `lib.rs` is the only file at the top level.
+Every domain root is a `mod.rs` inside its own folder (`energy/mod.rs`, not a sibling `energy.rs`). `lib.rs` is the only source file at the top level.
 
 ## What each folder owns
 
@@ -76,4 +76,4 @@ A physical law (what is true, with its source) lives in its domain folder. Its d
 
 Each physical law, constant and numerical method has one definition with its source. A second solver path reuses or extends it and does not write its own. Search for an existing definition before adding one.
 
-One exception is known: the wall has three definitions. The explicit solver's `BoundaryCondition` models in `src/forces/boundary/` define a wall by grid-node label. The precise path turns the domain walls from there into contact planes. `src/spacetime/grid/mac/solid.rs` defines walls as a signed distance. Unifying them is open (see `src/forces/boundary/README.md`).
+One exception is known: the wall has three definitions. The explicit solver's `BoundaryCondition` models in `src/forces/boundary/` define a wall by grid-node label. The precise path turns the domain walls from there into contact planes. `src/spacetime/grid/mac/solid.rs` defines walls as a signed distance. Unifying them is open.

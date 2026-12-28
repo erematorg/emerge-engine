@@ -4,7 +4,7 @@ A 2D physics engine for matter that flows, piles up, bends and breaks. Written i
 
 Soft and stiff solids, clay, liquids, gas, snow, sand and soil. The laws come from published sources, cited in the code. emerge is a library, not a game engine: it moves matter, and the rest is up to your program.
 
-It is under active development: there is no release yet, and the API will change. [CHANGELOG.md](CHANGELOG.md) says what breaks, [VALIDATION.md](VALIDATION.md) what is tested and against what, and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) what is still wrong.
+It is under active development: there is no release yet, and the API will change. [tests/](tests/README.md) says what is checked and against what, and [KNOWN_LIMITATIONS.md](KNOWN_LIMITATIONS.md) what is still wrong.
 
 ## Try it
 
@@ -29,9 +29,9 @@ emerge = { package = "emerge-engine", path = "../emerge-engine" }
 
 A `git = ...` dependency does not work: Cargo cannot read SHA-256 repositories yet.
 
-[src/lib.rs](src/lib.rs) opens with a short example, and [ARCHITECTURE.md](ARCHITECTURE.md) explains how the code is laid out.
+[src/lib.rs](src/lib.rs) opens with a short example, and [src/README.md](src/README.md) explains how the code is laid out.
 
-You can bring your own material, force or wall without changing the engine: [plug in your own code](src/spacetime/solver/README.md#extension-seams).
+You can bring your own material, force or wall without changing the engine: [plug in your own code](src/spacetime/README.md#extension-seams) says how, and which solver takes what.
 
 ## Take part
 

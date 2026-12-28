@@ -11,8 +11,7 @@
 //! contained, real physics), coupled to the same shared `Grid` ordinary MPM
 //! particles use.
 //!
-//! Part of the emerge domain taxonomy (matter/forces/energy/information/
-//! spacetime/organism/systems), described in the repository `README.md`.
+//! One of the domains described in `src/README.md`.
 //! Re-exported at crate root (`pub use spacetime::grid;` etc in `lib.rs`) so
 //! every existing `crate::grid::`/`crate::solver::`/`crate::transfer::` path
 //! and every downstream equivalent keeps resolving unchanged -- this move only

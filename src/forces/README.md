@@ -16,7 +16,7 @@ enforces these laws on its discrete unknowns belongs to `spacetime`.
     (`dv/dt = omega J v`). The solver integrates it with the Boris rotation so
     it cannot create energy (see `fields::gyroscopic`).
 - Nine force fields, all optional:
-  - gravity: `NBodyGravityField` (Barnes-Hut, quadrupole), `GravityWellField`;
+  - gravity: `NBodyGravityField` ([Barnes & Hut 1986](https://doi.org/10.1038/324446a0), quadrupole), `GravityWellField`;
   - electromagnetism: `CoulombField`, `UniformElectricField` (F = qE),
     `UniformMagneticField` (magnetic Lorentz force, gyroscopic);
   - rotating frame: `CoriolisField` (rotating planet, gyroscopic);

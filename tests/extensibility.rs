@@ -12,7 +12,7 @@
 //! compiling against a trait proves the interface exists; the counters prove
 //! the substep loop actually calls it.
 //!
-//! Seams covered (see README.md's extension seams table):
+//! Seams covered (see the extension seams in src/spacetime/README.md):
 //! - `MaterialModel`      (custom constitutive response)
 //! - `Field`              (custom external body force)
 //! - `BoundaryCondition`  (custom grid boundary)

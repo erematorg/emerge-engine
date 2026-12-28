@@ -27,4 +27,4 @@ of the light, not a decision of the drawing code.
 
 ## Status
 
-Thermal diffusion and scalar fields keep their explicit stability bound, described above. `GranularFluidityField`/`CosseratField` are recent (2026-07/08), part of the active sand-repose-angle research thread. Acoustics/EM remain experimental.
+Thermal diffusion and scalar fields keep their explicit stability bound, described above. `GranularFluidityField` and `CosseratField` are still being worked on: they are there to get the slope of a sand pile right. Acoustics/EM remain experimental.
