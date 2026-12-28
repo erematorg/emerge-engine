@@ -106,6 +106,19 @@ impl SpawnRegion {
         }
     }
 
+    /// A solid box of `size` cells with two particles per cell and direction
+    /// (spacing 0.5), centred on cell (32, 32) until [`Self::at`] moves it.
+    /// At that spacing a box `n >= 2` cells wide has `2n` particles across for
+    /// at most `n + 2` grid nodes, so the precise (total Lagrangian) step has
+    /// one solution.
+    pub fn block(size: IVec2) -> Self {
+        Self {
+            box_size: size,
+            spacing: 0.5,
+            ..Self::default()
+        }
+    }
+
     // ── Fluent builder methods ─────────────────────────────────────────────────
 
     /// Set the center of the spawn region in grid coordinates.
@@ -268,6 +281,26 @@ mod fits_in_sim_tests {
             ..SpawnRegion::for_sim(&config())
         };
         assert!(region.fits_in_sim(&config()));
+    }
+
+    #[test]
+    fn block_spawns_the_long_forms_particles() {
+        use crate::solver::total_lagrangian_solids::TotalLagrangianConfig;
+        use crate::solver::{LcgRng, initialize_particles};
+        let (size, centre) = (IVec2::new(8, 4), Vec2::new(20.0, 16.0));
+        let precise = config().with_total_lagrangian(TotalLagrangianConfig::new(1e-1));
+        for c in [config(), precise] {
+            // `Debug` prints every field, each float to its last bit.
+            let particles = |r: SpawnRegion| {
+                let mut rng = LcgRng::new(r.rng_seed);
+                format!("{:?}", initialize_particles(&c, r, &mut rng))
+            };
+            let long = SpawnRegion::for_sim(&c).box_of(size).spacing(0.5);
+            assert_eq!(
+                particles(SpawnRegion::block(size).at(centre)),
+                particles(long.at(centre))
+            );
+        }
     }
 
     #[test]

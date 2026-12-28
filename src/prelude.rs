@@ -66,6 +66,7 @@ pub use crate::{
     MaterialHandle,
     MaterialModel,
     MaterialParams,
+    MaterialProps,
     MaterialStats,
     MuIRheologyMaterial,
     NBodyGravityField,
@@ -132,4 +133,4 @@ pub use crate::{
 };
 
 // Math types -- re-exported so consumers don't need a separate glam dependency.
-pub use glam::{IVec2, Mat2, Vec2};
+pub use glam::{DMat2, DVec2, IVec2, Mat2, Vec2};

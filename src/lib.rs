@@ -18,20 +18,15 @@
 //! let config = SimConfig::earth(40, 0.01, 1.0 / 60.0)
 //!     .with_total_lagrangian(TotalLagrangianConfig::new(1e-1));
 //! let mut sim = Simulation::empty(config);
-//! let props = Elastic { e_pa: 1.0e6, nu: 0.3, rho_kg_m3: 1000.0 };
-//! let id = sim
-//!     .register_material(Box::new(CorotatedMaterial::from_physical(&props, &config)))
-//!     .0;
-//! sim.add_body(
-//!     SpawnRegion::for_sim(&config)
-//!         .box_of(IVec2::new(8, 4))
+//! // `solid` is only the program's name for it: the numbers make the matter.
+//! let solid = sim.add_material(Elastic { e_pa: 1.0e6, nu: 0.3, rho_kg_m3: 1000.0 });
+//! let body = sim.add_body(
+//!     SpawnRegion::block(IVec2::new(8, 4))
 //!         .at(Vec2::new(20.0, 16.0))
-//!         .spacing(0.5)
-//!         .material(id)
-//!         .mass_from(&props, &config),
+//!         .material(solid.id()),
 //! );
 //! sim.step();
-//! let frame = sim.total_lagrangian_frame().expect("the path is on");
+//! let centre = sim.group_centroid(body); // where the body is now, in cells
 //! ```
 //!
 //! The explicit solver's quick start is in `src/spacetime/README.md`. Each top-level
@@ -113,12 +108,12 @@ pub use materials::{
     FluidGranular, FromSI, GranularFluidMaterial, GranularProps, IdealGasMaterial,
     IdealGasPhysicalParams, IsothermalCavitatingFluidMaterial,
     IsothermalCavitatingFluidMaterialParams, LiquidWaterMaterial, MAX_MATERIAL_SLOTS,
-    MaterialModel, MaterialParams, MaterialRegistry, MixturePhase, MuIRheologyMaterial,
-    NaccMaterial, NaccMaterialParams, NaccProps, NeoHookeanMaterial, NewtonianFluidMaterial,
-    NoCompression, NoCompressionMaterial, ParticleMass, PlasticityModel, Pressurized,
-    RankineMaterial, StomakhinMaterial, Viscoelastic, ViscoelasticMaterial, VonMisesMaterial,
-    WithLatentHeat, WithLatentHeatTable, WithMixturePhase, WithPreStress, lame_from_young,
-    rankine_damage_estimate,
+    MaterialModel, MaterialParams, MaterialProps, MaterialRegistry, MixturePhase,
+    MuIRheologyMaterial, NaccMaterial, NaccMaterialParams, NaccProps, NeoHookeanMaterial,
+    NewtonianFluidMaterial, NoCompression, NoCompressionMaterial, ParticleMass, PlasticityModel,
+    Pressurized, RankineMaterial, StomakhinMaterial, Viscoelastic, ViscoelasticMaterial,
+    VonMisesMaterial, WithLatentHeat, WithLatentHeatTable, WithMixturePhase, WithPreStress,
+    lame_from_young, rankine_damage_estimate,
 };
 pub use solver::config::gravity_to_grid;
 
