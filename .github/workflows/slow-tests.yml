@@ -34,6 +34,6 @@ jobs:
       - run: |
           names=$(grep -rhA3 '#\[ignore = "slow:' src tests | sed -nE 's/^ *fn ([a-z0-9_]+).*/\1/p' | paste -sd '|')
           echo "$names"
-          cargo nextest run --cargo-profile quick --all-features --profile ci \
+          cargo nextest run --cargo-profile quick --all-features --no-fail-fast \
             --run-ignored only --partition slice:${{ matrix.part }} \
-            -E "test(/(^|::)($names)\$/)"
+            -E "not binary(gpu) and test(/(^|::)($names)\$/)"

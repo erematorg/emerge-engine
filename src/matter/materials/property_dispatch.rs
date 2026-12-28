@@ -6,7 +6,7 @@
 //! Split out of `mod.rs` purely for LOC -- no behavior change.
 
 use super::physical_props::{
-    BinghamProps, DuctileProps, GranularProps, NaccProps, NewtonianFluid, SnowProps,
+    BinghamProps, DuctileProps, GranularProps, MaterialProps, NaccProps, NewtonianFluid, SnowProps,
 };
 use super::{
     BinghamFluidMaterial, BrittleProps, DruckerPragerMaterial, Elastic, Elastoplastic, Fluid,
@@ -309,6 +309,30 @@ forward_particle_mass!(
     BinghamProps,
     GranularProps,
     NaccProps,
+);
+
+// `<$ty>::material` is each family's own method: an inherent one comes before
+// the trait's, so this does not call itself.
+macro_rules! forward_material_props {
+    ($($ty:ty),+ $(,)?) => {
+        $(
+            impl MaterialProps for $ty {
+                fn material(&self, config: &crate::SimConfig) -> Box<dyn MaterialModel> {
+                    <$ty>::material(self, config)
+                }
+            }
+        )+
+    };
+}
+
+forward_material_props!(
+    Elastic,
+    Elastoplastic,
+    Viscoelastic,
+    Pressurized,
+    NoCompression,
+    FluidGranular,
+    Fluid,
 );
 
 #[cfg(test)]

@@ -18,4 +18,4 @@
 
 ## Breaking change
 
-<!-- What users must change, also noted in CHANGELOG.md. -->
+<!-- What users must change. -->

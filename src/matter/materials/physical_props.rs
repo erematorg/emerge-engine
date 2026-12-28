@@ -37,6 +37,7 @@
 //! }.material(&config);
 //! ```
 
+use super::MaterialModel;
 use crate::SimConfig;
 
 // ── Public property families ──────────────────────────────────────────────────
@@ -285,6 +286,13 @@ pub trait FromSI<P> {
 /// `SpawnRegion::mass_from` can stay generic over which material is being spawned.
 pub trait ParticleMass {
     fn particle_mass(&self, spacing: f32, config: &SimConfig) -> f32;
+}
+
+/// Properties a material can be built from, what `Simulation::add_material`
+/// takes. Every physical-property family implements it, and so may your own.
+pub trait MaterialProps {
+    /// The material these properties give, in the units of `config`.
+    fn material(&self, config: &SimConfig) -> Box<dyn MaterialModel>;
 }
 
 // ── Internal bridging structs (pub(super) -- not part of the public API) ──────────────

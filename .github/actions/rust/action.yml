@@ -1,9 +1,12 @@
 name: Rust
-description: The Rust version written in rust-toolchain.toml, and the build cache.
+description: The Rust version the checks run with, and the build cache.
 runs:
   using: composite
   steps:
-    - run: rustup toolchain install
+    # A new version comes by its own pull request.
+    - run: |
+        rustup toolchain install 1.101.0 --profile minimal --component rustfmt,clippy
+        rustup default 1.101.0
       shell: bash
     # Pull requests read the caches of main and save none: their space is limited.
     - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2

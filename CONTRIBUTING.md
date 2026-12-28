@@ -14,12 +14,12 @@ A question, an idea or something you made goes in the
 talk is about physics, what counts is what can be shown: a source, a measurement
 or a derivation that holds, whoever it comes from.
 
-Something wrong or missing goes in an issue. There are short forms for a bug, a
-feature and a physics gap (a real behaviour that emerge gets wrong or does not
-have). Use one if it helps, or open a blank issue and write it your own way.
+Something wrong or missing goes in an issue. There are short forms for a bug (a
+crash, or matter that does not behave as it should) and a feature. Use one if it
+helps, or open a blank issue and write it your own way.
 
-For a security problem, follow [SECURITY.md](SECURITY.md) instead. The
-[Code of Conduct](CODE_OF_CONDUCT.md) applies everywhere.
+For a security problem, follow [the security page](.github/SECURITY.md) instead. The
+[Code of Conduct](.github/CODE_OF_CONDUCT.md) applies everywhere.
 
 ## A first contribution
 
@@ -45,8 +45,8 @@ is fine.
 
 ## Before you open a pull request
 
-Get Rust from <https://rustup.rs>: it installs the version this repository asks
-for by itself. These are the checks CI runs:
+Get Rust from <https://rustup.rs>, or bring it up to date with `rustup update`.
+These are the checks CI runs:
 
 ```sh
 cargo fmt --check
@@ -60,8 +60,7 @@ cargo test --all-features -j 2
 The whole test run is long. `cargo test --lib contact` runs only the unit tests
 with `contact` in their name. If you only changed text, leave it all to CI.
 
-To run a windowed example, `cargo rr <name>` is short for
-`cargo run --features render --example <name>` (see `.cargo/config.toml`).
+To run a windowed example: `cargo run --features render --example <name>`.
 
 ## Rules for code
 
@@ -71,7 +70,7 @@ To run a windowed example, `cargo rr <name>` is short for
   History belongs in Git.
 - The core stays pure Rust, with few dependencies and no game-engine types.
 - No abstractions for needs that do not exist yet.
-- [ARCHITECTURE.md](ARCHITECTURE.md) says where code goes. Read the `README.md`
+- [src/README.md](src/README.md) says where code goes. Read the `README.md`
   of the folder you change.
 
 ## Rules for physics
@@ -83,7 +82,7 @@ To run a windowed example, `cargo rr <name>` is short for
   after a substance (`mud`, `rock`).
 
 To add a material, follow
-[src/matter/materials/README.md](src/matter/materials/README.md#adding-a-material-model).
+[src/matter/README.md](src/matter/README.md#adding-a-material-model).
 
 ## Commits
 
@@ -95,15 +94,15 @@ Types: `feat`, `fix`, `perf`, `refactor`, `test`, `docs`, `build`, `ci`,
 
 The same words are used everywhere:
 
-| Change | Label | Commit and branch | Changelog |
-|---|---|---|---|
-| Something broken | `kind/bug` | `fix` | Fixed |
-| A result that is off | `kind/accuracy` | `fix` | Fixed |
-| Something new | `kind/feature` | `feat` | Added |
-| Faster or lighter | `kind/performance` | `perf` | Changed |
-| Simpler code, same behaviour | `kind/cleanup` | `refactor` | |
-| Documentation | `kind/docs` | `docs` | |
-| Checks and releases | `kind/ci` | `ci` | |
+| Change | Label | Commit and branch |
+|---|---|---|
+| Something broken | `kind/bug` | `fix` |
+| A result that is off | `kind/accuracy` | `fix` |
+| Something new | `kind/feature` | `feat` |
+| Faster or lighter | `kind/performance` | `perf` |
+| Simpler code, same behaviour | `kind/cleanup` | `refactor` |
+| Documentation | `kind/docs` | `docs` |
+| Checks and releases | `kind/ci` | `ci` |
 
 A branch is named `type/topic`, for example `fix/corner-contact`. Don't worry
 about getting this right: a pull request becomes one commit, and its message is
@@ -111,9 +110,6 @@ settled at the merge.
 
 Add a body only for what the diff cannot show: a root cause, a measurement with
 the scene and hardware, an approach that was tried and rejected.
-
-Notable changes go in [CHANGELOG.md](CHANGELOG.md), which follows
-[Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## Tests the CI does not run
 

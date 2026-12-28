@@ -8,8 +8,6 @@ locomotion controller that reads the world and drives muscles belongs here.
 A tool that records frames to a file belongs in `systems`, even though both
 could loosely be called "information".
 
-What senses, decides, and remembers **in** the simulated world -- not tooling that observes it from outside (see `systems::diagnostics` for that).
-
 ## Core API
 
 - `control::Lnn` -- Liquid Time-constant Network locomotion controller ([Hasani et al.](https://arxiv.org/abs/2006.04439), arXiv 2020, AAAI 2021). A genome/weight vector is itself information; this is a real in-world decision-making system, not an authoring tool. It is not part of the substep loop: the caller integrates it between steps and writes its output into `Particle::activation` / `activation_dir` (`examples/cpu/basic_creature.rs`).
@@ -18,7 +16,6 @@ What senses, decides, and remembers **in** the simulated world -- not tooling th
 
 ## Scope & Limits
 
-- Strictly in-world: a `FrameLogger` or NDJSON stats collector has no physical law behind it and belongs in `systems`, not here, even though both could loosely be called "information."
 - `measures` is feature-gated experimental.
 
 ## Status

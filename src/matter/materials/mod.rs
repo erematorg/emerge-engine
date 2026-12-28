@@ -25,8 +25,8 @@ pub(crate) mod viscous_stress;
 
 pub use physical_props::{
     BinghamProps, BrittleProps, DuctileProps, Elastic, Elastoplastic, Fluid, FluidGranular, FromSI,
-    GranularProps, NaccProps, NoCompression, ParticleMass, PlasticityModel, Pressurized,
-    Viscoelastic,
+    GranularProps, MaterialProps, NaccProps, NoCompression, ParticleMass, PlasticityModel,
+    Pressurized, Viscoelastic,
 };
 
 pub use gas::{IdealGasMaterial, IdealGasPhysicalParams};

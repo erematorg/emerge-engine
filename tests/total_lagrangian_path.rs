@@ -399,6 +399,44 @@ fn a_block_resting_on_the_floor_keeps_its_energy() {
     assert!(deepest < 0.5, "sank {deepest} cells");
 }
 
+/// The quick start's scene: the block falls, lands and bounces, and no
+/// particle passes the floor by more than the dropped block below may.
+#[test]
+fn the_first_scene_falls_and_lands() {
+    let config = config(1e-1);
+    let mut sim = Simulation::empty(config);
+    let solid = sim.add_material(Elastic {
+        e_pa: 1.0e6,
+        nu: 0.3,
+        rho_kg_m3: 1000.0,
+    });
+    let body = sim.add_body(
+        SpawnRegion::block(IVec2::new(8, 4))
+            .at(Vec2::new(20.0, 16.0))
+            .material(solid.id()),
+    );
+    let floor = config.boundary_thickness as f32;
+    let resting = floor + 2.0; // the centre of a 4 cell high block on it
+    let start = sim.group_centroid(body).y;
+    // A step's motion at the impact speed.
+    let bound = (2.0 * config.gravity.length() * (start - resting)).sqrt() / 60.0;
+    let (mut height, mut lowest, mut rebounded) = (start, start, false);
+    for _ in 0..45 {
+        sim.step();
+        let now = sim.group_centroid(body).y;
+        rebounded |= now > height;
+        height = now;
+        lowest = lowest.min(now);
+        assert!(
+            sim.particles().x.iter().all(|q| q.y >= floor - bound),
+            "a particle passed the floor by more than {bound} cells"
+        );
+    }
+    println!("first scene: lowest centre {lowest:.3}, resting {resting} (v dt {bound:.3})");
+    assert!(lowest <= resting + bound, "never landed: {lowest}");
+    assert!(rebounded, "never bounced off the floor");
+}
+
 #[test]
 fn a_dropped_block_bounces_with_its_energy_kept() {
     for lift in [4.0f32, 10.0] {

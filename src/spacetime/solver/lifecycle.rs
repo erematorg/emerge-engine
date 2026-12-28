@@ -17,7 +17,7 @@ use crate::boundary::{BoundaryCondition, SlipBoundary};
 use crate::fields::Field;
 use crate::grid::Grid;
 use crate::materials::registry::MaterialRegistry;
-use crate::materials::{FallbackMaterial, MaterialModel};
+use crate::materials::{FallbackMaterial, MaterialModel, MaterialProps};
 use crate::particle::{Particle, Particles};
 use crate::solver::density::{estimate_particle_volumes, seed_from_material};
 use crate::thermodynamics::{ThermalConfig, ThermalDiffusion};
@@ -339,6 +339,15 @@ impl Simulation {
             backward,
             axis: axis.normalize(),
         });
+    }
+
+    /// Registers the material that measured properties give, such as
+    /// `Elastic { e_pa, nu, rho_kg_m3 }`: the values you measured choose how
+    /// the matter behaves. `Elastic` gives an isotropic elastic solid (today
+    /// the neo-Hookean law). For a particular law use
+    /// [`Self::register_material`].
+    pub fn add_material(&mut self, props: impl MaterialProps) -> MaterialHandle {
+        self.register_material(props.material(&self.config))
     }
 
     pub fn register_material(&mut self, material: Box<dyn MaterialModel>) -> MaterialHandle {
@@ -802,5 +811,42 @@ mod add_rod_buckling_check_tests {
         let idx = sim.add_rod(make_rod(1.0e7, 0.10, 0.01));
         assert_eq!(idx, 0);
         assert_eq!(sim.rods().len(), 1);
+    }
+}
+
+#[cfg(test)]
+mod add_material_tests {
+    use super::super::total_lagrangian_solids::TotalLagrangianConfig;
+    use super::*;
+    use crate::materials::Elastic;
+    use glam::IVec2;
+
+    #[test]
+    fn add_material_steps_like_registering_the_built_law() {
+        let config = SimConfig::earth(32, 0.01, 1.0 / 60.0)
+            .with_total_lagrangian(TotalLagrangianConfig::new(1e-1));
+        let props = Elastic {
+            e_pa: 1.0e5,
+            nu: 0.3,
+            rho_kg_m3: 1700.0,
+        };
+        let run = |short: bool| {
+            let mut sim = Simulation::empty(config);
+            let id = if short {
+                sim.add_material(props)
+            } else {
+                sim.register_material(props.material(&config))
+            };
+            let spawn = SpawnRegion::block(IVec2::new(4, 4)).at(Vec2::new(16.0, 5.0));
+            let _body = sim.add_body(spawn.material(id.id()));
+            for _ in 0..20 {
+                sim.step();
+            }
+            let x = &sim.particles().x;
+            x.iter()
+                .map(|q| (q.x.to_bits(), q.y.to_bits()))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(run(true), run(false));
     }
 }

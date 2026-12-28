@@ -1,58 +1,20 @@
-# Rust build artifacts
-/target/
-**/target/
-/target-*/
+# Build output
+target/
+target-*/
 Cargo.lock
+*.pdb
 
-# IDE and editor settings
+# Editors and systems
 .vscode/
 .idea/
 *.swp
-*.swo
 *~
-docs/
-# OS generated files
 .DS_Store
-.DS_Store?
-._*
-.Spotlight-V100
-.Trashes
-ehthumbs.db
 Thumbs.db
 
-# Rust-specific
-**/*.rs.bk
-*.pdb
-
-# Temporary files
-*.tmp
-*.temp
+# Local notes, logs and settings
+/docs/
+/tmp/
 *.log
-/tmp
-
-# Reference repos (physics references, not part of the codebase)
-3x3_SVD_CUDA/
-ChainQueen/
-GeoTaichi/
-claymore/
-
-# Test logs and debugging outputs
-gpu_*.txt
-debug_*.txt
-build_*.txt
-*_test*.txt
-explosion_summary*.md
-diag_out*.txt
-val_out.txt
-val_err.txt
 *.ndjson
-
-# Environment files
-.env
-.env.local
-.env.*.local
-
-# Application save files
-save.json
-
-# Local tool settings, not part of the project
+.env*
