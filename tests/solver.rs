@@ -3863,3 +3863,162 @@ fn static_box_holds_two_pools_of_strict_water_apart_under_gravity() {
         "left pool centre {com_x}, mirror of the two walls 12"
     );
 }
+
+mod phase_cycle {
+    //! Ice, water, steam, water, ice: one phase rule on the temperature drives every
+    //! transition, and each takes or gives back its latent heat (`WithLatentHeat`,
+    //! and `WithLatentHeatTable` for water, reached by melting and by condensing).
+    //! The run must reach steam, condense back and refreeze.
+    //!
+    //! A latent heat is paid as one temperature jump, not at constant temperature:
+    //! at water's values, 80 K to melt and 540 K to boil, more than the whole run
+    //! spans, so a new phase would turn back at once. Both are scaled by 1/20,
+    //! which keeps their ratio, to jumps of 4 and 27 K, and the way back waits for
+    //! the temperature to pass the threshold by 40 K. A cell is 1 m and the heat is
+    //! put straight into the particles: conduction is far too slow at this size, and
+    //! a fine grid takes the acoustic step of the fluid and gas out of reach.
+
+    use super::*;
+    use emerge::matter::materials::gas::water_vapor_bulk_viscosity_pa_s;
+    use emerge::matter::materials::solid::rankine::{
+        ICE_Q_REFERENCE_FREQUENCY_HZ, ICE_QUALITY_FACTOR_Q, q_factor_elastic_viscosity_pa_s,
+    };
+    use emerge::{IdealGasMaterial, WithLatentHeatTable};
+
+    const ICE_ID: u32 = 0;
+    const WATER_ID: u32 = 1;
+    const STEAM_ID: u32 = 2;
+    const MELTING_POINT_K: f32 = 273.15;
+    const BOILING_POINT_K: f32 = 373.15;
+    const HYSTERESIS_K: f32 = 40.0;
+    // Fusion 334 kJ/kg and vaporization 2257 kJ/kg, both over 20.
+    const FUSION_J_KG: f32 = 334_000.0 / 20.0;
+    const VAPORIZATION_J_KG: f32 = 2_257_000.0 / 20.0;
+    const HEAT_RATE_K_PER_S: f32 = 50.0;
+    // Polycrystalline ice has E = 9 GPa; lowered so the explicit step affords it.
+    const ICE_YOUNG_PA: f32 = 5.0e5;
+    const ICE_POISSON: f32 = 0.2;
+    const ICE_RHO: f32 = 917.0;
+    const WATER_RHO: f32 = 1000.0;
+    // Steam at a sixth of water's density rather than 1/1700, its gas constant
+    // chosen so that it rests at 1 atm.
+    const STEAM_RHO: f32 = WATER_RHO / 6.0;
+    const STEAM_VISCOSITY_PA_S: f32 = 1.26e-5; // saturated steam near 100 C (NIST)
+    const STEAM_GAS_CONSTANT: f32 = 101_325.0 / (STEAM_RHO * BOILING_POINT_K);
+
+    /// A square of ice at 250 K that melts, boils, condenses and freezes.
+    fn ice_that_can_melt_and_boil() -> Simulation {
+        // No gravity: the thermal cycle alone, without settling.
+        let config = SimConfig {
+            gravity: Vec2::ZERO,
+            max_substeps_per_step: 3000,
+            ..SimConfig::earth(64, 1.0, 0.015)
+        };
+
+        // Brittle ice with the Kelvin-Voigt damping of its measured quality factor
+        // (Pa s, unconverted, as `RankineMaterial::ice` takes its moduli).
+        let ice = WithLatentHeat::new(
+            RankineMaterial {
+                elastic_viscosity: q_factor_elastic_viscosity_pa_s(
+                    ICE_YOUNG_PA / (2.0 * (1.0 + ICE_POISSON)),
+                    ICE_QUALITY_FACTOR_Q,
+                    ICE_Q_REFERENCE_FREQUENCY_HZ,
+                ),
+                ..RankineMaterial::ice(ICE_YOUNG_PA, ICE_POISSON)
+            },
+            -FUSION_J_KG,
+        );
+        let water = WithLatentHeatTable::new(
+            NewtonianFluidMaterial::weakly_compressible(WATER_RHO, 1.0e-3, 5.0, &config),
+            vec![(ICE_ID, FUSION_J_KG), (STEAM_ID, -VAPORIZATION_J_KG)],
+        );
+        let steam = WithLatentHeat::new(
+            IdealGasMaterial {
+                bulk_viscosity: water_vapor_bulk_viscosity_pa_s(STEAM_VISCOSITY_PA_S),
+                ..IdealGasMaterial::from_physical(
+                    STEAM_RHO,
+                    STEAM_VISCOSITY_PA_S,
+                    STEAM_GAS_CONSTANT,
+                    1.33, // adiabatic index of water vapour
+                    BOILING_POINT_K,
+                    &config,
+                )
+            },
+            VAPORIZATION_J_KG,
+        );
+        let thermal = ThermalDiffusion::new(
+            ThermalConfig {
+                conductivity: 0.6,
+                heat_capacity: 4182.0,
+                density: WATER_RHO,
+                ambient: 293.15,
+                grid_cell_size: config.dx_meters,
+                ..Default::default()
+            },
+            config.grid_res,
+        );
+        let spawn = SpawnRegion {
+            spacing: 0.5,
+            box_size: IVec2::new(4, 4),
+            box_center: Vec2::splat(config.grid_res as f32 * 0.5),
+            material_id: ICE_ID,
+            mass_override: Some(ICE_RHO * (0.5 * config.dx_meters).powi(2)),
+            ..SpawnRegion::for_sim(&config)
+        };
+
+        let mut sim = Simulation::new(config, spawn)
+            .with_default_material(Box::new(ice))
+            .with_material(WATER_ID, Box::new(water))
+            .with_material(STEAM_ID, Box::new(steam))
+            .with_thermal(thermal)
+            .with_phase_rule(|p| match p.material_id {
+                ICE_ID if p.temperature >= MELTING_POINT_K => Some(WATER_ID),
+                WATER_ID if p.temperature >= BOILING_POINT_K => Some(STEAM_ID),
+                STEAM_ID if p.temperature <= BOILING_POINT_K - HYSTERESIS_K => Some(WATER_ID),
+                WATER_ID if p.temperature <= MELTING_POINT_K - HYSTERESIS_K => Some(ICE_ID),
+                _ => None,
+            });
+        for t in sim.particles_mut().temperature.iter_mut() {
+            *t = 250.0;
+        }
+        sim
+    }
+
+    #[test]
+    fn water_runs_the_ice_steam_ice_cycle_both_ways() {
+        let mut sim = ice_that_can_melt_and_boil();
+        let dt = sim.config().dt;
+        let (mut boiled, mut condensed, mut refrozen) = (false, false, false);
+        for step in 1..=6000 {
+            let rate = if boiled {
+                -HEAT_RATE_K_PER_S
+            } else {
+                HEAT_RATE_K_PER_S
+            };
+            for t in sim.particles_mut().temperature.iter_mut() {
+                *t += rate * dt;
+            }
+            sim.step_n(1);
+            // The phases are read every 100 steps: the source turns round at the
+            // first reading that finds steam alone.
+            if step % 100 == 0 {
+                let count = |id| {
+                    sim.particles()
+                        .iter()
+                        .filter(|p| p.material_id == id)
+                        .count()
+                };
+                let (ice, water, steam) = (count(ICE_ID), count(WATER_ID), count(STEAM_ID));
+                boiled |= ice == 0 && water == 0 && steam > 0;
+                condensed |= boiled && steam == 0 && water > 0;
+                refrozen |= condensed && water == 0 && ice > 0;
+                if refrozen {
+                    break;
+                }
+            }
+        }
+        assert!(boiled, "never reached steam on the way up");
+        assert!(condensed, "the steam never condensed back to water");
+        assert!(refrozen, "the water never refroze");
+    }
+}
