@@ -5,11 +5,11 @@
 //! mechanisms), a clay-based modelling material: a measured clay, declared as
 //! such, not a natural soil (no natural soil law is carried on this path yet).
 //!
-//! The mouse holds the material as in `tl_window_lawful`: the left button pulls
-//! the particle under the cursor (it digs, it tears a lump out only if the law
-//! lets it, here it stretches back), the right button carries the whole slab.
-//! The panel shows each frame's compute time against the budget: the slab's
-//! size is the performance question this window measures.
+//! The mouse holds the material: the left button pulls the particle under the
+//! cursor (it digs, it tears a lump out only if the law lets it, here it
+//! stretches back), the right button carries the whole slab. The panel shows
+//! each frame's compute time against the budget: the slab's size is the
+//! performance question this window measures.
 //!
 //! Declared, this scene's: one body (no fracture is carried, so a lump stays
 //! attached); 2 cm cells; the floor is the domain's slip wall.

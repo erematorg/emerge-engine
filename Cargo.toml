@@ -186,11 +186,6 @@ name = "tl_live"
 path = "examples/cpu/tl_live.rs"
 
 [[example]]
-name = "tl_window_lawful"
-path = "examples/cpu/tl_window_lawful.rs"
-required-features = ["render"]
-
-[[example]]
 name = "tl_window_muscle"
 path = "examples/cpu/tl_window_muscle.rs"
 required-features = ["render"]
@@ -335,15 +330,6 @@ name = "rock_fracture"
 path = "examples/cpu/rock_fracture.rs"
 required-features = ["render"]
 
-# --- Headless (no window, no render feature needed) ---
-[[example]]
-name = "diff_neohookean_toy"
-path = "examples/cpu/diff_neohookean_toy.rs"
-
-[[example]]
-name = "phase_states_headless"
-path = "examples/cpu/phase_states_headless.rs"
-
 [[example]]
 name = "phase_states_gui"
 path = "examples/cpu/phase_states_gui.rs"
@@ -354,10 +340,7 @@ name = "basic_energy"
 path = "examples/cpu/basic_energy.rs"
 required-features = ["render", "experimental"]
 
-[[example]]
-name = "rod_y_branch"
-path = "examples/cpu/rod_y_branch.rs"
-
+# --- Headless (no window, no render feature needed) ---
 [[example]]
 name = "stability_harness"
 path = "examples/cpu/stability_harness.rs"

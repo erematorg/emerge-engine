@@ -14,7 +14,6 @@ their source files do.
 
 | Example | What it shows | Command | Window |
 |---|---|---|---|
-| `tl_window_lawful` | A dropped Plasticine block you can pull with the mouse. | `cargo run --release --example tl_window_lawful --features render` | yes |
 | `tl_window_muscle` | A block with a muscle and an enclosed fluid, driven by keys. | `cargo run --release --example tl_window_muscle --features render` | yes |
 | `tl_window_soil` | A slab of Plasticine on the floor to dig into. | `cargo run --release --example tl_window_soil --features render` | yes |
 | `tl_window_fracture` | A stretched bar breaking, coloured by damage, in slow motion. | `cargo run --release --example tl_window_fracture --features render` | yes |
@@ -69,9 +68,6 @@ their source files do.
 | Example | What it shows | Command | Window |
 |---|---|---|---|
 | `headless` | The integration API for a host program. Writes `headless_run.ndjson`. Start here. | `cargo run --example headless` | no |
-| `phase_states_headless` | The ice, water, steam cycle, both directions. | `cargo run --example phase_states_headless` | no |
-| `rod_y_branch` | A branching rod settling under gravity. | `cargo run --example rod_y_branch` | no |
-| `diff_neohookean_toy` | Gradient descent with the analytic stress adjoint. | `cargo run --example diff_neohookean_toy` | no |
 | `stability_harness` | Each material stays finite and settles. Modes: `-- sweep`, `-- perf`, `-- scenario`. | `cargo run --example stability_harness` | no |
 | `fluid_pressure_projection_parity_check` | CPU side of the CPU/GPU pressure projection comparison. | `cargo run --example fluid_pressure_projection_parity_check` | no |
 | `fluid_pressure_projection_droplet_landing_check` | A droplet landing on a pool with pressure projection. | `cargo run --example fluid_pressure_projection_droplet_landing_check` | no |

@@ -785,13 +785,12 @@ fn k_frame_line(sim: &Simulation, frame: usize) -> (u32, String) {
     )
 }
 
-/// Counts only: per frame, the
-/// controller's tries by branch and outcome, on the thrown block of
-/// `tests/total_lagrangian_path.rs` (`a_thrown_block_keeps_its_ledger_closed`:
-/// tolerance 1e-1, 8 x 4 cells, kicked at frame 10) and on the live window's
-/// drop (`examples/cpu/tl_window_lawful.rs`: Plasticine, 2 cells through,
-/// 10 cm, forecast activation, sub-frame handoff, tolerance 1e-2). Frames
-/// with one try or fewer are not printed.
+/// Counts only: per frame, the controller's tries by branch and outcome, on the
+/// thrown block of `tests/total_lagrangian_path.rs`
+/// (`a_thrown_block_keeps_its_ledger_closed`: tolerance 1e-1, 8 x 4 cells,
+/// kicked at frame 10) and on the window drop (`window_drop`: Plasticine, 2
+/// cells through, 10 cm, forecast activation, sub-frame handoff, tolerance
+/// 1e-2). Frames with one try or fewer are not printed.
 #[test]
 #[ignore = "diagnostic probe: run with --ignored --nocapture"]
 fn probe_tries_by_branch() {
@@ -863,9 +862,15 @@ fn probe_tries_by_branch() {
     println!("window drop: {} tries over 90 frames", totals[1]);
 }
 
-/// The live window's drop (`examples/cpu/tl_window_lawful.rs`): an 8 x 4 cm
-/// block of Plasticine (Crandall 1970, fresh), 2 cells through, dropped
-/// 10 cm, forecast activation and the sub-frame handoff, at `tolerance`.
+/// The window drop: an 8 x 4 cm block of Plasticine (Crandall 1970, fresh),
+/// 2 cells through, dropped 10 cm, forecast activation and the sub-frame
+/// handoff, at `tolerance`.
+///
+/// Measured at tolerance 1e-2 over 420 frames: the first touch reaches
+/// 0.06 mm below the floor, the block rests on it within 0.001 mm, and the
+/// energy ledger closes to 1.1e-8 J/m. The rebound, 0.058, is converged in
+/// the tolerance but is the two-cell mesh's (0.046 to 0.049 mesh-converged).
+/// The first-touch frame took about 9 s of compute, the others 14 to 16 ms.
 fn window_drop(tolerance: f64) -> Simulation {
     let (thickness, drop, across) = (0.04f32, 0.10f32, 2i32);
     let cell = thickness / across as f32;
@@ -900,7 +905,7 @@ fn window_drop(tolerance: f64) -> Simulation {
     sim
 }
 
-/// The settling of the live window's drop, counts only:
+/// The settling of the window drop, counts only:
 /// (a) every try pair of frames
 /// 13 to 29 against its 64-substep reference (`hooks::set_effectivity`), the
 /// raw rows printed for the class split; (b) the state at frames 30 and 90:
@@ -962,9 +967,9 @@ fn probe_window_settling() {
     }
 }
 
-/// The live window's drop timed frame by frame (a TIMING run: only
-/// on a quiet machine): per frame with more than one try,
-/// its wall time, tries, and the path's own profile (`TotalLagrangianFrame::timing`).
+/// The window drop timed frame by frame (a TIMING run: only on a quiet
+/// machine): per frame with more than one try, its wall time, tries, and the
+/// path's own profile (`TotalLagrangianFrame::timing`).
 #[test]
 #[ignore = "timing probe: run alone on a quiet machine with --ignored --nocapture"]
 fn probe_window_drop_timing() {
@@ -994,7 +999,7 @@ fn probe_window_drop_timing() {
     println!("window timing: 30 frames in {:.1} ms", total * 1e3);
 }
 
-/// The internal force's evaluations of the live window's drop by caller
+/// The internal force's evaluations of the window drop by caller
 /// (`hooks::take_evaluations`), per frame with more than one try, against
 /// the frame's own count (`Timing::internal_evaluations`): counts only.
 #[test]
@@ -1052,7 +1057,7 @@ fn fold_frame(hash: &mut u64, sim: &Simulation) {
     mix(f.heat.to_bits());
 }
 
-/// The state fingerprints of the live window's drop (30 frames), the thrown
+/// The state fingerprints of the window drop (30 frames), the thrown
 /// block (50 frames, kicked at 11) and the two equal bars (20 frames at
 /// 1e-2), with the internal force evaluations each took: the identity check
 /// of a bit-identical lever (run with and without its knob). Counts only.
