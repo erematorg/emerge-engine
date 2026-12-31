@@ -54,8 +54,8 @@ use winit::window::{Window, WindowId};
 
 const GRID: usize = 64;
 /// Simulated time advanced per rendered frame, live-adjustable in the
-/// panel. A viewing choice, not a physics one -- see this file's own
-/// measured cost probe (`corotated_cost_probe`):
+/// panel. A viewing choice, not a physics one -- measured
+/// headless on this scene:
 ///
 /// ```text
 ///   0.5 ms/frame   19.0 substeps    72 fps

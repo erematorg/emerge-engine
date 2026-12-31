@@ -76,8 +76,7 @@ mod render_mode;
 ///   `3.01 (tau_0 / (rho g R0))^0.66`, so not slumping bounds it from below.
 /// - Anything else says "no valid reading".
 ///
-/// Measured headless on this scene (`bingham_slump_probe`, which builds it
-/// from the same `bingham_slump_scene.rs`), eight simulated seconds, release:
+/// Measured headless on this scene, eight simulated seconds, release:
 ///
 /// ```text
 ///     tau_0 in   deposit h   half-width L   h/L    standing shear   read back
@@ -181,16 +180,14 @@ use winit::window::{Window, WindowId};
 /// itself closed (a running copy competing for the cores once made a
 /// release run read slow):
 ///
-///   BINGHAM_PROBE_FRAMES=1500 cargo run --release --example bingham_cost_probe
-///
 /// ```text
 ///   per frame  substeps  mean     fps   collapse: over 16.7 ms, max   settled: over 16.7, over 33, max
 ///   1.0 ms      10.0    16.2 ms   62       81 of 500,   43 ms            276 of 1000,   19,    73 ms
 ///   2.0 ms      19.0    31.2 ms   32      250 of 250,  114 ms           1250 of 1250,  219,   399 ms
 /// ```
 ///
-/// Read the timing as this machine, not as the physics: `bingham_slump_probe`
-/// ran the same scene at 1 ms in the same build and averaged 12.8 ms a
+/// Read the timing as this machine, not as the physics: another run of
+/// the same scene at 1 ms in the same build averaged 12.8 ms a
 /// frame, 27 percent under this table's 16.2. The substep counts are the
 /// part that does not move. Release is no faster than the `quick` profile
 /// here, which is expected rather than odd: `quick` inherits `release` and

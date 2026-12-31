@@ -83,26 +83,6 @@ their source files do.
 | `fluid_pressure_projection_parity_check` | CPU side of the CPU/GPU pressure projection comparison. | `cargo run --example fluid_pressure_projection_parity_check` | no |
 | `fluid_pressure_projection_droplet_landing_check` | A droplet landing on a pool with pressure projection. | `cargo run --example fluid_pressure_projection_droplet_landing_check` | no |
 
-## Explicit solver: measurement probes
-
-These print numbers about cost or behaviour. Use `--release` when you quote a
-timing.
-
-| Example | What it shows | Command | Window |
-|---|---|---|---|
-| `cfl_margin_probe` | Cost and margin of the sound-speed step factor. | `cargo run --example cfl_margin_probe` | no |
-| `cfl_impact_probe` | Where that factor breaks on a hard impact. | `cargo run --example cfl_impact_probe` | no |
-| `bingham_slump_probe` | The yield stress read back from the slump scene. | `cargo run --example bingham_slump_probe` | no |
-| `bingham_cost_probe` | Frame time by phase for the slump scene. | `cargo run --example bingham_cost_probe` | no |
-| `corotated_cost_probe` | Frame cost of the stiff elastic scene. | `cargo run --example corotated_cost_probe` | no |
-| `viscoelastic_cost_probe` | Frame cost of the damping scene. | `cargo run --example viscoelastic_cost_probe` | no |
-| `mui_cost_probe` | Frame cost of the rate-dependent friction scene. | `cargo run --example mui_cost_probe` | no |
-| `oedometer_cost_probe` | Cost and behaviour of the oedometer scene. | `cargo run --example oedometer_cost_probe` | no |
-| `boiling_cost_probe` | Cost and rest volume of the boiling columns. | `cargo run --example boiling_cost_probe` | no |
-| `cavitation_cost_probe` | Cost and pressure floor of cavitating water. | `cargo run --example cavitation_cost_probe` | no |
-| `soil_horizons_cost_probe` | Affordable frame time of the soil layers scene. | `cargo run --example soil_horizons_cost_probe` | no |
-| `nacc_law_probe` | What the Cam-Clay law does in the soil and permafrost scenes. | `cargo run --example nacc_law_probe` | no |
-
 ## GPU
 
 These need a GPU. The `render` feature includes `gpu`.
@@ -121,7 +101,5 @@ These need a GPU. The `render` feature includes `gpu`.
 | `snake_on_terrain_gpu` | The snake on sand, on the GPU. | `cargo run --example snake_on_terrain_gpu --features render` | yes |
 | `wind_around_obstacle_gpu` | Dust carried by potential flow around a cylinder. | `cargo run --example wind_around_obstacle_gpu --features render` | yes |
 | `stress_realtime_scaling` | Particle count ramp until the frame rate drops. | `cargo run --example stress_realtime_scaling --features render` | yes |
-| `stress_cfl_scan_50k` | About 50 000 sand particles, paced to the display. | `cargo run --example stress_cfl_scan_50k --features render` | yes |
 | `render_modes_snapshot` | Renders each mode to an image file, offscreen. | `cargo run --example render_modes_snapshot --features render` | no |
-| `regional_substep_feasibility_check` | Whether per-region time steps could help the dam break. | `cargo run --example regional_substep_feasibility_check --features gpu` | no |
 | `fluid_pressure_projection_gpu_check` | GPU side of the pressure projection comparison. | `cargo run --example fluid_pressure_projection_gpu_check --features gpu` | no |

@@ -1,6 +1,6 @@
 //! Where does the slump demo's middle column lose six percent of itself?
 //!
-//! Measured on `bingham_slump_probe` at the scene's own geometry, mean `J`
+//! Measured on `basic_bingham`'s scene at its own geometry, mean `J`
 //! by column over eighteen seconds:
 //!
 //! ```text
@@ -290,7 +290,7 @@ fn column_volume_loss_against_yield() {
 
 /// The three tests above all run ONE column, and none of them reproduces
 /// the demo at all: a 60 Pa column alone ends six seconds at mean
-/// `J = 1.00000`, where the same column in `bingham_slump_probe` reads
+/// `J = 1.00000`, where the same column in the three-column scene reads
 /// 0.9894 at its first sample and 0.938 at the end. Halving the step does
 /// nothing, and raising the yield stress makes the loss slightly WORSE
 /// rather than better, so it is not the plastic return path either.

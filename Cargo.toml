@@ -87,11 +87,6 @@ name = "headless"
 path = "examples/cpu/headless.rs"
 
 [[example]]
-name = "regional_substep_feasibility_check"
-path = "examples/gpu/regional_substep_feasibility_check.rs"
-required-features = ["gpu"]
-
-[[example]]
 name = "render_modes_snapshot"
 path = "examples/gpu/render_modes_snapshot.rs"
 required-features = ["render"]
@@ -192,33 +187,9 @@ path = "examples/cpu/basic_membrane.rs"
 required-features = ["render"]
 
 [[example]]
-name = "cfl_margin_probe"
-path = "examples/cpu/cfl_margin_probe.rs"
-
-[[example]]
-name = "cfl_impact_probe"
-path = "examples/cpu/cfl_impact_probe.rs"
-
-[[example]]
-name = "bingham_slump_probe"
-path = "examples/cpu/bingham_slump_probe.rs"
-
-[[example]]
-name = "bingham_cost_probe"
-path = "examples/cpu/bingham_cost_probe.rs"
-
-[[example]]
-name = "nacc_law_probe"
-path = "examples/cpu/nacc_law_probe.rs"
-
-[[example]]
 name = "basic_oedometer"
 path = "examples/cpu/basic_oedometer.rs"
 required-features = ["render"]
-
-[[example]]
-name = "oedometer_cost_probe"
-path = "examples/cpu/oedometer_cost_probe.rs"
 
 [[example]]
 name = "basic_boiling"
@@ -226,30 +197,14 @@ path = "examples/cpu/basic_boiling.rs"
 required-features = ["render"]
 
 [[example]]
-name = "boiling_cost_probe"
-path = "examples/cpu/boiling_cost_probe.rs"
-
-[[example]]
 name = "basic_cavitation"
 path = "examples/cpu/basic_cavitation.rs"
 required-features = ["render"]
 
 [[example]]
-name = "cavitation_cost_probe"
-path = "examples/cpu/cavitation_cost_probe.rs"
-
-[[example]]
-name = "mui_cost_probe"
-path = "examples/cpu/mui_cost_probe.rs"
-
-[[example]]
 name = "basic_mui_rheology"
 path = "examples/cpu/basic_mui_rheology.rs"
 required-features = ["render"]
-
-[[example]]
-name = "corotated_cost_probe"
-path = "examples/cpu/corotated_cost_probe.rs"
 
 [[example]]
 name = "tl_live"
@@ -281,10 +236,6 @@ path = "examples/cpu/tl_window_fracture.rs"
 required-features = ["render"]
 
 [[example]]
-name = "viscoelastic_cost_probe"
-path = "examples/cpu/viscoelastic_cost_probe.rs"
-
-[[example]]
 name = "basic_viscoelastic"
 path = "examples/cpu/basic_viscoelastic.rs"
 required-features = ["render"]
@@ -307,11 +258,6 @@ required-features = ["render"]
 [[example]]
 name = "stress_realtime_scaling"
 path = "examples/gpu/stress_realtime_scaling.rs"
-required-features = ["render"]
-
-[[example]]
-name = "stress_cfl_scan_50k"
-path = "examples/gpu/stress_cfl_scan_50k.rs"
 required-features = ["render"]
 
 [[example]]
@@ -428,10 +374,6 @@ required-features = ["render"]
 name = "permafrost"
 path = "examples/cpu/permafrost.rs"
 required-features = ["render"]
-
-[[example]]
-name = "soil_horizons_cost_probe"
-path = "examples/cpu/soil_horizons_cost_probe.rs"
 
 [[example]]
 name = "soil_horizons"

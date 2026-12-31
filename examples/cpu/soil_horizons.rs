@@ -57,8 +57,8 @@ const GRID: usize = 64;
 /// Simulated time per rendered frame. The CFL condition of these four
 /// materials asks for about 49 substeps per 0.1 of simulated time, whatever
 /// the cursor does, so the old 0.1 per frame could not fit its 16-substep
-/// budget and the solver stopped on the first frame. Measured headless
-/// (`soil_horizons_cost_probe`, release):
+/// budget and the solver stopped on the first frame. Measured headless,
+/// release:
 ///
 /// ```text
 ///   0.1   per frame   48.4 substeps   239 ms    4 fps

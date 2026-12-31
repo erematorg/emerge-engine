@@ -30,10 +30,10 @@ mod render_mode;
 ///   MIDDLE  x = 0.09   about a tenth of the mass turned to vapour
 ///   RIGHT   x = 0.19   about a fifth
 ///
-/// Each one simply sits there, which is the claim being tested: the
-/// mixture rule is an equilibrium, so a column laid down on it should
-/// not move at all. Measured headless (`boiling_cost_probe`) after two
-/// seconds, with the fastest particle anywhere reading 0.00 m/s:
+/// Each one simply sits there, which is the claim being tested: the mixture
+/// rule is an equilibrium, so a column laid down on it should not move at all.
+/// Measured headless after two seconds, with the fastest particle anywhere
+/// reading 0.00 m/s:
 ///
 /// ```text
 ///     quality    rests at        the rule says     width
@@ -101,7 +101,7 @@ mod render_mode;
 /// it is, because a mixture carries the compressibility of both phases at
 /// once.
 ///
-/// Cost, measured headless in release (`boiling_cost_probe`):
+/// Cost, measured headless in release:
 ///
 /// ```text
 ///   2.0 ms/frame    34 substeps    44 fps

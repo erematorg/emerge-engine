@@ -39,7 +39,7 @@ pub struct SimConfig {
     /// winning.
     ///
     /// The limit is the coefficient at which an explicit step stops being
-    /// stable, measured near 1.0 (`examples/cpu/cfl_impact_probe.rs`): an
+    /// stable, measured near 1.0 (`tests/explicit_scene_claims.rs`): an
     /// elastic block dropped onto a floor from 10 to 30 cm, flat and on a
     /// corner, holds at 0.90 and breaks at 1.00 when every particle's volume
     /// is the lattice's, and breaks at 1.14, 1.10 and 1.05 for Poisson
@@ -225,13 +225,12 @@ pub struct SimConfig {
     /// before changing it.
     pub fluid_step_retry_threshold: f32,
     // No regional substepping switches: the implementation they gated is gone,
-    // and `examples/gpu/regional_substep_feasibility_check.rs` found its
-    // precondition, a calm region beside a violent one, absent from the fluid
-    // scenes (0% of populated blocks calm through the violent window, on both
-    // DamBreak and DropletImpact). See `KNOWN_LIMITATIONS.md` entry 2. A
-    // rebuild should follow Fang, Hu, Hu & Jiang, "A Temporally Adaptive
-    // Material Point Method with Regional Time Stepping," SCA 2018, on a scene
-    // where the precondition holds.
+    // and a feasibility check found its precondition, a calm region beside a
+    // violent one, absent from the fluid scenes (0% of populated blocks calm
+    // through the violent window, on both DamBreak and DropletImpact). See
+    // `KNOWN_LIMITATIONS.md` entry 2. A rebuild should follow Fang, Hu, Hu &
+    // Jiang, "A Temporally Adaptive Material Point Method with Regional Time
+    // Stepping," SCA 2018, on a scene where the precondition holds.
     /// APIC affine-matrix blend [0, 1].
     /// 1.0 = full APIC (angular-momentum-conserving, taichi default).
     /// 0.0 = pure PIC (maximum numerical dissipation, fastest settling).

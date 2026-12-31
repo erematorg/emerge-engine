@@ -56,8 +56,8 @@ use winit::window::{Window, WindowId};
 
 const GRID: usize = 64;
 /// Simulated time advanced per rendered frame, live-adjustable in the
-/// panel. A viewing choice, not a physics one -- see this file's own
-/// measured cost probe (`viscoelastic_cost_probe`): 57fps at this default,
+/// panel. A viewing choice, not a physics one -- measured
+/// headless on this scene: 57fps at this default,
 /// dominated by the viscous CFL bound of the right (heaviest-damped)
 /// block, not the elastic one.
 const DT_S_DEFAULT: f32 = 0.0006;

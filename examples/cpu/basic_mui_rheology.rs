@@ -74,7 +74,7 @@ const GRID: usize = 64;
 /// scene's continuous 3-column collapse stays in that stiff regime the
 /// whole time, unlike an interactive pour that mostly idles.
 ///
-/// Measured on this scene, headless, release (`mui_cost_probe`):
+/// Measured on this scene, headless, release:
 ///
 /// ```text
 ///   0.3 ms/frame    7.0 substeps    66 fps
