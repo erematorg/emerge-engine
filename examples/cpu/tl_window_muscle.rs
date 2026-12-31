@@ -10,7 +10,8 @@
 //! The keys drive the muscle: A contracts the back half, D the front half,
 //! S the whole body, while held. The fluid holds the area, so a contracting
 //! part shortens and bulges across instead; its pressure appears by itself.
-//! The mouse holds the material as in `tl_window_lawful`.
+//! The left button holds the particle nearest the cursor, the right one the
+//! whole block; on release, what was held keeps the hand's last velocity.
 //!
 //! Declared, this scene's: the solid is an illustrative soft solid (E 1 MPa,
 //! nu 0.4, 1050 kg/m3), not a measured tissue; the muscle record is a test

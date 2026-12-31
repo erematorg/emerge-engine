@@ -2,9 +2,8 @@ extern crate emerge_engine as emerge;
 
 use egui_wgpu::ScreenDescriptor;
 use emerge::fields::EARTH_GRAVITY_M_S2;
-/// The rod-based blade of grass (`examples/rod_blade_of_grass.rs`'s console
-/// version), rendered live and pushable with the cursor. The rod is NOT an
-/// MPM particle body -- `emerge::render::Renderer` only knows how to draw
+/// A rod-based blade of grass, rendered live and pushable with the cursor. The
+/// rod is NOT an MPM particle body -- `emerge::render::Renderer` only knows how to draw
 /// `Particles`, so each frame we build a small, purely-visual `Particles`
 /// buffer whose positions are copied DIRECTLY from the rod's own real,
 /// physically-simulated points (`rod.points.x`) -- the markers carry zero

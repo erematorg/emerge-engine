@@ -1,12 +1,5 @@
-//! The slump scene, shared by `basic_bingham` and `bingham_slump_probe`.
-//!
-//! One file for both so the table the demo's header publishes is measured
-//! on the demo's own scene, and the yield-stress reading the demo shows is
-//! the one the probe prints: two copies can drift until the table describes
-//! a geometry the demo no longer uses.
-//!
-//! Every item here is used by both includers; one that is not would be
-//! dead code in that example.
+//! The slump scene of `basic_bingham`: the tank, the three columns, and the
+//! yield-stress reading its panel shows.
 
 use crate::emerge::{
     BinghamFluidMaterial, BinghamProps, FrictionBoundary, FromSI, SimConfig, Simulation,
@@ -15,14 +8,13 @@ use crate::emerge::{
 use emerge::fields::EARTH_GRAVITY_M_S2;
 use glam::{IVec2, Mat2, Vec2};
 
-/// 160 cells, 32 cm: wide enough that the three deposits never meet.
-/// At 64 cells they did, and each column's shape was set by its neighbours
-/// rather than its yield stress. The width is derived from how far each
-/// column spreads ALONE on this scene's gripping floor
-/// (`tests/probes/bingham_isolated_slump.rs`): see `COLUMN_X`. A wider
-/// tank costs nothing measurable, since the grid is sparse
-/// (`BINGHAM_PROBE_GRID` in `bingham_cost_probe`), and the camera frames
-/// the material rather than the tank.
+/// 160 cells, 32 cm: wide enough that the three deposits never meet. At 64
+/// cells they did, and each column's shape was set by its neighbours rather
+/// than its yield stress. The width is derived from how far each column spreads
+/// ALONE on this scene's gripping floor
+/// (`tests/probes/bingham_isolated_slump.rs`): see `COLUMN_X`. A wider tank
+/// costs nothing measurable, since the grid is sparse (measured), and the
+/// camera frames the material rather than the tank.
 pub const GRID: usize = 160;
 
 /// 2 mm cells -- a tabletop tank, the scale a slump of a few
@@ -65,14 +57,13 @@ pub const ETA_PA_S: f32 = 0.5;
 /// tau_0 stays the single independent variable of the scene.
 pub const YIELD_STRAIN: f32 = 0.05;
 
-/// 20 mm across for 40 tall. The scene used to stand these columns at
-/// 8 mm across, an aspect ratio of 5 to 1, and the stiffest one did not
-/// demonstrate a yield stress at all: it stood while the soft ones spread,
-/// then TOPPLED, and the fall generated the stress that made it flow.
-/// Measured (`bingham_slump_probe`): its standing shear sat at 0.59 of its
-/// own yield, crossed 1.05 at the instant it fell, and it ended flatter
-/// than the column with a twentieth of its yield stress. At 2 to 1 it
-/// stays where it is put, which is the behaviour this scene is about.
+/// 20 mm across for 40 tall. The scene used to stand these columns at 8 mm
+/// across, an aspect ratio of 5 to 1, and the stiffest one did not demonstrate
+/// a yield stress at all: it stood while the soft ones spread, then TOPPLED,
+/// and the fall generated the stress that made it flow. Measured: its standing
+/// shear sat at 0.59 of its own yield, crossed 1.05 at the instant it fell, and
+/// it ended flatter than the column with a twentieth of its yield stress. At 2
+/// to 1 it stays where it is put, which is the behaviour this scene is about.
 pub const COLUMN_CELLS: IVec2 = IVec2::new(10, 20);
 /// Particle lattice spacing, in cells. Named because the cursor needs it
 /// too: it fixes each particle's mass per unit depth, and with it the force

@@ -587,7 +587,7 @@ pub trait MaterialModel: Send + Sync + core::fmt::Debug + AsAny {
     /// One destination can have several sources with different energies:
     /// water is reached by melting (+334,000 J/kg) and by condensing
     /// (-2,257,000 J/kg), which one scalar per material cannot hold
-    /// (`examples/phase_states_headless.rs`'s solid<->liquid<->gas cycle).
+    /// (the solid<->liquid<->gas cycle of `tests/solver.rs`).
     /// `WithLatentHeatTable` implements the per-source case; `WithLatentHeat`
     /// the single-value one.
     ///

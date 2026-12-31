@@ -26,8 +26,8 @@ mod gui_common;
 ///   RIGHT   10 kPa   -- old ground that once carried far more than itself.
 ///
 /// Watch them settle. The fresh one packs down hard, the old one barely
-/// moves, and the middle one lands between. Measured headless
-/// (`oedometer_cost_probe`), after half a second of settling:
+/// moves, and the middle one lands between. Measured headless,
+/// after half a second of settling:
 ///
 /// ```text
 ///     remembered load    height kept
@@ -81,7 +81,7 @@ const DX_M: f32 = 0.005;
 /// Simulated time advanced per rendered frame, live-adjustable in the panel.
 /// A viewing choice, not a physics one: every soil constant stays real and
 /// each substep is identical whatever this is set to. Measured headless,
-/// release (`oedometer_cost_probe`):
+/// release:
 ///
 /// ```text
 ///   2.0 ms/frame    31 substeps    30 fps

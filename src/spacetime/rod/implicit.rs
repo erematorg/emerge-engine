@@ -427,7 +427,7 @@ mod tests {
             let height_m = 0.10;
             let start = Vec2::new(0.0, 0.0);
             let end = Vec2::new(0.0, height_m / dx_meters);
-            let young_modulus = 1.0e7_f32; // matches rod_blade_of_grass_gui.rs's blade A
+            let young_modulus = 1.0e7_f32; // blade A of rod_blade_and_root.rs
             let ea = young_modulus * 0.003 * 0.001;
             let ei = young_modulus * 0.003_f32.powi(3) * 0.001 / 12.0;
 

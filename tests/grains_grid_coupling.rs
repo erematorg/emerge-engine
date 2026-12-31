@@ -2628,7 +2628,7 @@ fn diag_replay_captured_pre_launch_state() {
     );
 }
 
-/// Newton's cradle (`grain_newtons_cradle_gui.rs`): "normally only the end balls
+/// Newton's cradle (`grain_newtons_cradle.rs`): "normally only the end balls
 /// move". Long after release all 5 grains converge to nearly identical speed,
 /// whatever the damping ratio (0.6 vs a cited e=0.95) or contact stiffness (1x
 /// vs 10x). Every grain hangs from an anchor at the same height on the same
@@ -2656,8 +2656,7 @@ fn diag_newtons_cradle_first_collision_immediate_aftermath() {
         let theta = pull_deg.to_radians();
         anchor(0) + STRING_LENGTH * Vec2::new(-theta.sin(), -theta.cos())
     };
-    // Same real formula as `grain_newtons_cradle_gui.rs::
-    // damping_ratio_from_restitution` (cited: `GeoTaichi/src/dem/
+    // Damping ratio that gives restitution e (cited: `GeoTaichi/src/dem/
     // contact/HertzMindlin.py`).
     let damping_ratio_from_restitution = |e: f32| -> f32 {
         let ln_e = e.ln();
@@ -2753,9 +2752,9 @@ fn diag_newtons_cradle_first_collision_immediate_aftermath() {
 }
 
 /// Falsifiable counterpart to the diagnostic above with the Hertzian
-/// (nonlinear) contact model `grain_newtons_cradle_gui.rs` uses -- see
-/// `HertzianContactConfig`'s doc for the citations (Johnson 1985, Nesterenko
-/// 2001, Tsuji, Tanaka & Ishida 1992, cross-checked against `GeoTaichi/src/
+/// (nonlinear) contact model -- see `HertzianContactConfig`'s doc for the
+/// citations (Johnson 1985, Nesterenko 2001, Tsuji, Tanaka & Ishida 1992,
+/// cross-checked against `GeoTaichi/src/
 /// physics_model/contact_model/HertzMindlinModel.py`). Same geometry and string
 /// constraint, same 40-degree pull, same post-first-contact window: a direct
 /// A/B comparison.
@@ -3186,11 +3185,11 @@ fn diag_single_pair_hertzian_collision_matches_real_restitution_formula() {
     );
 }
 
-/// Temporary diagnostic: a long-horizon headless trace of the
-/// `grain_newtons_cradle_gui.rs` scene (same anchors, pull angle and
-/// `hertzian_config()`). Are late speed spikes (grain4 at 0.849, grain3 at 0.234)
-/// the expected cycle of the far ball swinging back and re-striking the row
-/// (a cradle keeps clacking back and forth), or something growing?
+/// Temporary diagnostic: a long-horizon headless trace of the cradle under
+/// Hertzian contact, one end ball pulled 40 degrees. Are late speed spikes
+/// (grain4 at 0.849, grain3 at 0.234) the expected cycle of the far ball
+/// swinging back and re-striking the row (a cradle keeps clacking back and
+/// forth), or something growing?
 #[test]
 #[ignore = "investigation probe, no regression assertion -- real findings preserved in this test's own doc comment, not the pass/fail signal"]
 fn diag_live_demo_long_horizon_speed_trace() {
@@ -3881,18 +3880,17 @@ fn newtons_cradle_high_restitution_keeps_strike_interval_stable_over_many_cycles
     );
 }
 
-/// e=0.99 (measured dry chrome steel AISI 52100) together with linear
-/// pivot/air damping (see `examples/grain_newtons_cradle_gui.rs`'s doc for the
-/// Reynolds-number check showing this is pivot friction, not pure Stokes drag,
-/// at this ball scale). Restitution alone, however high, never removes the
-/// eventual "everyone in phase" blur, in this engine's long runs and in
-/// published physics (AJP "Rocking Newton's Cradle": real cradles break up
-/// into shared motion from viscoelastic dissipation, then settle to rest
-/// through a separate damping mechanism). Drives the population through the
-/// `GrainField`/`LinearDragField` mechanism the demo uses, in the demo's
-/// per-step order (contact -> string -> air drag). Over a ~10-minute
-/// equivalent unattended run, the row must end up settled (small, decaying
-/// speeds), not in indefinite shared jitter.
+/// e=0.99 (measured dry chrome steel AISI 52100) together with linear pivot/air
+/// damping (it stands for pivot friction: at this ball scale the Reynolds
+/// number is far above Stokes drag's range). Restitution alone, however high,
+/// never removes the eventual "everyone in phase" blur, in this engine's long
+/// runs and in published physics (AJP "Rocking Newton's Cradle": real cradles
+/// break up into shared motion from viscoelastic dissipation, then settle to
+/// rest through a separate damping mechanism). Drives the population through
+/// the `GrainField`/`LinearDragField` mechanism, in this per-step order:
+/// contact -> string -> air drag. Over a ~10-minute equivalent unattended run,
+/// the row must end up settled (small, decaying speeds), not in indefinite
+/// shared jitter.
 #[test]
 fn newtons_cradle_settles_gracefully_within_ten_minute_unattended_session() {
     const N_GRAINS: usize = 5;

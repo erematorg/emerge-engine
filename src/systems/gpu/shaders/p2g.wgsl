@@ -377,7 +377,7 @@ fn kirchhoff(p: Particle, mat: MaterialParams) -> mat2x2<f32> {
             // Its own case, apart from the 3u-8u group: Snow/DP/VonMises/
             // Rankine/SandMuI clamp F's singular values upstream
             // (particles_update.wgsl), while a standalone Corotated body (e.g.
-            // `basic_jellies_gpu`) has only this volumetric floor against
+            // a jelly) has only this volumetric floor against
             // unbounded compression (see `CorotatedMaterial::j_min`). Uses its
             // own `volume_ratio_min`, a slot Corotated fills for nothing else.
             let t_scale = 1.0 + mat.thermal_expansion * p.temperature;

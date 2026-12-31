@@ -4,11 +4,11 @@ use egui_wgpu::ScreenDescriptor;
 use emerge::fields::NBodyGravityField;
 use emerge::render::{ColorMode, Renderer};
 use emerge::{NeoHookeanMaterial, SimConfig, Simulation, SpawnRegion};
-/// Full N-body solar system, live: the Sun and the 8 planets under mutual gravity
-/// (every body pulls on every other, the Sun included and free to move), beyond
-/// `basic_orbital.rs`'s restricted two-body model (fixed Sun, Earth and Mars). Uses
-/// `NBodyGravityField` (Barnes-Hut with a quadrupole correction, Hernquist 1987), as
-/// in `tests/orbital_mechanics.rs::full_solar_system_conserves_momentum_and_energy`
+/// Full N-body solar system, live: the Sun and the 8 planets under mutual
+/// gravity (every body pulls on every other, the Sun included and free to
+/// move), beyond a two-body model with a fixed Sun. Uses `NBodyGravityField`
+/// (Barnes-Hut with a quadrupole correction, Hernquist 1987), as in
+/// `tests/orbital_mechanics.rs::full_solar_system_conserves_momentum_and_energy`
 /// (momentum drift 0.0020%, energy drift 0.0033% over 30 days).
 ///
 /// Symplectic integrators (Leapfrog, Wisdom-Holman/WHFast in REBOUND, the standard

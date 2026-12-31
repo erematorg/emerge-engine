@@ -1,7 +1,6 @@
-//! Headless reproduction of
-//! `examples/cpu/trophic_predation_demo.rs`'s scene (no GUI, no predation
-//! logic) to verify the SI migration (soft-tissue E=500 Pa/nu=0.45/
-//! rho=1000, zero gravity) is stable at a substep budget.
+//! A prey and a predator of soft tissue in SI (E = 500 Pa, nu = 0.45,
+//! 1000 kg/m3), without gravity, window or predation: which substep budget keeps
+//! them stable.
 
 use emerge::{NeoHookeanMaterial, SimConfig, Simulation, SpawnRegion};
 use glam::{IVec2, Vec2};

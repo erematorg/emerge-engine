@@ -937,7 +937,7 @@ fn probe_coulomb_slide_travel_and_heat() {
 }
 
 /// The spinning corner landing of `tests/corner_landing.rs` (Plasticine,
-/// the live window's scene), `EMERGE_PROBE_CORNER_FRAMES` frames after the
+/// the window drop's scene), `EMERGE_PROBE_CORNER_FRAMES` frames after the
 /// spin (default 10), each frame's kept and refused steps printed; with
 /// `EMERGE_PROBE_CONTROL_TRACE` every try. A probe: what the refusals at an
 /// impact are made of.

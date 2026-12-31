@@ -4448,10 +4448,10 @@ fn post_event_relax_long_horizon_full_confirmation() {
     }
 }
 
-/// Is `switch_step=1500` (`sand_collapse_settle_demo.rs` and the test above) a number
-/// that only gives a plausible angle at that exact value, or is the result robust
-/// across switch timings? If the held angle is sane only near 1500, the fix rests on a
-/// cherry-picked constant.
+/// Is `switch_step=1500` (the test above) a number that only gives a plausible
+/// angle at that exact value, or is the result robust across switch timings? If
+/// the held angle is sane only near 1500, the fix rests on a cherry-picked
+/// constant.
 ///
 /// Intermediate diagnostic: at this reduced 5000-step hold the relationship is
 /// monotonic and not converged, which cannot tell "not converged yet" from "converges

@@ -1,8 +1,6 @@
-//! Headless reproduction of
-//! `examples/gpu/basic_snow_gpu.rs`'s scene (no window) to verify the real
-//! SI migration (Stomakhin 2013 canonical snow, E=1.4e5 Pa/nu=0.2/rho=200,
-//! same citation as the CPU twin) survives the snowball collision on
-//! the GPU backend.
+//! Two snowballs that collide on the GPU, without a window: snow in SI
+//! (Stomakhin 2013, E = 1.4e5 Pa, nu = 0.2, 200 kg/m3, as `basic_snow`) must
+//! survive the collision.
 
 #[cfg(feature = "gpu")]
 mod gpu_probe {

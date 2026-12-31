@@ -71,7 +71,7 @@ fn sand_hard_impact_dt_overshoot_diagnostic() {
     // Second hypothesis: not a kinematic overshoot but a frame spike. CFL correctly
     // demands many more substeps during a violent event, so one `step()` call's
     // wall-clock cost spikes while the physics stays admissible (as when a substep
-    // explosion took `basic_snow_gpu` from 60 to 13-16 fps). Behind a
+    // explosion took a snow scene on the GPU from 60 to 13-16 fps). Behind a
     // `FixedStepController`'s `max_substeps_per_frame`, such a frame either stalls
     // (a visible pause) or, once done, the renderer shows the position change of many
     // accumulated substeps at once, which reads as a sudden jump though no substep was

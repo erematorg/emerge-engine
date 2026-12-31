@@ -463,7 +463,7 @@ own volumes give, per 4-cell band:
   samples read 12.2 and 14.1 % as that speed rose again to 1.9 cells/s,
   so whether it levels off over a longer horizon is not measured.
 - What it costs a scene: the free surface sits low. In
-  `boiling_cost_probe`'s three columns put in 18-cell beakers under
+  three boiling columns (`basic_boiling`) put in 18-cell beakers under
   gravity, the levels sit 7 to 9 % below the mixture rule after two
   seconds while the densities stay within 0.05 % of it. The boiling and
   cavitation scenes stay weightless for this reason.

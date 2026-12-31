@@ -1,4 +1,4 @@
-//! Does `basic_jellies_gpu.rs` have a boundary? `grid_update.wgsl` applies an always-on
+//! Do three jellies on the GPU meet a wall? `grid_update.wgsl` applies an always-on
 //! slip boundary using boundary_thickness (default 2, not 0). Tracks particle positions
 //! over time to see what happens.
 

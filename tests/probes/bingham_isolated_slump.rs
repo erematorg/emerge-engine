@@ -192,7 +192,7 @@ fn slump(tau0: f32, floor_mu: Option<f32>, seconds: f32, dt: f32) -> Deposit {
         hi = hi.max(p.x[i].x);
         vmax = vmax.max(p.v[i].length());
     }
-    // Same definitions as `bingham_slump_probe`: height above the floor,
+    // Same definitions as `basic_bingham`: height above the floor,
     // half the horizontal extent.
     let wall = config.boundary_thickness as f32 + 1.0;
     Deposit {

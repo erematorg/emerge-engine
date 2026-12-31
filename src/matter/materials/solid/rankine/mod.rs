@@ -42,7 +42,7 @@ use crate::tensor_algebra::svd::svd2;
 /// density-normalized `lame_from_si` values take
 /// `SimConfig::visc_from_si(eta, rho)` (as `examples/cpu/
 /// sand_water_saturation.rs`). `RankineMaterial::ice` builds raw values, so
-/// its call sites (`phase_states_gui.rs`, `phase_states_headless.rs`) assign
+/// its call sites (`phase_states_gui.rs`, the phase cycle of `tests/solver.rs`) assign
 /// the result raw; converting it divided the damping by ~917 there.
 pub fn q_factor_elastic_viscosity_pa_s(
     shear_modulus_pa: f32,

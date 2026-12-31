@@ -2,12 +2,12 @@ extern crate emerge_engine as emerge;
 
 /// GPU resource regrowth: a logistic-growth PDE (Verhulst 1838) combined with
 /// `saturating_uptake` consumption (the composition of CPU's
-/// `resource_field_depletes_near_consumer_then_regrows`). A field of "grass" starts at
-/// full resource (bright); a stationary consumer depletes nearby resource at a
-/// rate-limited pace via `particles_near` + `saturating_uptake` (external, as in the
-/// trophic predation demo: the GPU port owns only the regrowth PDE, not the consumption
-/// rule, the CPU scope split). Resource dims near the consumer; hold Space to stop
-/// consuming and watch it regrow through the PDE alone.
+/// `resource_field_depletes_near_consumer_then_regrows`). A field of "grass"
+/// starts at full resource (bright); a stationary consumer depletes nearby
+/// resource at a rate-limited pace via `particles_near` + `saturating_uptake`
+/// (external: the GPU port owns only the regrowth PDE, not the consumption
+/// rule, the CPU scope split). Resource dims near the consumer; hold Space to
+/// stop consuming and watch it regrow through the PDE alone.
 ///
 ///   cargo run --example resource_regrowth_gpu --features "render"
 use std::sync::Arc;

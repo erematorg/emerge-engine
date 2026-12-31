@@ -39,7 +39,7 @@ mod render_mode;
 /// Pull with the right mouse button, or hold P to grip both sides of every
 /// column and pull them apart at a fixed speed, the way a tensile test
 /// grips a specimen. Each column falls until it reaches its own floor and
-/// then stops: measured headless (`cavitation_cost_probe`) at a grip of
+/// then stops: measured headless at a grip of
 /// 1.8 m/s, the three reach -98 779, -81 075 and -31 284 Pa against floors
 /// of -98 986, -81 379 and -31 143. The hot one is the only one that goes
 /// marginally past its floor, by 0.45 %.
@@ -89,7 +89,7 @@ mod render_mode;
 /// moved. Only gripping the edges and leaving the inside free puts a
 /// liquid in real tension.
 ///
-/// Cost, measured headless in release (`cavitation_cost_probe`):
+/// Cost, measured headless in release:
 ///
 /// ```text
 ///   at rest           8 substeps/frame    116 fps

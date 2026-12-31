@@ -9,9 +9,8 @@ mod scripted;
 
 use egui_wgpu::ScreenDescriptor;
 
-/// Interactive, windowed counterpart to `phase_states_headless.rs`: the same
-/// ice<->water<->steam cycle, driven by a live target-temperature slider instead of a
-/// scripted heat-then-cool schedule.
+/// The ice<->water<->steam cycle in a window, driven by a live target-temperature
+/// slider.
 ///
 /// The slider sets a target temperature; a heating plate ramps toward it and heats
 /// each particle in contact by Newton's law of cooling (see `plate_temperature`). The
@@ -27,8 +26,7 @@ use egui_wgpu::ScreenDescriptor;
 /// mid-boil, so its mechanical vapor fraction follows its thermal one; and
 /// `IdealGasMaterial` (isentropic ideal-gas EOS) for the gas. The coupling is one-way
 /// (`x_H -> mechanical state`): a mechanical deviation from equilibrium does not pay
-/// latent heat back into the enthalpy state. `phase_states_headless.rs` still uses
-/// `NewtonianFluidMaterial`.
+/// latent heat back into the enthalpy state.
 ///
 /// "Chimney" geometry: a narrow column spawned near the bottom of a tall domain, with
 /// gravity (live slider, the `gravity_fraction` convention of `basic_snow.rs`) and
@@ -89,8 +87,7 @@ const STEAM_ID: u32 = 2;
 /// `material_id_for_phase_state`.
 const BOILING_ID: u32 = 3;
 
-// Water phase-change constants -- identical to phase_states_headless.rs,
-// see that file's doc for the sourcing.
+// Water phase-change constants (standard reference values).
 const MELTING_POINT_K: f32 = 273.15;
 const BOILING_POINT_K: f32 = 373.15;
 const FUSION_LATENT_HEAT_J_KG: f32 = 334_000.0;
@@ -153,15 +150,16 @@ fn material_id_for_phase_state(state: emerge::thermodynamics::PhaseState) -> u32
     }
 }
 
-// Ice stiffness derived for this scene's dynamics. `phase_states_headless.rs` uses
-// 5.0e5 Pa at zero gravity, where nothing falls; here, with gravity, ice's wave speed
-// at 5.0e5 Pa, `c = sqrt(E/rho)` = sqrt(5e5/917) = 23.35 m/s, is only ~1.3x this
-// scene's velocity scale (18.0 m/s, Torricelli free fall from the column's height,
-// as for WATER_C_REF_M_S below), so the ice deforms and bounces instead of acting
-// rigid. The water margin rule (wave speed = 10*v_max, after Monaghan 1994's
-// stiffness margin, applied to an elastic solid's wave speed) gives
-// `E = rho*(10*v_max)^2 = 917*180^2 = 2.971e7 Pa`: ~59x stiffer, still ~303x softer
-// than real ice (E=9.0 GPa, see RankineMaterial::ice's doc), a CFL compromise.
+// Ice stiffness derived for this scene's dynamics. 5.0e5 Pa does for the phase
+// cycle of `tests/solver.rs` at zero gravity, where nothing falls; here, with
+// gravity, ice's wave speed at 5.0e5 Pa, `c = sqrt(E/rho)` = sqrt(5e5/917) =
+// 23.35 m/s, is only ~1.3x this scene's velocity scale (18.0 m/s, Torricelli
+// free fall from the column's height, as for WATER_C_REF_M_S below), so the ice
+// deforms and bounces instead of acting rigid. The water margin rule (wave
+// speed = 10*v_max, after Monaghan 1994's stiffness margin, applied to an
+// elastic solid's wave speed) gives `E = rho*(10*v_max)^2 = 917*180^2 = 2.971e7
+// Pa`: ~59x stiffer, still ~303x softer than real ice (E=9.0 GPa, see
+// RankineMaterial::ice's doc), a CFL compromise.
 const ICE_YOUNG_MODULUS_SCALED_PA: f32 = 2.971e7;
 
 // Tensile strength from the unscaled E, independent of the scaled E used for the
@@ -213,9 +211,7 @@ const WATER_EOS_C_MIN_M_S: f32 = 1.0;
 
 // Simple proportional heater/cooler -- see this file's own top doc
 // for why a target-temperature slider is more intuitive than a raw rate
-// dial. Clamped so the per-substep instant latent-heat jump (see
-// phase_states_headless.rs's own "structural issue" doc) can never be
-// outrun by heating faster than the hysteresis margin can absorb.
+// dial. The rate is clamped.
 const HEAT_GAIN: f32 = 0.5; // (K/s) per K of remaining gap to target
 const MAX_HEAT_RATE_K_PER_S: f32 = 80.0;
 
@@ -226,15 +222,15 @@ fn make_sim() -> (
     BoilingMixtureMaterial,
     IdealGasMaterial,
 ) {
-    // Change from phase_states_headless.rs's own gravity=ZERO
-    // (chosen there specifically to isolate the thermal cycle from settling
-    // dynamics): THIS demo wants exactly the settling dynamics -- gas rising,
-    // liquid pooling, solid sinking, a real "chimney" behavior that can only
-    // emerge from real gravity + real buoyancy (Archimedes -- lighter than
-    // the surrounding fluid floats, heavier sinks, see BuoyancyField's own
-    // doc). SimConfig::earth's own real gravity flows through unscaled here;
-    // State's own `gravity_fraction` field is a live-adjustable multiplier
-    // (see the gravity slider), not a hidden reduction of the value.
+    // Real gravity, unlike the phase cycle of `tests/solver.rs` (none there, to
+    // isolate the thermal cycle): this demo wants exactly the settling dynamics
+    // -- gas rising, liquid pooling, solid sinking, a real "chimney" behavior
+    // that can only emerge from real gravity + real buoyancy (Archimedes --
+    // lighter than the surrounding fluid floats, heavier sinks, see
+    // BuoyancyField's own doc). SimConfig::earth's own real gravity flows
+    // through unscaled here; State's own `gravity_fraction` field is a
+    // live-adjustable multiplier (see the gravity slider), not a hidden
+    // reduction of the value.
     let config = SimConfig {
         max_substeps_per_step: 3000,
         // Water and steam are strict-fluid materials
@@ -1765,8 +1761,8 @@ impl State {
                     ui.separator();
                     ui.label(
                         "Real bidirectional phase transitions: drag Target temperature up to \
-                         melt then boil, down to condense then freeze -- same real latent-heat \
-                         hysteresis as phase_states_headless.rs, just under your own control. \
+                         melt then boil, down to condense then freeze, latent heat taken on the \
+                         way up and given back on the way down. \
                          Real gravity: ice falls and water pools. Real Archimedes \
                          buoyancy: steam rises once it exists.",
                     );

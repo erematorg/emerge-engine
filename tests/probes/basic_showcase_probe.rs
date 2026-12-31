@@ -186,7 +186,7 @@ fn lame_at_dx(config: &SimConfig, dx_meters: f32, e_pa: f32, nu: f32) -> (f32, f
 }
 
 /// Root-cause which of the 3 materials in this scene actually drives the
-/// ~3000-substep/frame cost measured live in `basic_showcase_gpu.rs`
+/// ~3000-substep/frame cost measured live with this scene on the GPU
 /// (~0.5fps, worse than the isolated fluid stress test). Calls each
 /// material's own real `timestep_bound` directly (same function the real
 /// CFL scan uses every substep, `src/spacetime/solver/cfl.rs`) with real

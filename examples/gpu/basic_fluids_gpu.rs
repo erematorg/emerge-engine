@@ -280,9 +280,9 @@ fn make_sim_data(
             // as in tornado and hurricane cores), from rotation alone.
             //
             // Mechanism: a `GravityWellField` pull (`GpuFieldEntry::gravity_well`,
-            // the Plummer-softened point-mass field basic_orbital.rs checks against
-            // Kepler's third law) plus a small constant-angular-momentum ("free
-            // vortex") seed, v = L/r floored at r=DRAIN_SOFTENING. Solid-body rotation
+            // the Plummer-softened point-mass field checked against Kepler's third law
+            // in tests/orbital_mechanics.rs) plus a small constant-angular-momentum
+            // ("free vortex") seed, v = L/r floored at r=DRAIN_SOFTENING. Solid-body rotation
             // (v = omega*r) gives near-zero angular momentum near the center
             // (L = r*(omega*r) -> 0), so those particles fall in radially and get
             // flung out on close approach (an N-body slingshot); the free vortex gives
