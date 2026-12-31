@@ -31,6 +31,16 @@ that nobody does the same work twice.
 You can open a draft pull request early, just to ask a question. Simple English
 is fine.
 
+## What every pull request needs
+
+AI is one of the development tools behind this project. Use it or not, and say
+so if you like. Every change meets the same bar: whoever brings it must be able
+to explain what it does and show how it was checked.
+
+Keep each pull request to one thing, small enough to review, and open an issue
+first for a large idea. A large change that shows no sign of having been checked
+may be closed without a full review.
+
 ## Workflow
 
 1. Fork the repository, or create a branch if you have write access.
