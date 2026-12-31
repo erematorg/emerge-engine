@@ -101,9 +101,8 @@ fn diagnose_curvature_flow_edge_hair_pixels() {
 
     let grid_res = 32u32;
     let config = SimConfig::standard(grid_res as usize, 0.1, glam::Vec2::new(0.0, -0.3));
-    // Cold, ambient-temperature-only cluster -- same SIGMA_NEO/scattering
-    // basic_jellies_gpu.rs's own MAT_NEO uses, no heat at all, to isolate
-    // whether the reported edge artifact depends on temperature/emission.
+    // A cold cluster with the absorption and scattering of a neo-Hookean jelly,
+    // no heat at all, to isolate whether the reported edge artifact depends on temperature/emission.
     let particles = build_particles(
         &config,
         SpawnRegion::for_sim(&config)

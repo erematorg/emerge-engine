@@ -5171,12 +5171,12 @@ mod gpu_tests {
         );
     }
 
-    /// Diagnostic: `basic_jellies_gpu`'s log shows `J=[0.000, ...]` around frame
-    /// 7500+, a deformation-gradient determinant collapsing near zero, matching
+    /// Diagnostic: three jellies on the GPU logged `J=[0.000, ...]` around frame
+    /// 7500, a deformation-gradient determinant collapsing near zero, matching
     /// bodies that "shatter"/flatten under strong gravity impact and never recover.
-    /// Reproduces the demo's 3-material scene (NeoHookean/Corotated/Viscoelastic)
-    /// headlessly for many more steps than a live session, tracking min(J) across
-    /// all particles every 60 steps (the demo log's cadence), to tell a momentary
+    /// Runs that scene (NeoHookean, Corotated, Viscoelastic) without a window for
+    /// many more steps than a live session, reading min(J) over all particles
+    /// every 60 steps, to tell a momentary
     /// compression spike (recovers) from a permanent collapse (never recovers).
     #[test]
     fn jellies_gpu_deformation_gradient_collapse_investigation() {
@@ -5264,8 +5264,8 @@ mod gpu_tests {
     /// Follow-up to the passive investigation above: that repro never
     /// produced anything close to the live demo's `J=0.000`. Real
     /// difference: a live session includes LMB/RMB mouse impulses
-    /// (`apply_radial_impulse`, the exact call `basic_jellies_gpu`'s own
-    /// input handler uses). Reproduces the same scene, then repeatedly
+    /// (`apply_radial_impulse`, the exact call the live scene's
+    /// input handler made). Reproduces the same scene, then repeatedly
     /// slams a hard radial impulse into the NeoHookean blob (pushing it
     /// into the domain wall, the scenario a user mashing LMB near an
     /// edge would create) and tracks whether min(J) recovers afterward or
@@ -5384,11 +5384,11 @@ mod gpu_tests {
     /// (`j_min=0.01`, as `ViscoelasticMaterial` does) and always computes the stress,
     /// never returning zero below a tiny J (see `NeoHookeanMaterial::j_min`).
     ///
-    /// Gravity is 100x `basic_jellies_gpu`'s `-0.3`, not Earth's g=981 (which adds a
-    /// separate CFL/substep-count requirement for stiff materials): the "gravity
-    /// turned up too strong" regime. Asserts that the body reaches a stable,
-    /// non-degenerate min(J) (the barrier holds) and that its speed decays to near
-    /// rest (it settles).
+    /// Gravity is 30 cells/s², 100 times that of the weak scene where the collapse
+    /// was seen, not Earth's 981 (which adds a separate CFL/substep-count requirement for stiff
+    /// materials): the "gravity turned up too strong" regime. Asserts that the
+    /// body reaches a stable, non-degenerate min(J) (the barrier holds) and
+    /// that its speed decays to near rest (it settles).
     #[test]
     fn neohookean_strong_gravity_impact_recovers_and_settles() {
         if !gpu_available() {
@@ -5411,11 +5411,9 @@ mod gpu_tests {
 
         const GRID: usize = 64;
         const DT: f32 = 0.1;
-        // Moderately strong gravity -- 100x jellies_gpu's own weak -0.3
-        // (not literal Earth g=981, which mixes in a SEPARATE CFL/substep
-        // regime for this soft material -- see this test's own git history).
-        // This is the realistic "user turns gravity up and
-        // it's too strong" regime the original bug report is actually about.
+        // A gravity somebody would turn up to, 100 times the weak 0.3 of the
+        // scene where the collapse was seen. Earth's 981 would bring in another
+        // step limit for this soft material.
         let config = SimConfig {
             max_substeps_per_step: 64,
             gravity: Vec2::new(0.0, -30.0),
@@ -5430,9 +5428,7 @@ mod gpu_tests {
             ..SpawnRegion::for_sim(&config)
         };
         let particles = build_particles(&config, spawn);
-        // The demo's OWN soft material (basic_jellies_gpu.rs's real
-        // NeoHookeanMaterial::new(10.0, 20.0)) -- testing whether the
-        // j_min fix alone resolves the realistic case.
+        // The soft material of that scene: does the floor on J alone cure it?
         let registry =
             MaterialRegistry::with_default(Box::new(NeoHookeanMaterial::new(10.0, 20.0)));
         let mut sim = GpuSimulation::with_device(device, queue, config, particles, registry);
@@ -5484,10 +5480,8 @@ mod gpu_tests {
         );
     }
 
-    /// Full 3-material reproduction of `basic_jellies_gpu`'s actual scene
-    /// (NeoHookean/Corotated/Viscoelastic, real spacing/materials/gravity
-    /// scale-up), at the same moderately-strong gravity as the isolated
-    /// NeoHookean test above. DIAGNOSTIC ONLY, not a strict pass/fail gate
+    /// The three jellies together (NeoHookean, Corotated, Viscoelastic) at the
+    /// gravity of the single-body test above. DIAGNOSTIC ONLY, not a strict pass/fail gate
     /// -- confirmed run-to-run GPU float non-determinism makes 3
     /// soft bodies violently colliding under 100x gravity genuinely
     /// chaotic. Across 4 real runs: sometimes all 3 materials recover

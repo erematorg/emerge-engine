@@ -13,7 +13,7 @@ use egui_wgpu::ScreenDescriptor;
 /// contact_group tuning, mass-conserving by construction).
 ///
 /// Phase range: water below 273 K freezes into ice (`NeoHookeanMaterial` wrapped in
-/// `WithLatentHeat(-334_000.0)`, the exothermic value `latent_heat.rs` uses), with the
+/// `WithLatentHeat(-334_000.0)`, J/kg, exothermic), with the
 /// ambient set through `Simulation::thermal_config_mut()`. A Warm/Cold toggle rather
 /// than a continuous slider: a two-state toggle shows the phase transition without a
 /// hunt for the right value.

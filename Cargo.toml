@@ -87,11 +87,6 @@ name = "headless"
 path = "examples/cpu/headless.rs"
 
 [[example]]
-name = "render_modes_snapshot"
-path = "examples/gpu/render_modes_snapshot.rs"
-required-features = ["render"]
-
-[[example]]
 name = "fluid_pressure_projection_gpu_check"
 path = "examples/gpu/fluid_pressure_projection_gpu_check.rs"
 required-features = ["gpu"]
@@ -106,23 +101,8 @@ path = "examples/cpu/fluid_pressure_projection_droplet_landing_check.rs"
 
 # --- GPU examples: current focus ---
 [[example]]
-name = "basic_jellies_gpu"
-path = "examples/gpu/basic_jellies_gpu.rs"
-required-features = ["render"]
-
-[[example]]
-name = "basic_snow_gpu"
-path = "examples/gpu/basic_snow_gpu.rs"
-required-features = ["render"]
-
-[[example]]
 name = "basic_fluids_gpu"
 path = "examples/gpu/basic_fluids_gpu.rs"
-required-features = ["render"]
-
-[[example]]
-name = "basic_showcase_gpu"
-path = "examples/gpu/basic_showcase_gpu.rs"
 required-features = ["render"]
 
 [[example]]
@@ -149,11 +129,6 @@ required-features = ["render"]
 [[example]]
 name = "basic_gas"
 path = "examples/cpu/basic_gas.rs"
-required-features = ["render"]
-
-[[example]]
-name = "basic_orbital"
-path = "examples/cpu/basic_orbital.rs"
 required-features = ["render"]
 
 [[example]]
@@ -211,11 +186,6 @@ name = "tl_live"
 path = "examples/cpu/tl_live.rs"
 
 [[example]]
-name = "basic_corotated"
-path = "examples/cpu/basic_corotated.rs"
-required-features = ["render"]
-
-[[example]]
 name = "tl_window_lawful"
 path = "examples/cpu/tl_window_lawful.rs"
 required-features = ["render"]
@@ -236,11 +206,6 @@ path = "examples/cpu/tl_window_fracture.rs"
 required-features = ["render"]
 
 [[example]]
-name = "basic_viscoelastic"
-path = "examples/cpu/basic_viscoelastic.rs"
-required-features = ["render"]
-
-[[example]]
 name = "basic_bingham"
 path = "examples/cpu/basic_bingham.rs"
 required-features = ["render"]
@@ -253,11 +218,6 @@ required-features = ["render"]
 [[example]]
 name = "basic_creature"
 path = "examples/cpu/basic_creature.rs"
-required-features = ["render"]
-
-[[example]]
-name = "stress_realtime_scaling"
-path = "examples/gpu/stress_realtime_scaling.rs"
 required-features = ["render"]
 
 [[example]]
@@ -311,11 +271,6 @@ path = "examples/gpu/snake_on_terrain_gpu.rs"
 required-features = ["render"]
 
 [[example]]
-name = "trophic_predation_demo"
-path = "examples/cpu/trophic_predation_demo.rs"
-required-features = ["render"]
-
-[[example]]
 name = "wind_around_obstacle_gpu"
 path = "examples/gpu/wind_around_obstacle_gpu.rs"
 required-features = ["render"]
@@ -366,11 +321,6 @@ path = "examples/cpu/grain_newtons_cradle.rs"
 required-features = ["render"]
 
 [[example]]
-name = "sand_collapse_settle_demo"
-path = "examples/cpu/sand_collapse_settle_demo.rs"
-required-features = ["render"]
-
-[[example]]
 name = "permafrost"
 path = "examples/cpu/permafrost.rs"
 required-features = ["render"]
@@ -391,10 +341,6 @@ name = "diff_neohookean_toy"
 path = "examples/cpu/diff_neohookean_toy.rs"
 
 [[example]]
-name = "latent_heat"
-path = "examples/cpu/latent_heat.rs"
-
-[[example]]
 name = "phase_states_headless"
 path = "examples/cpu/phase_states_headless.rs"
 
@@ -407,10 +353,6 @@ required-features = ["render", "experimental"]
 name = "basic_energy"
 path = "examples/cpu/basic_energy.rs"
 required-features = ["render", "experimental"]
-
-[[example]]
-name = "rod_blade_of_grass"
-path = "examples/cpu/rod_blade_of_grass.rs"
 
 [[example]]
 name = "rod_y_branch"

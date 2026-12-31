@@ -1,7 +1,7 @@
 //! A sleeping rod given only `wind_velocity` (no push) must wake up, in both
 //! integration paths (`use_implicit_integration` on and off: each has its own
 //! wake check in `src/spacetime/solver/step.rs`). Runs the same
-//! `Simulation::step()` path as the `rod_blade_of_grass_gui` demo.
+//! `Simulation::step()` path as the `rod_blade_and_root` example.
 
 extern crate emerge_engine as emerge;
 use emerge::rod::{Rod, RodMaterial, build_straight_rod};

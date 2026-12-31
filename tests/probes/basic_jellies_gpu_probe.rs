@@ -1,16 +1,10 @@
-//! Headless reproduction of
-//! `examples/gpu/basic_jellies_gpu.rs`'s scene (no window) to check the
-//! real SI migration (soft-tissue E=500 Pa/nu=0.45/rho=1000, same citation
-//! as the CPU twin) for early instability on the GPU backend.
+//! Three jellies on the GPU, without a window: soft tissue in SI (E = 500 Pa,
+//! nu = 0.45, 1000 kg/m3, the values of `basic_jellies`) must not go unstable
+//! early.
 //!
-//! Honest limitation found running this: the scene has NO boundary
-//! condition at all (unlike the CPU twin's `SlipBoundary`), so the blob
-//! free-falls the entire 30s probe window and never hits anything -- J
-//! stays exactly 1.0 throughout. This confirms free-fall itself is stable,
-//! it does NOT confirm impact-safety (the actual worst case
-//! max_substeps_per_step needs to survive) -- that's why the example
-//! itself matches the CPU twin's empirically-impact-tested value (20000)
-//! rather than trusting this probe's clean result.
+//! Limit: this scene has no wall (`basic_jellies` has a `SlipBoundary`), so the
+//! bodies fall freely for the whole 30 s and J stays at 1. It shows that free
+//! fall is stable, not that an impact is.
 
 #[cfg(feature = "gpu")]
 mod gpu_probe {

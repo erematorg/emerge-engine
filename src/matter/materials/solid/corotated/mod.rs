@@ -45,7 +45,7 @@ pub struct CorotatedMaterial {
     /// is inherently weaker against extreme compression than NeoHookean's
     /// (Stomakhin et al. 2013's simplified elastic base for snow/DP
     /// plasticity supplies its OWN separate compression_limit clamps; this
-    /// material alone, e.g. `basic_jellies_gpu`, doesn't have that net) --
+    /// material alone, e.g. a jelly on the GPU, doesn't have that net) --
     /// the clamp removes the permanent-zero-stress trap, it doesn't give
     /// this model NeoHookean's stronger barrier.
     pub j_min: f32,

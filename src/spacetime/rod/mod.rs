@@ -140,8 +140,8 @@ pub struct Rod {
     /// see `implicit` module doc). `false` (default) = the explicit path,
     /// unchanged. When `true`, solved ONCE per `Simulation::step()` at the
     /// full frame `dt`, unconditionally stable regardless of stiffness
-    /// (1298->1 substeps/frame measured on `rod_blade_of_grass_gui.rs`'s
-    /// blade), excluded from the substep loop's CFL scan.
+    /// (1298->1 substeps/frame measured on a 10 cm grass blade),
+    /// excluded from the substep loop's CFL scan.
     ///
     /// Gravity/wind/push stay INSIDE this solve, not on the shared grid --
     /// an implicit rod has no CFL ceiling, so an explicit `v += g*dt` at the

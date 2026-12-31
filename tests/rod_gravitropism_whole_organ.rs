@@ -28,19 +28,18 @@ const DX_METERS: f32 = 0.01;
 const HEIGHT_M: f32 = 0.10;
 const START: Vec2 = Vec2::new(9.0, 4.0);
 
-/// Same real construction as `rod_blade_of_grass_gui.rs`'s two blades: 20
+/// The construction of `rod_blade_and_root.rs`'s blade A: 20
 /// points, 0.003x0.001m rectangular section, `modal_critical_damping` at a
-/// 0.15 fraction, implicit integration -- `young_modulus=1e7` reproduces
-/// blade A (safely under its own Greenhill critical height), `5e6`
-/// reproduces blade B (deliberately over it). `tilt_rad` (signed, from
-/// vertical) builds the rod ALREADY leaning at that angle -- `build_straight_rod`
-/// sets `rest_curvature=0` regardless of the chosen direction, so a rod
-/// built at a tilt is passively STABLE at that same tilt (its own straight
-/// rest shape already matches its current shape) -- this is deliberately a
-/// "grown crooked" organ, not a momentary push, since a momentary push on a
-/// mechanically stable blade is recovered by passive elasticity ALONE
-/// (confirmed empirically) and can't demonstrate gravitropism's own real,
-/// distinct value.
+/// 0.15 fraction, implicit integration -- `young_modulus=1e7` is safely under
+/// its own Greenhill critical height, `5e6` at this height deliberately over
+/// it. `tilt_rad` (signed, from vertical) builds the rod ALREADY leaning at
+/// that angle -- `build_straight_rod` sets `rest_curvature=0` regardless of the
+/// chosen direction, so a rod built at a tilt is passively STABLE at that same
+/// tilt (its own straight rest shape already matches its current shape) -- this
+/// is deliberately a "grown crooked" organ, not a momentary push, since a
+/// momentary push on a mechanically stable blade is recovered by passive
+/// elasticity ALONE (confirmed empirically) and can't demonstrate
+/// gravitropism's own real, distinct value.
 fn make_blade(young_modulus: f32, tilt_rad: f32, gravitropism: Option<Gravitropism>) -> Rod {
     let height_cells = HEIGHT_M / DX_METERS;
     let end = START + Vec2::new(tilt_rad.sin(), tilt_rad.cos()) * height_cells;
@@ -78,8 +77,8 @@ fn make_sim(young_modulus: f32, tilt_rad: f32, gravitropism: Option<Gravitropism
     solver
 }
 
-/// Same sustained hover-push contract `rod_blade_of_grass_gui.rs`
-/// itself uses (persistent forcing every substep, not a one-shot impulse) --
+/// Same sustained hover-push contract `rod_blade_and_root.rs`
+/// uses (persistent forcing every substep, not a one-shot impulse) --
 /// hard enough to knock either blade into a large, real deviation.
 fn push_hard(solver: &mut Simulation) {
     for _ in 0..100 {

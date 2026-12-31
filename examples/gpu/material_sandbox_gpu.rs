@@ -12,12 +12,12 @@ mod gui_common;
 /// `Weight` lookup; jelly squishes and springs back because of NeoHookean elasticity,
 /// not a "solid" flag.
 ///
-/// Five materials: NeoHookean jelly (from `basic_showcase_gpu`), Drucker-Prager sand,
-/// Newtonian water, Stomakhin snow (the SI values of `basic_snow_gpu`), and Kelvin-Voigt
-/// viscoelastic tissue (the SI values of `basic_jellies_gpu`).
+/// Five materials: NeoHookean jelly (from `basic_showcase`), Drucker-Prager sand,
+/// Newtonian water, Stomakhin snow (the SI values of `basic_snow`), and Kelvin-Voigt
+/// viscoelastic tissue (the SI values of `basic_jellies`).
 ///
-/// UI in egui (as `basic_jellies`/`stress_realtime_scaling`): material buttons with
-/// names and matching colors, live particle/fps readout, reset.
+/// UI in egui (as `basic_jellies`): material buttons with names and matching
+/// colors, live particle/fps readout, reset.
 ///
 /// Phase transitions from temperature: the Heat tool feeds a heat source into the GPU
 /// thermal diffusion PDE (`attach_thermal_gpu`, Fourier's law), and a periodic scan
@@ -87,7 +87,7 @@ const PALETTE: &[(u32, &str, [u8; 3])] = &[
 // glow driven by `particle.temperature` (see prep_instances.wgsl's ByPhysics branch),
 // so heating is visible continuously; `ByMaterial` shows nothing until the instant a
 // particle's material_id flips.
-const SIGMA_JELLY: [f32; 3] = [0.05, 0.55, 0.60]; // basic_jellies_gpu (SIGMA_NEO)
+const SIGMA_JELLY: [f32; 3] = [0.05, 0.55, 0.60];
 const SIGMA_SAND: [f32; 3] = [0.180, 0.220, 0.550]; // basic_sand_grid_gpu
 const SIGMA_WATER: [f32; 3] = [0.85, 0.25, 0.07]; // render_physics (real: water absorbs red faster than blue)
 // Water absorption coefficients, per meter -- Pope & Fry 1997 (via the OMLC optical
@@ -148,9 +148,9 @@ const WATER_PAINT_TEMP_K: f32 = 293.15;
 // const CONDUCTIVITY: f32 = 0.6; // water/ice, W/(m*K)
 // const CELL_SIZE_M: f32 = 0.02; // 2cm/cell -- hand-sized snowball scale, see module doc
 
-// Snow and tissue use the SI values of basic_snow_gpu.rs and basic_jellies_gpu.rs
-// (same dx_meters=0.01, so the same citations and formulas apply). `jelly` follows
-// basic_showcase_gpu, whose elastic body stays in grid units (player-driven).
+// Snow and tissue use the SI values of basic_snow.rs and basic_jellies.rs
+// (same citations and formulas). `jelly` follows basic_showcase.rs, whose
+// elastic body stays in grid units (player-driven).
 const SNOW_YOUNG_MODULUS_PA: f32 = 1.4e5;
 const SNOW_POISSON_RATIO: f32 = 0.2;
 const SNOW_DENSITY_KG_M3: f32 = 200.0;
@@ -161,7 +161,7 @@ const TISSUE_VISCOSITY_PA_S: f32 = 1.0;
 
 fn make_registry(config: &SimConfig) -> MaterialRegistry {
     // Reused verbatim from already-shipped demos -- not new invented numbers.
-    let jelly = NeoHookeanMaterial::new(40.0, 80.0); // basic_showcase_gpu
+    let jelly = NeoHookeanMaterial::new(40.0, 80.0); // basic_showcase
     // The cohesion of 5.0 has no measured basis. It was tuned on the
     // column-collapse test of tests/accuracy.rs against Lajeunesse et al. 2004,
     // a law for an axisymmetric pile, not this 2D column, and since particles
@@ -176,16 +176,16 @@ fn make_registry(config: &SimConfig) -> MaterialRegistry {
     // 40x larger at a given stiffness and compression, so the stiffness is scaled by
     // the same factor (10*0.1/4.0=0.25) to keep the same c2.
     let water = NewtonianFluidMaterial::low_viscosity(0.1, 0.25);
-    // Stomakhin 2013 values, as basic_snow_gpu.rs.
+    // Stomakhin 2013 values, as basic_snow.rs.
     let (snow_lambda, snow_mu) = config.lame_from_si(SNOW_YOUNG_MODULUS_PA, SNOW_POISSON_RATIO);
-    let mut snow = StomakhinMaterial::new(snow_lambda, snow_mu, 7.0, 0.025, 0.0075, 0.6, 20.0); // basic_snow_gpu
+    let mut snow = StomakhinMaterial::new(snow_lambda, snow_mu, 7.0, 0.025, 0.0075, 0.6, 20.0); // basic_snow
     // Its density, so painted snow weighs what snow does (`SpawnRegion::declared_mass`).
     snow.rest_density = Some(config.density_from_si(SNOW_DENSITY_KG_M3));
-    // Soft-tissue values, as basic_jellies_gpu.rs.
+    // Soft-tissue values, as basic_jellies.rs.
     let (tissue_lambda, tissue_mu) =
         config.lame_from_si(TISSUE_YOUNG_MODULUS_PA, TISSUE_POISSON_RATIO);
     let tissue_visc = config.visc_from_si(TISSUE_VISCOSITY_PA_S);
-    let mut tissue = ViscoelasticMaterial::new(tissue_lambda, tissue_mu, tissue_visc); // basic_jellies_gpu
+    let mut tissue = ViscoelasticMaterial::new(tissue_lambda, tissue_mu, tissue_visc); // basic_jellies
     tissue.rest_density = Some(config.density_from_si(TISSUE_DENSITY_KG_M3));
     let mut reg = MaterialRegistry::with_default(Box::new(jelly));
     reg.insert(SAND_ID, Box::new(sand));
@@ -207,7 +207,7 @@ fn make_registry(config: &SimConfig) -> MaterialRegistry {
 fn make_sim_data(device: Arc<wgpu::Device>, queue: Arc<wgpu::Queue>) -> GpuSimulation {
     let config = SimConfig {
         min_dt: 0.005,
-        // The value basic_jellies_gpu.rs needs for the same soft-tissue citation
+        // The value basic_jellies.rs needs for the same soft-tissue citation
         // (for its impact test); not probed separately for this scene's painting
         // and multi-material interaction.
         max_substeps_per_step: 20_000,
@@ -263,8 +263,7 @@ struct App {
 }
 
 /// Cursor tool: paint new material, or push/pull existing particles with a
-/// real radial impulse (same `apply_radial_impulse` used by `basic_showcase_gpu`'s
-/// LMB/RMB push-pull -- reused, not reinvented).
+/// real radial impulse (`apply_radial_impulse`, the push and pull of the mouse).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Paint,
@@ -330,7 +329,7 @@ struct State {
     real_water_optics: bool,
     /// Toggle with G -- compares grid-volume rendering (continuous solid look,
     /// per-cell dominant-material Beer-Lambert coloring) against the default
-    /// per-particle splat mode, same convention as basic_jellies_gpu.
+    /// per-particle splat mode.
     grid_volume_mode: bool,
 }
 
@@ -541,8 +540,7 @@ impl State {
                 }
             }
             Mode::Force if self.lmb || self.rmb => {
-                // Radial impulse, the call basic_showcase_gpu's push/pull uses,
-                // exposed as a second tool here.
+                // Radial impulse, exposed as a second tool.
                 let mag = if self.lmb { 3.0 } else { -3.0 };
                 self.sim.apply_radial_impulse(self.cursor_grid(), 5.0, mag);
             }

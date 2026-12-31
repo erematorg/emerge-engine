@@ -309,8 +309,8 @@ fn dual_phase_reconstruction_keeps_two_materials_in_their_own_phase_buffer() {
 /// N-material extension (single-phase path, see `curvature_flow.wgsl`): 3
 /// separate clusters sharing one smoothed density field each render their
 /// own `OpticalTable` colour, so `dominant_material` reads the per-cell mass
-/// array, not the `material_slot` fallback (3 materials in
-/// `basic_jellies_gpu.rs` rendered as one colour).
+/// array, not the `material_slot` fallback (which drew three jellies in one
+/// colour).
 #[test]
 #[ignore = "needs a real GPU adapter: run manually on hardware, see CONTRIBUTING.md"]
 fn n_material_surface_reconstruction_colors_each_material_distinctly() {
@@ -361,11 +361,9 @@ fn n_material_surface_reconstruction_colors_each_material_distinctly() {
 
     let fmt = wgpu::TextureFormat::Rgba8UnormSrgb;
     let mut r = Renderer::new(&device, sim.particle_count(), fmt);
-    // Same real magnitude range `basic_jellies_gpu.rs`'s own SIGMA_NEO/COR/VIS
-    // use (0.05-0.6), not an arbitrary saturated extreme -- LOW absorption in
-    // one channel means that channel is mostly TRANSMITTED (bright); HIGH
-    // absorption in the other two means they're mostly absorbed (dark). So
-    // material 0 (low red absorption) reads red-dominant, etc.
+    // Absorptions of 0.05 to 0.6, not a saturated extreme. A channel little
+    // absorbed is mostly transmitted (bright), the two others mostly absorbed
+    // (dark): material 0, with little red absorption, reads red, and so on.
     r.set_optical_params(&queue, 0, [0.05, 0.55, 0.55]);
     r.set_optical_params(&queue, 1, [0.55, 0.05, 0.55]);
     r.set_optical_params(&queue, 2, [0.55, 0.55, 0.05]);
