@@ -272,120 +272,174 @@ fn cut_rule(centre: f64, half: f64, h: f64, offset: f64) -> (Vec<(f64, f64)>, bo
     (rule, cut)
 }
 
+/// The Gauss points of each particle's domain with their weights (m^2), none
+/// for a particle without volume, and how many domains a knot line cuts.
+fn quadrature_points(grid: &Grid, x: &[DVec2], volume: &[f64]) -> (Vec<Vec<(DVec2, f64)>>, usize) {
+    let offset = grid.lattices[0].offset;
+    let mut points = vec![Vec::new(); volume.len()];
+    let mut straddling = 0;
+    for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
+        let half = 0.5 * volume[p].sqrt();
+        let (along_x, cut_x) = cut_rule(x[p].x, half, grid.cell, offset.x);
+        let (along_y, cut_y) = cut_rule(x[p].y, half, grid.cell, offset.y);
+        straddling += usize::from(cut_x || cut_y);
+        for &(qx, wx) in &along_x {
+            for &(qy, wy) in &along_y {
+                points[p].push((DVec2::new(qx, qy), wx * wy));
+            }
+        }
+    }
+    (points, straddling)
+}
+
+/// The nodes numbered in the order the particles reach their faces, each by
+/// its centre then its domain points: the node of each face (`usize::MAX`
+/// for none) and the face of each node.
+fn number_nodes(
+    grid: &Grid,
+    volume: &[f64],
+    points: &[Vec<(DVec2, f64)>],
+) -> (Vec<usize>, Vec<usize>) {
+    let mut local = vec![usize::MAX; grid.lattices[0].ni * grid.lattices[0].nj];
+    let mut face = Vec::new();
+    let mut add = |k: usize, w: f64| {
+        if w > 0.0 && local[k] == usize::MAX {
+            local[k] = face.len();
+            face.push(k);
+        }
+    };
+    for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
+        grid.visit_stacked(p, 0, |k, w, _| add(k, w));
+        for &(q, _) in &points[p] {
+            for (k, w, _) in point_weights(grid, q) {
+                add(k, w);
+            }
+        }
+    }
+    (local, face)
+}
+
+/// Per node, whether some particle's centre reaches it (`Nodes::centred`).
+fn centred_nodes(grid: &Grid, volume: &[f64], local: &[usize], n: usize) -> Vec<bool> {
+    let mut centred = vec![false; n];
+    for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
+        grid.visit_stacked(p, 0, |k, w, _| {
+            if w > 0.0 {
+                centred[local[k]] = true;
+            }
+        });
+    }
+    centred
+}
+
+/// `L` on the `n` nodes as compressed sparse rows (`Nodes::laplacian`), from
+/// every particle's domain points.
+fn assemble_laplacian(
+    grid: &Grid,
+    points: &[Vec<(DVec2, f64)>],
+    local: &[usize],
+    n: usize,
+) -> (Vec<usize>, Vec<(usize, f64)>) {
+    // Each entry summed in the points' order, as a dense matrix's would be:
+    // the same values.
+    let mut rows: Vec<std::collections::BTreeMap<usize, f64>> =
+        vec![std::collections::BTreeMap::new(); n];
+    for (q, w) in points.iter().flatten() {
+        let reach: Vec<(usize, DVec2)> = point_weights(grid, *q)
+            .into_iter()
+            .filter(|&(k, _, _)| local[k] != usize::MAX)
+            .map(|(k, _, g)| (local[k], g))
+            .collect();
+        for &(i, gi) in &reach {
+            for &(j, gj) in &reach {
+                *rows[i].entry(j).or_insert(0.0) += w * gi.dot(gj);
+            }
+        }
+    }
+    let mut row_start = Vec::with_capacity(n + 1);
+    let mut laplacian = Vec::new();
+    row_start.push(0);
+    for row in rows {
+        laplacian.extend(row);
+        row_start.push(laplacian.len());
+    }
+    (row_start, laplacian)
+}
+
+/// Union-find's find: the root of `i`'s tree, its path halved on the way.
+fn root(parent: &mut [usize], mut i: usize) -> usize {
+    while parent[i] != i {
+        parent[i] = parent[parent[i]];
+        i = parent[i];
+    }
+    i
+}
+
+/// The connected components of the particle-node graph, each particle joined
+/// to every node its centre or a domain point reaches: each node's component,
+/// and each particle's (`usize::MAX` without volume).
+fn connected_components(
+    grid: &Grid,
+    volume: &[f64],
+    points: &[Vec<(DVec2, f64)>],
+    local: &[usize],
+    n: usize,
+) -> (Vec<usize>, Vec<usize>) {
+    let mut parent: Vec<usize> = (0..n).collect();
+    let mut first = vec![usize::MAX; volume.len()];
+    for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
+        let mut reached = Vec::new();
+        grid.visit_stacked(p, 0, |k, w, _| {
+            if w > 0.0 {
+                reached.push(local[k]);
+            }
+        });
+        for (q, _) in &points[p] {
+            for (k, w, _) in point_weights(grid, *q) {
+                if w > 0.0 && local[k] != usize::MAX {
+                    reached.push(local[k]);
+                }
+            }
+        }
+        first[p] = reached[0];
+        for &i in &reached[1..] {
+            let (a, b) = (root(&mut parent, reached[0]), root(&mut parent, i));
+            parent[a] = b;
+        }
+    }
+    let (mut component, mut label, mut count) = (vec![0; n], vec![usize::MAX; n], 0);
+    for (i, slot) in component.iter_mut().enumerate() {
+        let r = root(&mut parent, i);
+        if label[r] == usize::MAX {
+            label[r] = count;
+            count += 1;
+        }
+        *slot = label[r];
+    }
+    let particle_component = first
+        .iter()
+        .map(|&i| {
+            if i == usize::MAX {
+                usize::MAX
+            } else {
+                component[i]
+            }
+        })
+        .collect();
+    (component, particle_component)
+}
+
 impl Nodes {
     /// The nodes and domains of particles at reference positions `x` with
     /// reference volumes `volume`.
     pub(crate) fn of(grid: &Grid, x: &[DVec2], volume: &[f64]) -> Self {
-        let faces = grid.lattices[0].ni * grid.lattices[0].nj;
-        let offset = grid.lattices[0].offset;
-        let mut local = vec![usize::MAX; faces];
-        let mut face = Vec::new();
-        let mut add = |k: usize, w: f64| {
-            if w > 0.0 && local[k] == usize::MAX {
-                local[k] = face.len();
-                face.push(k);
-            }
-        };
-        let mut points = vec![Vec::new(); volume.len()];
-        let mut straddling = 0;
-        for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
-            grid.visit_stacked(p, 0, |k, w, _| add(k, w));
-            let half = 0.5 * volume[p].sqrt();
-            let (along_x, cut_x) = cut_rule(x[p].x, half, grid.cell, offset.x);
-            let (along_y, cut_y) = cut_rule(x[p].y, half, grid.cell, offset.y);
-            straddling += usize::from(cut_x || cut_y);
-            for &(qx, wx) in &along_x {
-                for &(qy, wy) in &along_y {
-                    let q = DVec2::new(qx, qy);
-                    for (k, w, _) in point_weights(grid, q) {
-                        add(k, w);
-                    }
-                    points[p].push((q, wx * wy));
-                }
-            }
-        }
+        let (points, straddling) = quadrature_points(grid, x, volume);
+        let (local, face) = number_nodes(grid, volume, &points);
         let n = face.len();
-        let mut centred = vec![false; n];
-        for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
-            grid.visit_stacked(p, 0, |k, w, _| {
-                if w > 0.0 {
-                    centred[local[k]] = true;
-                }
-            });
-        }
-        // Each entry summed in the points' order, as a dense matrix's would
-        // be: the same values.
-        let mut rows: Vec<std::collections::BTreeMap<usize, f64>> =
-            vec![std::collections::BTreeMap::new(); n];
-        for (q, w) in points.iter().flatten() {
-            let reach: Vec<(usize, DVec2)> = point_weights(grid, *q)
-                .into_iter()
-                .filter(|&(k, _, _)| local[k] != usize::MAX)
-                .map(|(k, _, g)| (local[k], g))
-                .collect();
-            for &(i, gi) in &reach {
-                for &(j, gj) in &reach {
-                    *rows[i].entry(j).or_insert(0.0) += w * gi.dot(gj);
-                }
-            }
-        }
-        let mut row_start = Vec::with_capacity(n + 1);
-        let mut laplacian = Vec::new();
-        row_start.push(0);
-        for row in rows {
-            laplacian.extend(row);
-            row_start.push(laplacian.len());
-        }
-        // The components of the particle-node graph: each particle joins
-        // every node its centre or a domain point reaches.
-        fn root(parent: &mut [usize], mut i: usize) -> usize {
-            while parent[i] != i {
-                parent[i] = parent[parent[i]];
-                i = parent[i];
-            }
-            i
-        }
-        let mut parent: Vec<usize> = (0..n).collect();
-        let mut first = vec![usize::MAX; volume.len()];
-        for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
-            let mut reached = Vec::new();
-            grid.visit_stacked(p, 0, |k, w, _| {
-                if w > 0.0 {
-                    reached.push(local[k]);
-                }
-            });
-            for (q, _) in &points[p] {
-                for (k, w, _) in point_weights(grid, *q) {
-                    if w > 0.0 && local[k] != usize::MAX {
-                        reached.push(local[k]);
-                    }
-                }
-            }
-            first[p] = reached[0];
-            for &i in &reached[1..] {
-                let (a, b) = (root(&mut parent, reached[0]), root(&mut parent, i));
-                parent[a] = b;
-            }
-        }
-        let (mut component, mut label, mut count) = (vec![0; n], vec![usize::MAX; n], 0);
-        for (i, slot) in component.iter_mut().enumerate() {
-            let r = root(&mut parent, i);
-            if label[r] == usize::MAX {
-                label[r] = count;
-                count += 1;
-            }
-            *slot = label[r];
-        }
-        let particle_component = first
-            .iter()
-            .map(|&i| {
-                if i == usize::MAX {
-                    usize::MAX
-                } else {
-                    component[i]
-                }
-            })
-            .collect();
+        let centred = centred_nodes(grid, volume, &local, n);
+        let (row_start, laplacian) = assemble_laplacian(grid, &points, &local, n);
+        let (component, particle_component) =
+            connected_components(grid, volume, &points, &local, n);
         Self {
             face,
             local,
@@ -719,110 +773,114 @@ pub(crate) struct Damaged {
     pub(crate) zero_steps: usize,
 }
 
-/// The step's damage from the start field `d0` (nodal) under the
-/// particles' drives `(a, c)` at the step's end (`particle_drive`), by the
-/// module doc's iteration from `d1 = d0`; the subproblems' zero-step test
-/// `step_tolerance` in the scaled unknowns, at most `cap` iterations of
-/// either.
-pub(crate) fn step_damage(
-    (grid, nodes): (&Grid, &Nodes),
-    (volume, drives): (&[f64], &Drives),
-    d0: &[f64],
+/// One step's damage problem (module doc): what stays fixed while it is
+/// solved.
+struct Problem<'a> {
+    nodes: &'a Nodes,
+    reach: Reach,
+    volume: &'a [f64],
+    drives: &'a Drives,
+    /// The start field, each node's lower bound.
+    d0: &'a [f64],
     crack: Crack,
-    (step_tolerance, cap): (f64, usize),
-) -> Result<Damaged, Refused> {
-    let (a, c, c_size) = (
-        drives.a.as_slice(),
-        drives.c.as_slice(),
-        drives.c_size.as_slice(),
-    );
-    const ARMIJO_C1: f64 = 1e-4;
-    const CONTRACTION: f64 = 0.5;
-    const SHORTEST_STEP: f64 = 1e-12;
-    if (0..volume.len()).any(|p| volume[p] > 0.0 && !(a[p].is_finite() && c[p].is_finite())) {
-        return Err(Refused::NonFiniteDrive);
+    /// The nodes not yet broken (`d0_I < 1`), the problem's unknowns, and
+    /// each node's place among them (`usize::MAX` for a broken one).
+    free: Vec<usize>,
+    unknown: Vec<usize>,
+    /// How many connected components the particle-node graph has.
+    components: usize,
+}
+
+/// The subproblems' counts summed over a solve (`Damaged`'s fields of the
+/// same names).
+#[derive(Default)]
+struct Counts {
+    subproblem_iterations: usize,
+    zero_steps: usize,
+    unresolved: usize,
+}
+
+impl<'a> Problem<'a> {
+    /// Refuses a drive that is not finite before anything is formed from it.
+    fn new(
+        (grid, nodes): (&Grid, &'a Nodes),
+        (volume, drives): (&'a [f64], &'a Drives),
+        d0: &'a [f64],
+        crack: Crack,
+    ) -> Result<Self, Refused> {
+        let (a, c) = (&drives.a, &drives.c);
+        if (0..volume.len()).any(|p| volume[p] > 0.0 && !(a[p].is_finite() && c[p].is_finite())) {
+            return Err(Refused::NonFiniteDrive);
+        }
+        let reach = Reach::of(grid, nodes, volume.len());
+        let all = nodes.len();
+        let free: Vec<usize> = (0..all).filter(|&i| d0[i] < 1.0).collect();
+        let mut unknown = vec![usize::MAX; all];
+        for (k, &i) in free.iter().enumerate() {
+            unknown[i] = k;
+        }
+        Ok(Self {
+            nodes,
+            reach,
+            volume,
+            drives,
+            d0,
+            crack,
+            free,
+            unknown,
+            components: nodes.component.iter().max().map_or(0, |&q| q + 1),
+        })
     }
-    let reach = Reach::of(grid, nodes, volume.len());
-    let all = nodes.len();
-    let free: Vec<usize> = (0..all).filter(|&i| d0[i] < 1.0).collect();
-    let m = free.len();
-    let mut unknown = vec![usize::MAX; all];
-    for (k, &i) in free.iter().enumerate() {
-        unknown[i] = k;
+
+    /// `E_f`'s gradient at `d` and its round-off parts.
+    fn gradient(&self, d: &[f64]) -> (Vec<f64>, Noise) {
+        let space = (&self.reach, self.nodes);
+        let drive = (self.drives.a.as_slice(), self.drives.c.as_slice());
+        let g = fracture_gradient(space, (self.volume, drive), d, self.crack);
+        let at = (d, self.drives.c_size.as_slice());
+        let noise = gradient_noise(space, (self.volume, drive), at, self.crack);
+        (g, noise)
     }
-    let components = nodes.component.iter().max().map_or(0, |&q| q + 1);
-    let spread = 2.0 * crack.b() * crack.eps * crack.eps;
-    let (mut subproblem_iterations, mut zero_steps) = (0, 0);
-    let mut unresolved = 0;
-    // A node's Kuhn-Tucker violation at `d` with gradient `g`: the gradient of
-    // a free node, the wrong-signed one of a node on a bound.
-    let violation = |d: &[f64], g: &[f64], i: usize| {
-        if d[i] == d0[i] {
+
+    /// Node `i`'s Kuhn-Tucker residual at `d` with gradient `g`: the gradient
+    /// of a free node, the wrong-signed one of a node on a bound.
+    fn kkt_residual(&self, d: &[f64], g: &[f64], i: usize) -> f64 {
+        if d[i] == self.d0[i] {
             (-g[i]).max(0.0)
         } else if d[i] == 1.0 {
             g[i].max(0.0)
         } else {
             g[i].abs()
         }
-    };
-    // The answer at `end`: its exact Kuhn-Tucker residual over each node's
-    // gradient size, and whether an upper bound holds with a multiplier
-    // (`-g`) beyond its round-off.
-    let finish = |end: Vec<f64>, (iterations, subproblem_iterations, zero_steps, unresolved)| {
-        let g_end = fracture_gradient((&reach, nodes), (volume, (a, c)), &end, crack);
-        let noise = gradient_noise((&reach, nodes), (volume, (a, c)), (&end, c_size), crack);
-        // Over each node's gradient round-off (`gradient_noise`): at most 1 is
-        // a Kuhn-Tucker point to round-off.
-        let kkt = free
+    }
+
+    /// Whether every node meets its Kuhn-Tucker condition to its gradient's
+    /// round-off, `(m - 1) eps` times its terms' sizes: a first-order test, so
+    /// the field is resolved to round-off, not to its square root as an energy
+    /// test would give.
+    fn is_kkt_point(&self, d: &[f64], (g, noise): (&[f64], &Noise)) -> bool {
+        self.free
             .iter()
-            .map(|&i| violation(&end, &g_end, i) / noise.at(i, (0.0, 0.0)).max(f64::MIN_POSITIVE))
-            .fold(0.0f64, f64::max);
-        let bound_active = free
-            .iter()
-            .any(|&i| end[i] == 1.0 && -g_end[i] > noise.at(i, (0.0, 0.0)));
-        Damaged {
-            end,
-            bound_active,
-            kkt,
-            unresolved,
-            iterations,
-            subproblem_iterations,
-            zero_steps,
-        }
-    };
-    let mut d = d0.to_vec();
-    for iteration in 0..cap {
-        let g = fracture_gradient((&reach, nodes), (volume, (a, c)), &d, crack);
-        let g_noise = gradient_noise((&reach, nodes), (volume, (a, c)), (&d, c_size), crack);
-        // Converged when every node meets its Kuhn-Tucker condition to its
-        // gradient's round-off, `(m - 1) eps` times its terms' sizes: a free
-        // node's gradient, a bound node's wrong-signed one (a first-order
-        // test, so the field is resolved to round-off, not to its square root
-        // as an energy test would give).
-        if free
-            .iter()
-            .all(|&i| violation(&d, &g, i) <= g_noise.at(i, (0.0, 0.0)))
-        {
-            #[cfg(all(test, feature = "experimental"))]
-            hooks::add_damage_stop(0);
-            return Ok(finish(
-                d,
-                (iteration, subproblem_iterations, zero_steps, unresolved),
-            ));
-        }
-        // The model's Hessian on the free nodes, and which components hold
-        // a particle with curvature (`G_p > 0`).
+            .all(|&i| self.kkt_residual(d, g, i) <= noise.at(i, (0.0, 0.0)))
+    }
+
+    /// The model's Hessian on the unknowns at `d` (dense, row-major), and
+    /// which components hold a particle with curvature (`G_p > 0`).
+    fn hessian(&self, d: &[f64]) -> (Vec<f64>, Vec<bool>) {
+        let (a, c) = (&self.drives.a, &self.drives.c);
+        let (volume, unknown) = (self.volume, &self.unknown);
+        let m = self.free.len();
         let mut h = vec![0.0; m * m];
-        let mut curved = vec![false; components];
+        let mut curved = vec![false; self.components];
         for p in (0..volume.len()).filter(|&p| volume[p] > 0.0) {
-            let weights = reach.at(p);
+            let weights = self.reach.at(p);
             let x: f64 = weights.iter().map(|&(k, w, _)| w * d[k]).sum();
             let exact = 2.0 * a[p] - 2.0 * (1.0 - x) * c[p];
             let curvature = if exact > 0.0 { exact } else { 2.0 * a[p] };
             if curvature == 0.0 {
                 continue;
             }
-            curved[nodes.particle_component[p]] = true;
+            curved[self.nodes.particle_component[p]] = true;
             let point = volume[p] * curvature;
             for &(i, wi, _) in weights {
                 if unknown[i] == usize::MAX {
@@ -835,17 +893,23 @@ pub(crate) fn step_damage(
                 }
             }
         }
-        for (k, &i) in free.iter().enumerate() {
-            for &(j, l) in nodes.laplacian_row(i) {
+        let spread = 2.0 * self.crack.b() * self.crack.eps * self.crack.eps;
+        for (k, &i) in self.free.iter().enumerate() {
+            for &(j, l) in self.nodes.laplacian_row(i) {
                 if unknown[j] != usize::MAX {
                     h[k * m + unknown[j]] += spread * l;
                 }
             }
         }
-        let working: Vec<Bound> = free
+        (h, curved)
+    }
+
+    /// Where each unknown of `d` sits against its bounds.
+    fn working_set(&self, d: &[f64]) -> Vec<Bound> {
+        self.free
             .iter()
             .map(|&i| {
-                if d[i] == d0[i] {
+                if d[i] == self.d0[i] {
                     Bound::Lower
                 } else if d[i] == 1.0 {
                     Bound::Upper
@@ -853,19 +917,35 @@ pub(crate) fn step_damage(
                     Bound::Free
                 }
             })
-            .collect();
-        // The guard: a component wholly free with no curved particle.
-        let mut wholly_free = vec![true; components];
-        for i in 0..all {
-            if unknown[i] == usize::MAX || working[unknown[i]] != Bound::Free {
-                wholly_free[nodes.component[i]] = false;
+            .collect()
+    }
+
+    /// The structural test of a singular `G_FF` (module doc): a component
+    /// wholly free with no curved particle.
+    fn is_singular(&self, working: &[Bound], curved: &[bool]) -> bool {
+        let mut wholly_free = vec![true; self.components];
+        for (i, &k) in self.unknown.iter().enumerate() {
+            if k == usize::MAX || working[k] != Bound::Free {
+                wholly_free[self.nodes.component[i]] = false;
             }
         }
-        if (0..components).any(|q| wholly_free[q] && !curved[q]) {
-            return Err(Refused::Subproblem(Failed::Singular));
-        }
-        // Jacobi scaling (the gradient term makes every diagonal entry
-        // positive): `y_k = s_k d_k`, a box stays a box.
+        (0..self.components).any(|q| wholly_free[q] && !curved[q])
+    }
+
+    /// The quadratic subproblem: the minimiser of the model (Hessian `h`,
+    /// gradient `g` at `d`) within the bounds, from `d` with the working set
+    /// `working`, and the largest move it makes in the scaled unknowns. Solved
+    /// with Jacobi scaling (the gradient term makes every diagonal entry
+    /// positive): `y_k = s_k d_k`, a box stays a box.
+    fn solve_subproblem(
+        &self,
+        (h, working): (&[f64], &[Bound]),
+        (d, g, g_noise): (&[f64], &[f64], &Noise),
+        (step_tolerance, cap): (f64, usize),
+        counts: &mut Counts,
+    ) -> Result<(Vec<f64>, f64), Failed> {
+        let (free, d0) = (&self.free, self.d0);
+        let m = free.len();
         let scale: Vec<f64> = (0..m).map(|k| h[k * m + k].sqrt()).collect();
         let mut hs = vec![0.0; m * m];
         let mut cs = vec![0.0; m];
@@ -897,15 +977,14 @@ pub(crate) fn step_damage(
             (&hs, m),
             (&cs, &cs_noise),
             (&lower, &upper),
-            (&start, &working),
+            (&start, working),
             (step_tolerance, cap),
-        )
-        .map_err(Refused::Subproblem)?;
-        subproblem_iterations += solved.iterations;
-        zero_steps += solved.zero_steps;
-        unresolved += solved.unresolved;
-        // The model's minimiser, its bound nodes exactly on their bounds.
-        let mut target = d.clone();
+        )?;
+        counts.subproblem_iterations += solved.iterations;
+        counts.zero_steps += solved.zero_steps;
+        counts.unresolved += solved.unresolved;
+        // The nodes on a bound are set exactly on it.
+        let mut target = d.to_vec();
         for (k, &i) in free.iter().enumerate() {
             target[i] = match solved.working[k] {
                 Bound::Lower => d0[i],
@@ -916,48 +995,132 @@ pub(crate) fn step_damage(
         let moved = (0..m).fold(0.0f64, |w, k| {
             w.max((scale[k] * (target[free[k]] - d[free[k]])).abs())
         });
-        // The model's step zero to the active set's test, or a predicted
-        // decrease (at most `|g . s|`) below the round-off of the exact change
-        // along the step (`Change::round_off`; measured on the bar: a step of
-        // 3e-14 with slope +2e-29, and a first-order test alone ran to the cap
-        // on steps of noise). With `E_f` evaluated twice instead, this rule
-        // fired while the model still moved 1e-6. The
-        // model's minimiser is then the answer: its working set is the
-        // model's exact Kuhn-Tucker point at `d`, so the start of a crack is
-        // not lost to a step below round-off. Its exact Kuhn-Tucker residual
-        // is reported (`Damaged::kkt`).
-        let slope: f64 = free.iter().map(|&i| g[i] * (target[i] - d[i])).sum();
+        Ok((target, moved))
+    }
+
+    /// The solve's result at `end`: its exact Kuhn-Tucker residual over each
+    /// node's gradient round-off (`gradient_noise`; at most 1 is a Kuhn-Tucker
+    /// point to round-off), and whether an upper bound holds with a multiplier
+    /// (`-g`) beyond that round-off.
+    fn solution(&self, end: Vec<f64>, iterations: usize, counts: &Counts) -> Damaged {
+        let (g_end, noise) = self.gradient(&end);
+        let kkt = self
+            .free
+            .iter()
+            .map(|&i| {
+                self.kkt_residual(&end, &g_end, i) / noise.at(i, (0.0, 0.0)).max(f64::MIN_POSITIVE)
+            })
+            .fold(0.0f64, f64::max);
+        let bound_active = self
+            .free
+            .iter()
+            .any(|&i| end[i] == 1.0 && -g_end[i] > noise.at(i, (0.0, 0.0)));
+        Damaged {
+            end,
+            bound_active,
+            kkt,
+            unresolved: counts.unresolved,
+            iterations,
+            subproblem_iterations: counts.subproblem_iterations,
+            zero_steps: counts.zero_steps,
+        }
+    }
+}
+
+/// The backtracking line search on the exact change of `E_f` from `d` towards
+/// `target`, of slope `slope` there (Nocedal and Wright, Algorithm 3.1 with
+/// condition 3.4): the first trial that meets Armijo's condition.
+fn backtracking_line_search(
+    d: &[f64],
+    target: Vec<f64>,
+    change: &Change,
+    slope: f64,
+) -> Result<Vec<f64>, Refused> {
+    // The book's iteration parameters, and the floor of the Newton search in
+    // `solve.rs`.
+    const ARMIJO_C1: f64 = 1e-4;
+    const CONTRACTION: f64 = 0.5;
+    const SHORTEST_STEP: f64 = 1e-12;
+    let mut t = 1.0;
+    loop {
+        // Armijo's condition on the exact change (`Change`), not on two
+        // evaluations of `E_f`. A change that is not a number never meets it.
+        if change.at(t).0 <= ARMIJO_C1 * t * slope {
+            break;
+        }
+        t *= CONTRACTION;
+        if t < SHORTEST_STEP {
+            return Err(Refused::NoDecrease);
+        }
+    }
+    if t == 1.0 {
+        return Ok(target);
+    }
+    Ok(d.iter()
+        .zip(&target)
+        .map(|(&x, &y)| x + t * (y - x))
+        .collect())
+}
+
+/// The step's damage from the start field `d0` (nodal) under the
+/// particles' drives `(a, c)` at the step's end (`particle_drive`), by the
+/// module doc's iteration from `d1 = d0`; the subproblems' zero-step test
+/// `step_tolerance` in the scaled unknowns, at most `cap` iterations of
+/// either.
+pub(crate) fn step_damage(
+    (grid, nodes): (&Grid, &Nodes),
+    (volume, drives): (&[f64], &Drives),
+    d0: &[f64],
+    crack: Crack,
+    (step_tolerance, cap): (f64, usize),
+) -> Result<Damaged, Refused> {
+    let problem = Problem::new((grid, nodes), (volume, drives), d0, crack)?;
+    let volume_drive = (volume, (drives.a.as_slice(), drives.c.as_slice()));
+    let mut counts = Counts::default();
+    let mut d = d0.to_vec();
+    for iteration in 0..cap {
+        let (g, g_noise) = problem.gradient(&d);
+        if problem.is_kkt_point(&d, (&g, &g_noise)) {
+            #[cfg(all(test, feature = "experimental"))]
+            hooks::add_damage_stop(0);
+            return Ok(problem.solution(d, iteration, &counts));
+        }
+        let (h, curved) = problem.hessian(&d);
+        let working = problem.working_set(&d);
+        // The guard, never a regularisation.
+        if problem.is_singular(&working, &curved) {
+            return Err(Refused::Subproblem(Failed::Singular));
+        }
+        let (target, moved) = problem
+            .solve_subproblem(
+                (&h, &working),
+                (&d, &g, &g_noise),
+                (step_tolerance, cap),
+                &mut counts,
+            )
+            .map_err(Refused::Subproblem)?;
+        // Stop when the model's step is zero to the active set's test, or its
+        // predicted decrease (at most `|g . s|`) is below the round-off of the
+        // exact change along the step (`Change::round_off`): a first-order
+        // test alone runs to the cap on steps of round-off size, and the
+        // round-off of two evaluations of `E_f` would stop it while the model
+        // still moves. The model's minimiser is then the answer: its working
+        // set is the model's exact Kuhn-Tucker point at `d`, so the start of a
+        // crack is not lost to a step below round-off. Its exact Kuhn-Tucker
+        // residual is reported (`Damaged::kkt`).
+        let slope: f64 = problem
+            .free
+            .iter()
+            .map(|&i| g[i] * (target[i] - d[i]))
+            .sum();
         let step: Vec<f64> = target.iter().zip(&d).map(|(y, x)| y - x).collect();
-        let change = Change::new((&reach, nodes), (volume, (a, c)), (&d, &step), crack);
+        let change = Change::new((&problem.reach, nodes), volume_drive, (&d, &step), crack);
         if moved <= step_tolerance || -slope <= change.round_off(1.0) {
             #[cfg(all(test, feature = "experimental"))]
             hooks::add_damage_stop(if moved <= step_tolerance { 1 } else { 2 });
-            return Ok(finish(
-                target,
-                (iteration + 1, subproblem_iterations, zero_steps, unresolved),
-            ));
+            return Ok(problem.solution(target, iteration + 1, &counts));
         }
-        let mut t = 1.0;
-        loop {
-            let trial: Vec<f64> = if t == 1.0 {
-                target.clone()
-            } else {
-                d.iter()
-                    .zip(&target)
-                    .map(|(&x, &y)| x + t * (y - x))
-                    .collect()
-            };
-            // Armijo's condition on the exact change (`Change`), not on two
-            // evaluations of `E_f`.
-            if change.at(t).0 <= ARMIJO_C1 * t * slope {
-                d = trial;
-                break;
-            }
-            t *= CONTRACTION;
-            if t < SHORTEST_STEP {
-                return Err(Refused::NoDecrease);
-            }
-        }
+        d = backtracking_line_search(&d, target, &change, slope)?;
     }
     Err(Refused::Cap(cap))
 }
