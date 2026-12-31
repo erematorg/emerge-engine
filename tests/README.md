@@ -40,6 +40,11 @@ solver's own tolerances allow.
 | A declared density fixes each particle's volume on every spawn path | V0 = m / rho0 | `tests/spawn_contract.rs`, `a_declared_density_fixes_the_initial_volume_on_every_path` | 1e-6 |
 | Sound travels at sqrt(K / rho) in a fluid | Analytic sound speed | `tests/wave_transit_density.rs`, `sound_travels_at_its_speed_in_a_fluid` | Speed within 5 %; density scaling within 2 % |
 | A column sags by rho g h / 2E at any spacing and density | Analytic strain | `tests/physics_correctness.rs`, `self_weight_strain_is_spacing_independent` | Ratio 0.6 to 1.4; spread across the sweep < 1.3 |
+| An impact holds at 1.8 times the default step factor and breaks at 2.4 times | Energy that nothing can add | `tests/explicit_scene_claims.rs`, `an_impact_holds_well_above_the_default_step_factor` | Gain < 10 % of the drop's energy; J in 0.25 to 4 |
+| Water under tension stops at its vapour pressure | Saturation pressure at 20, 60 and 90 C | `tests/explicit_scene_claims.rs`, `water_under_tension_stops_at_its_vapour_pressure` | Within 2 % |
+| Overconsolidated clay settles less | Cam-Clay (`NaccMaterial`); kaolin of Muir Wood, Mackenzie and Chan 1992 | `tests/explicit_scene_claims.rs`, `overconsolidated_clay_settles_less` | Ordering of three samples |
+| Water runs the ice, steam, ice cycle | Latent heats of water, both over 20 | `tests/solver.rs`, `water_runs_the_ice_steam_ice_cycle_both_ways` | Each phase reached, both ways |
+| A branched rod settles standing under its own weight | Cantilever under an end moment; Euler and Greenhill loads | `tests/rod_network_branching.rs`, `y_branch_settles_standing_under_its_own_weight` | Offset between the two bounds of the test |
 | A settled column carries its own weight | Vertical stress rho g h | `tests/spawn_contract.rs`, `a_settled_column_carries_its_own_weight` | Within 35 % (coarse grid) |
 | The fluid pre-stress at spawn matches the hydrostatic profile | Tait hydrostatic solution | `tests/physics_correctness.rs`, `fluid_geostatic_prestress_init_matches_rho_g_h_exactly` | Mean relative error < 0.001, first frame only |
 | Rigid translation creates no velocity gradient | Kinematics | `tests/physics_correctness.rs`, `a_rigid_translation_reads_no_velocity_gradient` | < 1e-4 of the drift speed |

@@ -525,6 +525,36 @@ mod kirchhoff_stress_vjp_tests {
             diff / scale
         );
     }
+
+    /// The adjoint is a usable descent direction: gradient descent on F, from
+    /// the undeformed state towards the stress of a stretched and sheared F it
+    /// never sees, lowers the loss at least 100 times in 2000 steps.
+    #[test]
+    fn descent_along_the_vjp_approaches_a_target_stress() {
+        let mat = NeoHookeanMaterial::new(1000.0, 800.0);
+        let hidden_f = Mat2::from_cols(glam::Vec2::new(1.25, 0.15), glam::Vec2::new(-0.08, 0.85));
+        let target = mat.kirchhoff_stress(&particle_with_f(hidden_f), 0);
+        // The loss is 0.5 |tau - target|^2: its derivative in tau is the residual.
+        let loss = |residual: Mat2| {
+            0.5 * (residual.x_axis.length_squared() + residual.y_axis.length_squared())
+        };
+
+        // The step size fits this material's stiffness.
+        let rate = 1.0e-7;
+        let mut f = Mat2::IDENTITY;
+        let initial = loss(mat.kirchhoff_stress(&particle_with_f(f), 0) - target);
+        let mut last = initial;
+        for _ in 0..2000 {
+            let particles = particle_with_f(f);
+            let residual = mat.kirchhoff_stress(&particles, 0) - target;
+            last = loss(residual);
+            f -= mat.kirchhoff_stress_vjp(&particles, 0, residual) * rate;
+        }
+        assert!(
+            last < initial * 0.01,
+            "the loss fell from {initial:.6} to {last:.6} only"
+        );
+    }
 }
 
 /// `update_particle` uses the exponential integrator
